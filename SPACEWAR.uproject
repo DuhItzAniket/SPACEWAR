@@ -1,0 +1,60 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.9",
+  "Category": "Games",
+  "Description": "SPACEWAR: Meridian Drift — Procedural 3D Space Exploration, Ship Survival & Tactical Combat",
+  "Modules": [
+    {
+      "Name": "SpacewarCore",
+      "Type": "Runtime",
+      "LoadingPhase": "PreDefault",
+      "AdditionalDependencies": [
+        "Core"
+      ]
+    },
+    {
+      "Name": "SpacewarRendering",
+      "Type": "Runtime",
+      "LoadingPhase": "PostConfigInit",
+      "AdditionalDependencies": [
+        "Engine",
+        "RenderCore",
+        "RHI"
+      ]
+    },
+    {
+      "Name": "Spacewar",
+      "Type": "Runtime",
+      "LoadingPhase": "Default",
+      "AdditionalDependencies": [
+        "Engine",
+        "CoreUObject",
+        "EnhancedInput"
+      ]
+    }
+  ],
+  "Plugins": [
+    {
+      "Name": "EnhancedInput",
+      "Enabled": true
+    },
+    {
+      "Name": "Niagara",
+      "Enabled": true
+    },
+    {
+      "Name": "Metasound",
+      "Enabled": true
+    },
+    {
+      "Name": "ModelingToolsEditorMode",
+      "Enabled": true,
+      "TargetAllowList": [
+        "Editor"
+      ]
+    }
+  ],
+  "TargetPlatforms": [
+    "Windows"
+  ]
+}

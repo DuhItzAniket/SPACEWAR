@@ -1,0 +1,79 @@
+name: SpacewarCore C++20 CI
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-verify:
+    name: Build & Test (${{ matrix.compiler }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: gcc
+            cxx: g++
+            pkg: g++
+          - compiler: clang
+            cxx: clang++
+            pkg: clang
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build ${{ matrix.pkg }}
+
+      - name: Configure CMake (Release, -Werror)
+        run: |
+          cmake -S . -B build-${{ matrix.compiler }} -G Ninja \
+            -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build-${{ matrix.compiler }} --parallel
+
+      - name: Run unit and integration tests
+        run: ctest --test-dir build-${{ matrix.compiler }} --output-on-failure
+
+      - name: Verify deterministic simulation CLI
+        run: |
+          ./build-${{ matrix.compiler }}/spacewar_sim_cli --verify --benchmark 1000 \
+            | tee digest-${{ matrix.compiler }}.txt
+          grep -E '^SYSTEM_DIGEST=0x[0-9a-f]{16}$' digest-${{ matrix.compiler }}.txt > only-digest-${{ matrix.compiler }}.txt
+
+      - name: Upload determinism digest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.compiler }}
+          path: only-digest-${{ matrix.compiler }}.txt
+
+  cross-compiler-determinism:
+    name: Verify GCC == Clang Determinism
+    needs: build-and-verify
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download GCC digest
+        uses: actions/download-artifact@v4
+        with:
+          name: digest-gcc
+          path: gcc
+
+      - name: Download Clang digest
+        uses: actions/download-artifact@v4
+        with:
+          name: digest-clang
+          path: clang
+
+      - name: Compare 64-bit determinism digests
+        run: |
+          echo "GCC:   $(cat gcc/only-digest-gcc.txt)"
+          echo "Clang: $(cat clang/only-digest-clang.txt)"
+          diff -u gcc/only-digest-gcc.txt clang/only-digest-clang.txt
+          echo "Cross-compiler determinism verified."

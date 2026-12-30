@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
+// SPACEWAR: Meridian Drift — Procedural Starfield Shader Library (HLSL / UE 5.9)
+// NOTE: Authored for UE 5.9 SM6 — awaiting GPU shader compilation on target workstation.
+
+#pragma once
+
+// Black-body Kelvin temperature -> linear RGB approximation matching SpacewarCore::KelvinToLinearRGB.
+float3 SW_KelvinToLinearRGB(float TemperatureK)
+{
+    float t = clamp(TemperatureK, 1000.0, 40000.0) * 0.01;
+    float3 rgb;
+
+    if (t <= 66.0)
+    {
+        rgb.r = 255.0;
+        rgb.g = 99.4708025861 * log(max(t, 1.0)) - 161.1195681661;
+        rgb.b = (t <= 19.0) ? 0.0 : (138.5177312231 * log(max(t - 10.0, 1.0)) - 305.0447927307);
+    }
+    else
+    {
+        rgb.r = 329.698727446 * pow(max(t - 60.0, 0.01), -0.1332047592);
+        rgb.g = 288.1221695283 * pow(max(t - 60.0, 0.01), -0.0755148492);
+        rgb.b = 255.0;
+    }
+
+    float3 srgb = saturate(rgb / 255.0);
+    return pow(srgb, 2.2);
+}
+
+// Evaluates point-splat star emissive radiance from centered billboard UV in [-1, 1]^2.
+// Scintillation is disabled in vacuum by default and toggled only for atmospheric/sensor views.
+float3 SW_EvaluateStarRadiance(
+    float2 CenteredUV,
+    float3 LinearColor,
+    float RelativeMagnitude,
+    float TimeSec,
+    float StarSeedHash,
+    float bScintillate)
+{
+    float distSq = dot(CenteredUV, CenteredUV);
+    float core = exp(-distSq * 14.0);
+    float halo = exp(-distSq * 3.2) * 0.35;
+
+    float twinkle = 1.0;
+    if (bScintillate > 0.5)
+    {
+        twinkle = 0.88 + 0.12 * sin(TimeSec * 3.1 + StarSeedHash * 6.2831853);
+    }
+
+    return LinearColor * RelativeMagnitude * (core + halo) * twinkle;
+}

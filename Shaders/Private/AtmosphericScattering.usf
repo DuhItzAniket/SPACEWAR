@@ -1,0 +1,42 @@
+// Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
+// SPACEWAR: Meridian Drift — Bruneton-Inspired Analytical Atmospheric Scattering (HLSL / UE 5.9)
+// NOTE: Authored for UE 5.9 SM6 — awaiting GPU shader compilation on target workstation.
+
+#pragma once
+
+static const float SW_PI = 3.14159265359;
+
+float SW_RayleighPhase(float CosTheta)
+{
+    return (3.0 / (16.0 * SW_PI)) * (1.0 + CosTheta * CosTheta);
+}
+
+float SW_MiePhaseHG(float CosTheta, float G)
+{
+    float g2 = G * G;
+    float denom = pow(max(1.0 + g2 - 2.0 * G * CosTheta, 1e-4), 1.5);
+    return (1.0 / (4.0 * SW_PI)) * ((1.0 - g2) / denom);
+}
+
+// Computes orbital horizon rim scattering without requiring an expensive full-screen LUT
+// during Phase 1; Phase 7 upgrades this module to precomputed Bruneton-Neyret transmittance LUTs.
+float3 SW_EvaluateAtmosphereRim(
+    float3 SurfaceNormal,
+    float3 ViewDir,
+    float3 SunDir,
+    float3 RayleighColor,
+    float OpticalDepth,
+    float MieFactor)
+{
+    float ndotv = saturate(dot(SurfaceNormal, ViewDir));
+    float horizon = pow(1.0 - ndotv, 3.2);
+    float ndotl = dot(SurfaceNormal, SunDir);
+    float dayTerminator = smoothstep(-0.28, 0.45, ndotl);
+    float cosTheta = dot(ViewDir, -SunDir);
+
+    float rayleigh = SW_RayleighPhase(cosTheta) * OpticalDepth;
+    float mie = SW_MiePhaseHG(cosTheta, 0.78) * MieFactor * smoothstep(-0.15, 0.25, ndotl);
+
+    float3 scatter = RayleighColor * rayleigh + float3(1.0, 0.88, 0.70) * mie;
+    return scatter * horizon * dayTerminator;
+}

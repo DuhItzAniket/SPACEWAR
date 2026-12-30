@@ -1,0 +1,60 @@
+# Unreal Engine 5.9 generated directories
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+Build/
+Plugins/*/Binaries/
+Plugins/*/Intermediate/
+Plugins/*/Saved/
+
+# IDE and project files
+.vs/
+.vscode/
+.idea/
+.clangd/
+.cache/
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+*.vcxproj
+*.vcxproj.*
+*.xcodeproj
+*.xcworkspace
+*.code-workspace
+compile_commands.json
+
+# CMake / native C++20 builds
+build/
+build-*/
+out/
+CMakeUserPresets.json
+Testing/
+
+# Temporary / local / crash dumps
+*.tmp
+*.log
+*.dmp
+*.pdb
+*.obj
+*.o
+*.a
+*.so
+*.dll
+*.exe
+*.dylib
+.DS_Store
+Thumbs.db
+
+# Local Python artifacts
+__pycache__/
+*.pyc
+.venv/
+
+# Local Google Drive sync scratch / staging
+.gdrive_cache/
+*.tar.gz
+*.zip

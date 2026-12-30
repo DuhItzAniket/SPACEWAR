@@ -1,0 +1,55 @@
+// Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
+// SPACEWAR: Meridian Drift — Practical Black-Hole Lensing & Accretion Disk Approximation (HLSL / UE 5.9)
+// NOTE: Authored for UE 5.9 SM6 — awaiting GPU shader compilation on target workstation.
+
+#pragma once
+
+struct FSWBlackHoleSample
+{
+    float2 DistortedUV;
+    float ShadowMask;       // 1 inside event-horizon shadow, 0 outside
+    float PhotonRing;       // Bright thin ring near 1.5x Schwarzschild radius
+    float3 AccretionColor;  // Doppler-beamed disk radiance
+};
+
+// Approximates gravitational UV deflection and Doppler-beamed disk brightness
+// without full per-pixel geodesic ray integration.
+FSWBlackHoleSample SW_EvaluateBlackHoleLensing(
+    float2 ScreenUV,
+    float2 CenterUV,
+    float SchwarzschildRadiusUV,
+    float DiskTiltY,
+    float TimeSec)
+{
+    FSWBlackHoleSample Out;
+    float2 delta = ScreenUV - CenterUV;
+    float r = max(length(delta), 1e-4);
+    float rs = max(SchwarzschildRadiusUV, 1e-4);
+
+    // Event horizon & photon sphere masks
+    float normR = r / rs;
+    Out.ShadowMask = 1.0 - smoothstep(0.96, 1.04, normR);
+    Out.PhotonRing = exp(-pow((normR - 1.48) * 14.0, 2.0));
+
+    // Weak-field Einstein deflection approximation
+    float deflection = (rs * rs * 1.15) / max(r * r, rs * rs * 0.4);
+    Out.DistortedUV = ScreenUV - normalize(delta) * deflection * rs * 1.6;
+
+    // Inclined accretion disk coordinates
+    float2 diskCoord = float2(delta.x, delta.y / max(DiskTiltY, 0.08));
+    float diskR = length(diskCoord) / rs;
+    float diskMask = smoothstep(1.35, 1.65, diskR) * (1.0 - smoothstep(3.4, 5.2, diskR));
+
+    float angle = atan2(diskCoord.y, diskCoord.x);
+    float spiral = 0.68 + 0.32 * sin(angle * 3.0 - diskR * 4.5 + TimeSec * 1.8);
+    // Relativistic Doppler beaming proxy: approaching side (-X) shifts brighter & cooler.
+    float doppler = clamp(1.0 - (diskCoord.x / max(length(diskCoord), 1e-4)) * 0.48, 0.45, 1.65);
+
+    float3 warmDisk = float3(1.0, 0.46, 0.14);
+    float3 hotDisk = float3(0.96, 0.88, 1.0);
+    float tempBlend = saturate((doppler - 0.6) * 1.2 + Out.PhotonRing * 0.5);
+    float3 baseDisk = lerp(warmDisk, hotDisk, tempBlend);
+
+    Out.AccretionColor = baseDisk * (diskMask * spiral * doppler * 2.4 + Out.PhotonRing * 3.2);
+    return Out;
+}

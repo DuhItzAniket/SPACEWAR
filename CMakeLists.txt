@@ -1,0 +1,68 @@
+cmake_minimum_required(VERSION 3.20)
+project(SPACEWAR_Core VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(SpacewarCore STATIC
+    Source/SpacewarCore/Private/SpacewarCoreModule.cpp
+    Source/SpacewarCore/Private/DeterministicRng.cpp
+    Source/SpacewarCore/Private/Coordinates.cpp
+    Source/SpacewarCore/Private/UniverseGenerator.cpp
+    Source/SpacewarCore/Private/StreamingSystem.cpp
+    Source/SpacewarCore/Private/FlightSimulation.cpp
+    Source/SpacewarCore/Private/ShipSystems.cpp
+    Source/SpacewarCore/Private/Persistence.cpp
+)
+
+target_include_directories(SpacewarCore
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/Source/SpacewarCore/Public
+)
+
+if(MSVC)
+    target_compile_options(SpacewarCore PRIVATE /W4 /WX /fp:precise)
+else()
+    target_compile_options(SpacewarCore PRIVATE
+        -Wall -Wextra -Wpedantic -Werror
+        -ffp-contract=off
+    )
+endif()
+
+enable_testing()
+
+add_executable(spacewar_core_tests
+    Tests/TestMain.cpp
+    Tests/TestDeterminism.cpp
+    Tests/TestCoordinates.cpp
+    Tests/TestUniverseGeneration.cpp
+    Tests/TestStreaming.cpp
+    Tests/TestFlightAndGravity.cpp
+    Tests/TestShipSystems.cpp
+    Tests/TestPersistence.cpp
+)
+target_link_libraries(spacewar_core_tests PRIVATE SpacewarCore)
+if(MSVC)
+    target_compile_options(spacewar_core_tests PRIVATE /W4 /WX /fp:precise)
+else()
+    target_compile_options(spacewar_core_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -ffp-contract=off)
+endif()
+
+add_test(NAME DeterminismSuite COMMAND spacewar_core_tests Determinism)
+add_test(NAME CoordinatesSuite COMMAND spacewar_core_tests Coordinates)
+add_test(NAME UniverseGenerationSuite COMMAND spacewar_core_tests UniverseGeneration)
+add_test(NAME StreamingSuite COMMAND spacewar_core_tests Streaming)
+add_test(NAME FlightAndGravitySuite COMMAND spacewar_core_tests FlightAndGravity)
+add_test(NAME ShipSystemsSuite COMMAND spacewar_core_tests ShipSystems)
+add_test(NAME PersistenceSuite COMMAND spacewar_core_tests Persistence)
+
+add_executable(spacewar_sim_cli
+    Tools/spacewar_sim_cli.cpp
+)
+target_link_libraries(spacewar_sim_cli PRIVATE SpacewarCore)
+if(MSVC)
+    target_compile_options(spacewar_sim_cli PRIVATE /W4 /WX /fp:precise)
+else()
+    target_compile_options(spacewar_sim_cli PRIVATE -Wall -Wextra -Wpedantic -Werror -ffp-contract=off)
+endif()
