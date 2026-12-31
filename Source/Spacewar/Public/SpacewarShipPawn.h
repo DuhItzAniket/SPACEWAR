@@ -83,7 +83,7 @@ public:
     FVector GetActiveCameraWorldLocation() const;
 
     /** Invoked by USpacewarFlightComponent when the floating origin rebases so chase-cam lag never pops. */
-    void HandleOriginShifted(const FVector& ShiftCm);
+    void HandleOriginShifted(const FVector& ShiftCm, bool bSnapCameraInsteadOfOffset = false);
 
     /** Loads authored /Game/Spacewar/Input/IMC_Flight & IA_* assets safely (returns true if all 5 loaded). */
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Input")
@@ -288,6 +288,8 @@ protected:
 private:
     void EnsureRuntimeInputAssets();
     void SyncCockpitCameraPosition();
+    void SnapExternalCameraToShip();
+    void AlignInitialOrbitalVista(USpacewarUniverseSubsystem* Univ);
     void HandleMoveThrottle(const FInputActionValue& Value);
     void HandleLookTorque(const FInputActionValue& Value);
     void HandleToggleCamera();
@@ -336,9 +338,9 @@ private:
     ESpacewarCameraMode ActiveCameraMode = ESpacewarCameraMode::ThirdPersonExternal;
 
     UPROPERTY(EditAnywhere, Category="SPACEWAR|Camera", meta=(ClampMin="600.0", ClampMax="2600.0"))
-    float TargetChaseArmLength = 1400.0f;
+    float TargetChaseArmLength = 1550.0f;
 
-    float CurrentChaseArmLength = 1400.0f;
+    float CurrentChaseArmLength = 1550.0f;
 
     UPROPERTY(EditAnywhere, Category="SPACEWAR|Camera", meta=(ClampMin="65.0", ClampMax="120.0"))
     float FirstPersonFovDeg = 90.0f;

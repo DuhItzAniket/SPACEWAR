@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
 
 #include "SpacewarStarSystemActor.h"
+#include "Components/DirectionalLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Spacewar.h"
@@ -22,14 +25,56 @@ ASpacewarStarSystemActor::ASpacewarStarSystemActor()
     SystemRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SystemRoot"));
     SetRootComponent(SystemRoot);
 
+    // 360-deg camera/origin-centered procedural starfield sky-dome (pinned to world (0,0,0) across origin shifts).
+    SkyBackdropMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SkyBackdropMesh"));
+    SkyBackdropMesh->SetupAttachment(SystemRoot);
+    SkyBackdropMesh->SetUsingAbsoluteLocation(true);
+    SkyBackdropMesh->SetUsingAbsoluteRotation(true);
+    SkyBackdropMesh->SetRelativeLocation(FVector::ZeroVector);
+    SkyBackdropMesh->SetRelativeScale3D(FVector(SkyDomeRadiusCm / 50.0));
+    SkyBackdropMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    SkyBackdropMesh->SetCastShadow(false);
+    SkyBackdropMesh->bReceivesDecals = false;
+    SkyBackdropMesh->bNeverDistanceCull = true;
+    SkyBackdropMesh->SetBoundsScale(100.0f);
+
     PrimaryStarMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PrimaryStarMesh"));
     PrimaryStarMesh->SetupAttachment(SystemRoot);
     PrimaryStarMesh->SetCastShadow(false);
+    PrimaryStarMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    PrimaryStarMesh->bNeverDistanceCull = true;
+    PrimaryStarMesh->SetBoundsScale(10.0f);
 
     PrimaryStarLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("PrimaryStarLight"));
     PrimaryStarLight->SetupAttachment(PrimaryStarMesh);
     PrimaryStarLight->SetAttenuationRadius(1.0e8f);
     PrimaryStarLight->SetIntensity(2.5e6f);
+
+    // System-wide movable DirectionalLight tracking the primary star -> illuminates ship, Waystation,
+    // NPCs, and planets across full astronomical distances without point-light attenuation cutoff.
+    PrimaryStarDirectionalLight = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("PrimaryStarDirectionalLight"));
+    PrimaryStarDirectionalLight->SetupAttachment(SystemRoot);
+    PrimaryStarDirectionalLight->SetMobility(EComponentMobility::Movable);
+    PrimaryStarDirectionalLight->SetIntensity(5.0f);
+    PrimaryStarDirectionalLight->SetLightColor(PrimaryStarLightColor);
+    PrimaryStarDirectionalLight->SetCastShadows(true);
+    PrimaryStarDirectionalLight->SetAtmosphereSunLight(false);
+    PrimaryStarDirectionalLight->DynamicShadowDistanceMovableLight = 120000.0f;
+    PrimaryStarDirectionalLight->LightSourceAngle = 2.0f;
+
+    // Subtle deep-space ambient fill so shadow sides of metallic ships, Waystation, and planets
+    // retain crisp PBR legibility instead of crushing to #000000.
+    SpaceAmbientSkyLight = CreateDefaultSubobject<USkyLightComponent>(TEXT("SpaceAmbientSkyLight"));
+    SpaceAmbientSkyLight->SetupAttachment(SystemRoot);
+    SpaceAmbientSkyLight->SetMobility(EComponentMobility::Movable);
+    SpaceAmbientSkyLight->SourceType = ESkyLightSourceType::SLS_CapturedScene;
+    SpaceAmbientSkyLight->bRealTimeCapture = false;
+    SpaceAmbientSkyLight->bCaptureEmissiveOnly = true;
+    SpaceAmbientSkyLight->bLowerHemisphereIsBlack = false;
+    SpaceAmbientSkyLight->LowerHemisphereColor = FLinearColor(0.08f, 0.12f, 0.18f, 1.0f);
+    SpaceAmbientSkyLight->SkyDistanceThreshold = 1.0e6f;
+    SpaceAmbientSkyLight->SetIntensity(0.35f);
+    SpaceAmbientSkyLight->SetLightColor(FLinearColor(0.48f, 0.68f, 0.90f, 1.0f));
 
     AsteroidBeltISM = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("AsteroidBeltISM"));
     AsteroidBeltISM->SetupAttachment(SystemRoot);
@@ -42,6 +87,7 @@ ASpacewarStarSystemActor::ASpacewarStarSystemActor()
     if (DefaultSphere.Succeeded())
     {
         SphereMeshAsset = DefaultSphere.Object;
+        SkyBackdropMesh->SetStaticMesh(SphereMeshAsset);
         PrimaryStarMesh->SetStaticMesh(SphereMeshAsset);
         AsteroidMeshAsset = DefaultSphere.Object;
         AsteroidBeltISM->SetStaticMesh(AsteroidMeshAsset);
@@ -61,10 +107,123 @@ ASpacewarStarSystemActor::ASpacewarStarSystemActor()
     }
 }
 
+void ASpacewarStarSystemActor::OnConstruction(const FTransform& Transform)
+{
+    Super::OnConstruction(Transform);
+    if (!bAutoBuildPreviewInEditor || HasAnyFlags(RF_ClassDefaultObject))
+    {
+        return;
+    }
+
+    UWorld* World = GetWorld();
+    if (World && (World->WorldType == EWorldType::Editor || World->WorldType == EWorldType::EditorPreview))
+    {
+        BuildEditorPreviewDorvi293();
+    }
+}
+
 void ASpacewarStarSystemActor::BeginPlay()
 {
     Super::BeginPlay();
     BuildFromActiveSubsystem();
+}
+
+void ASpacewarStarSystemActor::EnsureSkyBackdropConfigured()
+{
+    if (SkyBackdropMesh)
+    {
+        if (SphereMeshAsset && SkyBackdropMesh->GetStaticMesh() != SphereMeshAsset)
+        {
+            SkyBackdropMesh->SetStaticMesh(SphereMeshAsset);
+        }
+        SkyBackdropMesh->SetWorldLocation(FVector::ZeroVector);
+        SkyBackdropMesh->SetWorldRotation(FRotator::ZeroRotator);
+        SkyBackdropMesh->SetRelativeScale3D(FVector(SkyDomeRadiusCm / 50.0));
+
+        bool bFallback = true;
+        UMaterialInterface* StarfieldMat = USpacewarMaterialLibrary::LoadSpacewarMaterialWithStatus(
+            ESpacewarMaterialSlot::Starfield, /*bAllowFallback=*/true, bFallback);
+        if (StarfieldMat)
+        {
+            if (!SkyBackdropMaterialInstance || SkyBackdropMaterialInstance->Parent != StarfieldMat)
+            {
+                SkyBackdropMaterialInstance = UMaterialInstanceDynamic::Create(StarfieldMat, this);
+            }
+            if (SkyBackdropMaterialInstance)
+            {
+                if (!bFallback)
+                {
+                    SkyBackdropMaterialInstance->SetScalarParameterValue(TEXT("SkyDomeMode"), 1.0f);
+                    SkyBackdropMaterialInstance->SetScalarParameterValue(TEXT("BrightnessScale"), 1.45f);
+                    SkyBackdropMaterialInstance->SetScalarParameterValue(TEXT("DustIntensity"), 0.72f);
+                    SkyBackdropMaterialInstance->SetScalarParameterValue(TEXT("Scintillate"), 0.0f);
+                }
+                else
+                {
+                    SkyBackdropMaterialInstance->SetVectorParameterValue(
+                        TEXT("Color"), FLinearColor(0.01f, 0.015f, 0.03f, 1.0f));
+                }
+                SkyBackdropMesh->SetMaterial(0, SkyBackdropMaterialInstance);
+            }
+        }
+    }
+
+    if (StarfieldComponent)
+    {
+        StarfieldComponent->SetWorldLocation(FVector::ZeroVector);
+        StarfieldComponent->SetWorldRotation(FRotator::ZeroRotator);
+    }
+}
+
+void ASpacewarStarSystemActor::UpdateStarLightingFromPrimaryStar()
+{
+    if (SkyBackdropMesh)
+    {
+        SkyBackdropMesh->SetWorldLocation(FVector::ZeroVector);
+    }
+    if (StarfieldComponent)
+    {
+        StarfieldComponent->SetWorldLocation(FVector::ZeroVector);
+    }
+
+    if (PrimaryStarDirectionalLight && PrimaryStarMesh)
+    {
+        const FVector StarWorldLoc = PrimaryStarMesh->GetComponentLocation();
+        // Shine from the primary star directly toward local render origin (0,0,0) where the player sits.
+        FVector LightDir = (-StarWorldLoc).GetSafeNormal();
+        if (LightDir.IsNearlyZero())
+        {
+            LightDir = FVector(0.85f, -0.45f, -0.25f).GetSafeNormal();
+        }
+        PrimaryStarDirectionalLight->SetWorldRotation(LightDir.Rotation());
+        PrimaryStarDirectionalLight->SetLightColor(PrimaryStarLightColor);
+    }
+
+    if (SpaceAmbientSkyLight)
+    {
+        if (UWorld* World = GetWorld())
+        {
+            if (World->Scene)
+            {
+                SpaceAmbientSkyLight->RecaptureSky();
+            }
+        }
+    }
+}
+
+void ASpacewarStarSystemActor::BuildEditorPreviewDorvi293()
+{
+    const SpacewarCore::StarSystemData DebugSys = SpacewarCore::StarSystemGenerator::GenerateDebugStarSystem();
+    SpacewarCore::OriginShiftFrame PreviewOrigin(SpacewarCore::kDefaultOriginShiftThresholdMeters);
+    PreviewOrigin.ForceOrigin({{SpacewarCore::AUToMeters(1.0), 0.0, 0.0}});
+    const SpacewarCore::ScaleModel Scale{OrbitalDistanceCompression, BodyRadiusCompression};
+
+    BuildFromData(DebugSys, PreviewOrigin, Scale);
+
+    if (StarfieldComponent)
+    {
+        StarfieldComponent->PopulateDeterministicBackdrop(static_cast<int64>(DebugSys.sectorId.value), StarfieldComponent->MinCatalogStarCount);
+    }
 }
 
 void ASpacewarStarSystemActor::BuildFromActiveSubsystem()
@@ -144,10 +303,14 @@ void ASpacewarStarSystemActor::BuildFromData(
     BuiltStarCount = 0;
     bUsingAuthoredMaterials = false;
 
+    EnsureSkyBackdropConfigured();
+
     if (StarfieldComponent)
     {
         StarfieldComponent->EnsureStarfieldMaterialLoaded();
     }
+
+    const double DistScaleRatio = FMath::Max(1.0e-9, Scale.distanceCompression / 1.0e-5);
 
     bool bAnyAuthoredMaterial = false;
     FVector PrimaryStarLocationCm = FVector::ZeroVector;
@@ -179,14 +342,30 @@ void ASpacewarStarSystemActor::BuildFromData(
                 PrimaryStarMesh->SetStaticMesh(SphereMeshAsset);
             }
 
-            const double StarRadiusCm = bCompactRemnant
-                ? 750.0
-                : FMath::Max(500.0, Star.radiusSolar * 695700.0 * 1000.0 * Scale.bodyRadiusCompression * 0.05);
+            // Explicit visual presentation scale (does NOT alter SpacewarCore SI physics):
+            // Renders a vivid ~4.3 deg solar disk for Dorvi-293 A at 1.0 AU (1.496e8 cm).
+            double StarRadiusCm = 0.0;
+            if (bUseCelestialPresentationScale)
+            {
+                const double BaseSolarVisualCm = 5.4e6 * DistScaleRatio;
+                StarRadiusCm = bCompactRemnant
+                    ? FMath::Max(1.85e6 * DistScaleRatio, 750.0)
+                    : FMath::Clamp(BaseSolarVisualCm * FMath::Pow(FMath::Max(0.15, Star.radiusSolar), 0.35),
+                        2.5e6 * DistScaleRatio, 1.2e7 * DistScaleRatio);
+            }
+            else
+            {
+                StarRadiusCm = bCompactRemnant
+                    ? 750.0
+                    : FMath::Max(500.0, Star.radiusSolar * 695700.0 * 1000.0 * Scale.bodyRadiusCompression * 0.05);
+            }
             PrimaryStarMesh->SetRelativeScale3D(FVector(StarRadiusCm / 50.0));
-            PrimaryStarLight->SetLightColor(FLinearColor(
-                static_cast<float>(Star.colorRGB.r),
-                static_cast<float>(Star.colorRGB.g),
-                static_cast<float>(Star.colorRGB.b)));
+            PrimaryStarLightColor = FLinearColor(
+                FMath::Clamp(static_cast<float>(Star.colorRGB.r * 0.85 + 0.15), 0.35f, 1.0f),
+                FMath::Clamp(static_cast<float>(Star.colorRGB.g * 0.85 + 0.15), 0.35f, 1.0f),
+                FMath::Clamp(static_cast<float>(Star.colorRGB.b * 0.85 + 0.12), 0.30f, 1.0f),
+                1.0f);
+            PrimaryStarLight->SetLightColor(PrimaryStarLightColor);
 
             bool bFallback = true;
             if (UMaterialInstanceDynamic* StarMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(this, StarSlot, true, bFallback))
@@ -233,7 +412,22 @@ void ASpacewarStarSystemActor::BuildFromData(
             CompMesh->SetStaticMesh((bIsBlackHole && PlaneMeshAsset) ? PlaneMeshAsset.Get() : SphereMeshAsset.Get());
             CompMesh->SetCastShadow(false);
             CompMesh->SetRelativeLocation(StarLocCm);
-            const double RadiusCm = bCompactRemnant ? 650.0 : FMath::Max(450.0, Star.radiusSolar * 695700.0 * 1000.0 * Scale.bodyRadiusCompression * 0.04);
+            CompMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            CompMesh->bNeverDistanceCull = true;
+            CompMesh->SetBoundsScale(10.0f);
+            double RadiusCm = 0.0;
+            if (bUseCelestialPresentationScale)
+            {
+                const double BaseCompVisualCm = 4.2e6 * DistScaleRatio;
+                RadiusCm = bCompactRemnant
+                    ? FMath::Max(1.85e6 * DistScaleRatio, 650.0)
+                    : FMath::Clamp(BaseCompVisualCm * FMath::Pow(FMath::Max(0.15, Star.radiusSolar), 0.35),
+                        1.8e6 * DistScaleRatio, 9.0e6 * DistScaleRatio);
+            }
+            else
+            {
+                RadiusCm = bCompactRemnant ? 650.0 : FMath::Max(450.0, Star.radiusSolar * 695700.0 * 1000.0 * Scale.bodyRadiusCompression * 0.04);
+            }
             CompMesh->SetRelativeScale3D(FVector(RadiusCm / 50.0));
 
             bool bFallback = true;
@@ -297,15 +491,18 @@ void ASpacewarStarSystemActor::BuildFromData(
             if (!bPlanetFallback)
             {
                 bAnyAuthoredMaterial = true;
+                // Ensure sunlit rocky/airless worlds keep readable geological surface contrast under deep-space directional lighting.
+                const float MinAlbedo = (P.archetype == SpacewarCore::PlanetArchetype::Rocky ||
+                                         P.archetype == SpacewarCore::PlanetArchetype::Airless) ? 0.14f : 0.04f;
                 PlanetMID->SetVectorParameterValue(TEXT("PrimaryColor"), FLinearColor(
-                    static_cast<float>(P.surfacePrimaryRgb.r),
-                    static_cast<float>(P.surfacePrimaryRgb.g),
-                    static_cast<float>(P.surfacePrimaryRgb.b),
+                    FMath::Max(MinAlbedo, static_cast<float>(P.surfacePrimaryRgb.r)),
+                    FMath::Max(MinAlbedo, static_cast<float>(P.surfacePrimaryRgb.g)),
+                    FMath::Max(MinAlbedo, static_cast<float>(P.surfacePrimaryRgb.b)),
                     1.0f));
                 PlanetMID->SetVectorParameterValue(TEXT("SecondaryColor"), FLinearColor(
-                    static_cast<float>(P.surfaceSecondaryRgb.r),
-                    static_cast<float>(P.surfaceSecondaryRgb.g),
-                    static_cast<float>(P.surfaceSecondaryRgb.b),
+                    FMath::Max(MinAlbedo + 0.08f, static_cast<float>(P.surfaceSecondaryRgb.r)),
+                    FMath::Max(MinAlbedo + 0.08f, static_cast<float>(P.surfaceSecondaryRgb.g)),
+                    FMath::Max(MinAlbedo + 0.08f, static_cast<float>(P.surfaceSecondaryRgb.b)),
                     1.0f));
                 PlanetMID->SetScalarParameterValue(TEXT("SeedOffset"), static_cast<float>((P.id.value % 997ULL) * 0.17 + 1.3));
 
@@ -337,7 +534,27 @@ void ASpacewarStarSystemActor::BuildFromData(
             MeshComp->SetMaterial(0, PlanetMID);
         }
 
-        const double RadiusCm = FMath::Max(250.0, P.radiusKm * 1000.0 * Scale.bodyRadiusCompression * 0.15);
+        double RadiusCm = 0.0;
+        if (bUseCelestialPresentationScale)
+        {
+            // Explicit visual presentation scale: ~9.9 deg disc (23.5 deg with rings) for nearby
+            // hero world Dorvi-293 I at 1.12 AU, ~6.8 deg for Dorvi-293 II at 1.48 AU, clamped
+            // safely below inter-orbital spacing so planets never collide with ship or neighbors.
+            const double RefEarthVisualCm = 1.35e7 * DistScaleRatio;
+            const double NormRadius = FMath::Max(0.25, P.radiusKm / 6371.0);
+            RadiusCm = FMath::Clamp(
+                RefEarthVisualCm * FMath::Pow(NormRadius, 0.42),
+                6.5e6 * DistScaleRatio,
+                3.2e7 * DistScaleRatio);
+        }
+        else
+        {
+            RadiusCm = FMath::Max(250.0, P.radiusKm * 1000.0 * Scale.bodyRadiusCompression * 0.15);
+        }
+        MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        MeshComp->SetCastShadow(false);
+        MeshComp->bNeverDistanceCull = true;
+        MeshComp->SetBoundsScale(10.0f);
         MeshComp->SetRelativeScale3D(FVector(RadiusCm / 50.0));
         MeshComp->RegisterComponent();
         PlanetMeshes.Add(MeshComp);
@@ -358,9 +575,10 @@ void ASpacewarStarSystemActor::BuildFromData(
                         static_cast<float>(P.atmosphere.rayleighRgb.g),
                         static_cast<float>(P.atmosphere.rayleighRgb.b),
                         1.0f));
-                    AtmoMID->SetScalarParameterValue(TEXT("OpticalDepth"), FMath::Clamp(static_cast<float>(P.atmosphere.surfacePressureAtm * 0.8 + 0.8), 0.6f, 2.4f));
-                    AtmoMID->SetScalarParameterValue(TEXT("MieFactor"), FMath::Clamp(static_cast<float>(P.atmosphere.mieFactor + 0.25), 0.15f, 0.85f));
-                    AtmoMID->SetScalarParameterValue(TEXT("Intensity"), 2.2f);
+                    AtmoMID->SetScalarParameterValue(TEXT("OpticalDepth"), FMath::Clamp(static_cast<float>(P.atmosphere.surfacePressureAtm * 0.45 + 0.55), 0.45f, 1.35f));
+                    AtmoMID->SetScalarParameterValue(TEXT("MieFactor"), FMath::Clamp(static_cast<float>(P.atmosphere.mieFactor + 0.18), 0.12f, 0.65f));
+                    AtmoMID->SetScalarParameterValue(TEXT("NormalizedAltitude"), 0.16f);
+                    AtmoMID->SetScalarParameterValue(TEXT("Intensity"), 1.15f);
 
                     const FName AtmoName(*FString::Printf(TEXT("PlanetAtmosphere_%d"), i));
                     UStaticMeshComponent* AtmoComp = NewObject<UStaticMeshComponent>(this, AtmoName);
@@ -368,7 +586,9 @@ void ASpacewarStarSystemActor::BuildFromData(
                     AtmoComp->SetStaticMesh(SphereMeshAsset);
                     AtmoComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
                     AtmoComp->SetCastShadow(false);
-                    AtmoComp->SetRelativeScale3D(FVector(1.055f));
+                    AtmoComp->bNeverDistanceCull = true;
+                    AtmoComp->SetBoundsScale(10.0f);
+                    AtmoComp->SetRelativeScale3D(FVector(1.06f));
                     AtmoComp->SetMaterial(0, AtmoMID);
                     AtmoComp->RegisterComponent();
                     AtmosphereMeshes.Add(AtmoComp);
@@ -383,7 +603,12 @@ void ASpacewarStarSystemActor::BuildFromData(
             RingComp->SetupAttachment(MeshComp);
             RingComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             RingComp->SetCastShadow(false);
-            const double OuterScale = FMath::Max(2.2, P.rings.outerRadiusKm / FMath::Max(1.0, P.radiusKm));
+            RingComp->bNeverDistanceCull = true;
+            RingComp->SetBoundsScale(10.0f);
+            // Tilt ring disc off the ecliptic plane so rings read with rich 3D depth from orbital viewpoints.
+            const float RingTiltPitch = FMath::Clamp(static_cast<float>(P.axialTiltDeg), 18.0f, 34.0f);
+            RingComp->SetRelativeRotation(FRotator(RingTiltPitch, 14.0f, -12.0f));
+            const double OuterScale = FMath::Max(2.3, P.rings.outerRadiusKm / FMath::Max(1.0, P.radiusKm));
 
             bool bRingFallback = true;
             if (UMaterialInstanceDynamic* RingMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(this, ESpacewarMaterialSlot::Ring, true, bRingFallback))
@@ -532,6 +757,7 @@ void ASpacewarStarSystemActor::BuildFromData(
     }
 
     bUsingAuthoredMaterials = bAnyAuthoredMaterial;
+    UpdateStarLightingFromPrimaryStar();
 
     UE_LOG(LogSpacewar, Log, TEXT("Built StarSystemActor '%s' (%d stars, %d planets, %d atmospheres, %d rings, %d nebulae, beacon=%s, %d asteroids, authoredMats=%s)"),
         UTF8_TO_TCHAR(SystemData.name.c_str()),
@@ -566,5 +792,8 @@ void ASpacewarStarSystemActor::RefreshTransformsFromOrigin(const SpacewarCore::O
         (BuildOriginMeters.z - CurrentOrigin.z) * CmPerMeter);
 
     SetActorLocation(BaseActorLocationCm + OffsetCm, false, nullptr, ETeleportType::TeleportPhysics);
+    // Keep distant 360-deg sky-dome & catalog starfield pinned at render origin (0,0,0)
+    // and update directional sunlight direction from shifted primary star.
+    UpdateStarLightingFromPrimaryStar();
     ++OriginRefreshCount;
 }

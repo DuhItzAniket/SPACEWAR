@@ -170,6 +170,9 @@ void USpacewarFlightComponent::StepFlight(float DeltaTime, USpacewarUniverseSubs
 
     if (Univ)
     {
+        const FVector PrevActorLocCm = Owner->GetActorLocation();
+        const SpacewarCore::ScaleModel Scale{OrbitalDistanceCompression, 1.0e-3};
+        bool bShiftedOrigin = false;
         SpacewarCore::Vec3d ShiftDelta{};
         if (Univ->GetOriginFrame().UpdateOriginIfNeeded(FlightState.position, ShiftDelta))
         {
@@ -177,12 +180,23 @@ void USpacewarFlightComponent::StepFlight(float DeltaTime, USpacewarUniverseSubs
             const double CmPerMeter = OrbitalDistanceCompression * SpacewarCore::kUnrealCmPerMeter;
             LastOriginShiftCm = FVector(-ShiftDelta.x * CmPerMeter, -ShiftDelta.y * CmPerMeter, -ShiftDelta.z * CmPerMeter);
             ++OriginShiftCount;
+            bShiftedOrigin = true;
             PropagateOriginShift(Univ, LastOriginShiftCm);
         }
 
-        const SpacewarCore::ScaleModel Scale{OrbitalDistanceCompression, 1.0e-3};
         const SpacewarCore::UnrealRenderCoordCm RenderCm = Univ->GetOriginFrame().SystemToUnrealCm(FlightState.position, Scale);
-        Owner->SetActorLocation(FVector(RenderCm.value.x, RenderCm.value.y, RenderCm.value.z), false, nullptr, ETeleportType::TeleportPhysics);
+        const FVector NewActorLocCm(RenderCm.value.x, RenderCm.value.y, RenderCm.value.z);
+        Owner->SetActorLocation(NewActorLocCm, false, nullptr, ETeleportType::TeleportPhysics);
+
+        // Guard against any uninitialized pre-shift teleport mismatch (e.g. pawn spawned away from
+        // OriginFrame before Tick 1): snap chase camera directly instead of dragging lag across 1 AU.
+        if (bShiftedOrigin && FVector::DistSquared(PrevActorLocCm + LastOriginShiftCm, NewActorLocCm) >= FMath::Square(5000.0))
+        {
+            if (ASpacewarShipPawn* ShipPawn = Cast<ASpacewarShipPawn>(Owner))
+            {
+                ShipPawn->HandleOriginShifted(FVector::ZeroVector, true);
+            }
+        }
     }
 
     const FQuat NewQuat(

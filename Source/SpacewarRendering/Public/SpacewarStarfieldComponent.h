@@ -29,8 +29,14 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Starfield")
     UMaterialInterface* EnsureStarfieldMaterialLoaded();
 
-    // Populates instanced sky-shell markers from a deterministic SectorSummary.
+    // Populates instanced sky-shell markers from a deterministic SectorSummary
+    // (supplementing with deterministic 360-deg spectral stars up to MinCatalogStarCount).
     void PopulateFromSector(const SpacewarCore::SectorSummary& Sector, const SpacewarCore::GalaxyCoordLy& ViewerPosLy);
+
+    // Populates a deterministic 360-deg spectral catalog starfield without a SectorSummary
+    // (used for Editor Viewport preview and fallback when streaming is unavailable).
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Starfield")
+    void PopulateDeterministicBackdrop(int64 Seed = 0, int32 StarCount = 720);
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Starfield")
     bool IsUsingFallbackMaterial() const { return bUsingFallbackMaterial; }
@@ -41,14 +47,21 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Starfield")
     TObjectPtr<UMaterialInterface> StarfieldMaterialOverride;
 
+    // 50,000 km sky shell: strictly beyond 25.3 AU outer planets (~3.8e9 cm) and inside
+    // SkyBackdropMesh (~6.0e9 cm), pinned to render origin (0,0,0) across origin shifts.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Starfield")
-    double SkyShellRadiusCm = 5.0e7;
+    double SkyShellRadiusCm = 5.0e9;
+
+    // Scaled so bright catalog stars subtend ~1.2-2.8 px crisp points on 1080p at SkyShellRadiusCm = 5.0e9 cm.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Starfield")
+    float BaseStarScale = 90000.0f;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Starfield")
-    float BaseStarScale = 35.0f;
+    float BrightnessScale = 3.2f;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Starfield")
-    float BrightnessScale = 3.5f;
+    // Minimum 360-deg catalog star count guaranteed around the sky shell.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Starfield", meta=(ClampMin="600", ClampMax="4096"))
+    int32 MinCatalogStarCount = 720;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Starfield")
     bool bEnableSubtleScintillation = false;

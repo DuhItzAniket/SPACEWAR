@@ -15,6 +15,8 @@ class SPACEWAR_API ASpacewarGameMode : public AGameModeBase
 public:
     ASpacewarGameMode();
 
+    virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
+
 protected:
     virtual void BeginPlay() override;
 };

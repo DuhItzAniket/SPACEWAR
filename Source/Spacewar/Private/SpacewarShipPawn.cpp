@@ -65,17 +65,24 @@ ASpacewarShipPawn::ASpacewarShipPawn()
     CockpitCamera->SetUsingAbsoluteScale(true);
     CockpitCamera->SetFieldOfView(FirstPersonFovDeg);
     CockpitCamera->bUsePawnControlRotation = false;
+    // Prevent AActor::InitializeComponents() from auto-activating CockpitCamera on spawn while in 3P mode!
+    CockpitCamera->SetAutoActivate(false);
     SyncCockpitCameraPosition();
 
     ExternalSpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("ExternalSpringArm"));
     ExternalSpringArm->SetupAttachment(HullMesh);
+    ExternalSpringArm->SetUsingAbsoluteScale(true);
     ExternalSpringArm->TargetArmLength = TargetChaseArmLength;
+    ExternalSpringArm->SocketOffset = FVector(0.0f, 0.0f, 220.0f);
+    ExternalSpringArm->SetRelativeRotation(FRotator(-6.0f, 0.0f, 0.0f));
     ExternalSpringArm->bEnableCameraLag = true;
     ExternalSpringArm->CameraLagSpeed = 6.0f;
     ExternalSpringArm->bDoCollisionTest = false;
 
     ExternalCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("ExternalCamera"));
     ExternalCamera->SetupAttachment(ExternalSpringArm, USpringArmComponent::SocketName);
+    ExternalCamera->SetUsingAbsoluteScale(true);
+    ExternalCamera->SetAutoActivate(true);
 
     FlightComponent = CreateDefaultSubobject<USpacewarFlightComponent>(TEXT("FlightComponent"));
     ShipSystemsComponent = CreateDefaultSubobject<USpacewarShipSystemsComponent>(TEXT("ShipSystemsComponent"));
@@ -106,6 +113,14 @@ void ASpacewarShipPawn::PostInitializeComponents()
     Super::PostInitializeComponents();
     EnsureExteriorHullBuilt();
     SyncCockpitCameraPosition();
+    if (CockpitCamera)
+    {
+        CockpitCamera->SetActive(ActiveCameraMode == ESpacewarCameraMode::FirstPersonCockpit);
+    }
+    if (ExternalCamera)
+    {
+        ExternalCamera->SetActive(ActiveCameraMode == ESpacewarCameraMode::ThirdPersonExternal);
+    }
     SyncExteriorHullVisibility();
     if (CombatComponent)
     {
@@ -424,7 +439,7 @@ void ASpacewarShipPawn::BeginPlay()
     EnsureRuntimeInputAssets();
     EnsureExteriorHullBuilt();
     EnsureInteriorSpawned();
-    SyncCockpitCameraPosition();
+    SetCameraMode(ActiveCameraMode);
     SyncExteriorHullVisibility();
 
     MenuState.GraphicsPresetIndex = static_cast<int32>(USpacewarScalabilityManager::GetActiveQualityPreset());
@@ -434,6 +449,8 @@ void ASpacewarShipPawn::BeginPlay()
     {
         if (USpacewarUniverseSubsystem* Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>())
         {
+            AlignInitialOrbitalVista(Univ);
+
             // Place live game sessions in a bound elliptical orbit around the primary star if uninitialized.
             if (FlightComponent && FlightComponent->GetCurrentSpeedMps() < 1.0 && !Univ->GetActiveSystem().stars.empty())
             {
@@ -619,16 +636,68 @@ void ASpacewarShipPawn::SyncCockpitCameraPosition()
     {
         return;
     }
-    const FVector EyeLocal = IsValid(InteriorActor)
+    // Slight aft & elevated eye position above the pilot backrest (Z=128) with -6.5 deg pitch
+    // keeps all 3 live 3D cockpit MFDs cleanly above the bottom screen edge while preserving wide
+    // unobstructed space visibility out the forward canopy.
+    const FVector BaseEyeLocal = IsValid(InteriorActor)
         ? InteriorActor->GetPilotSeatEyeLocalLocation()
         : FVector(524.0, 0.0, 134.0);
+    const FVector EyeLocal = BaseEyeLocal + FVector(-22.0, 0.0, 10.0);
     const FVector RootScale = HullMesh ? HullMesh->GetRelativeScale3D() : FVector::OneVector;
     const FVector Compensated(
         FMath::Abs(RootScale.X) > KINDA_SMALL_NUMBER ? (EyeLocal.X / RootScale.X) : EyeLocal.X,
         FMath::Abs(RootScale.Y) > KINDA_SMALL_NUMBER ? (EyeLocal.Y / RootScale.Y) : EyeLocal.Y,
         FMath::Abs(RootScale.Z) > KINDA_SMALL_NUMBER ? (EyeLocal.Z / RootScale.Z) : EyeLocal.Z);
     CockpitCamera->SetRelativeLocation(Compensated);
+    CockpitCamera->SetRelativeRotation(FRotator(-6.5f, 0.0f, 0.0f));
     CockpitCamera->SetFieldOfView(FirstPersonFovDeg);
+}
+
+void ASpacewarShipPawn::SnapExternalCameraToShip()
+{
+    if (!ExternalSpringArm)
+    {
+        return;
+    }
+    const bool bSavedLag = ExternalSpringArm->bEnableCameraLag;
+    const bool bSavedRotLag = ExternalSpringArm->bEnableCameraRotationLag;
+    ExternalSpringArm->bEnableCameraLag = false;
+    ExternalSpringArm->bEnableCameraRotationLag = false;
+    ExternalSpringArm->TickComponent(0.0f, LEVELTICK_All, nullptr);
+    ExternalSpringArm->bEnableCameraLag = bSavedLag;
+    ExternalSpringArm->bEnableCameraRotationLag = bSavedRotLag;
+}
+
+void ASpacewarShipPawn::AlignInitialOrbitalVista(USpacewarUniverseSubsystem* Univ)
+{
+    if (!Univ || !FlightComponent)
+    {
+        return;
+    }
+
+    SpacewarCore::FlightState& FS = FlightComponent->GetMutableFlightState();
+    if (Univ->GetOriginFrame().GetOrigin().value.LengthSquared() < 1.0)
+    {
+        Univ->GetOriginFrame().ForceOrigin(FS.position);
+    }
+
+    const SpacewarCore::ScaleModel Scale{FlightComponent->OrbitalDistanceCompression, 1.0e-3};
+    const SpacewarCore::UnrealRenderCoordCm StartCm = Univ->GetOriginFrame().SystemToUnrealCm(FS.position, Scale);
+    const FVector StartLoc(StartCm.value.x, StartCm.value.y, StartCm.value.z);
+
+    // Canonical Dorvi-293 opening vista heading at Origin=(1.0 AU, 0, 0):
+    // Yaw +145 deg frames Dorvi-293 A (+180), Vespera Raider (+166), Waystation (+136.8),
+    // Hero Ringed Planet Dorvi-293 I (+128.8), and HZ Super-Earth Dorvi-293 II (+108.9) in 90 deg FOV.
+    const FRotator InitialVistaRot(0.0, 145.0, 0.0);
+    const FQuat InitialVistaQuat = InitialVistaRot.Quaternion();
+    FS.orientation = SpacewarCore::Quatd(
+        InitialVistaQuat.W,
+        InitialVistaQuat.X,
+        InitialVistaQuat.Y,
+        InitialVistaQuat.Z).Normalized();
+
+    SetActorLocationAndRotation(StartLoc, InitialVistaRot, false, nullptr, ETeleportType::TeleportPhysics);
+    SnapExternalCameraToShip();
 }
 
 void ASpacewarShipPawn::SetChaseCameraDistanceCm(float InDistanceCm)
@@ -663,14 +732,20 @@ FVector ASpacewarShipPawn::GetActiveCameraWorldLocation() const
     return GetActorLocation();
 }
 
-void ASpacewarShipPawn::HandleOriginShifted(const FVector& ShiftCm)
+void ASpacewarShipPawn::HandleOriginShifted(const FVector& ShiftCm, bool bSnapCameraInsteadOfOffset)
 {
-    if (ExternalSpringArm)
+    if (!ExternalSpringArm)
     {
-        // Shifts USpringArmComponent's internal PreviousDesiredLoc / PreviousArmOrigin lag history
-        // by ShiftCm so 3P chase camera lag stays continuous across floating-origin rebases.
-        ExternalSpringArm->ApplyWorldOffset(ShiftCm, true);
+        return;
     }
+    if (bSnapCameraInsteadOfOffset)
+    {
+        SnapExternalCameraToShip();
+        return;
+    }
+    // Shifts USpringArmComponent's internal PreviousDesiredLoc / PreviousArmOrigin lag history
+    // by ShiftCm so 3P chase camera lag stays continuous across floating-origin rebases.
+    ExternalSpringArm->ApplyWorldOffset(ShiftCm, true);
 }
 
 void ASpacewarShipPawn::ToggleCameraMode()

@@ -38,6 +38,10 @@ FString USpacewarUniverseSubsystem::GenerateDebugStarSystem()
     ActiveSystem = SpacewarCore::StarSystemGenerator::GenerateDebugStarSystem();
     SpacewarCore::PersistenceManager::ApplyDeltasToSystem(ActiveSystem, ActiveArchive);
 
+    // Pre-anchor the floating-origin frame to the player's canonical 1.0 AU orbital spawn
+    // before any level actors build or tick, eliminating any Tick-1 -1,496 km world shift.
+    OriginFrame.ForceOrigin({{SpacewarCore::AUToMeters(1.0), 0.0, 0.0}});
+
     if (StreamingManager.IsValid())
     {
         StreamingManager->GetOrLoadSectorSync(ActiveSystem.sectorIndex);

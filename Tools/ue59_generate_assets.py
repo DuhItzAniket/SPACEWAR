@@ -1181,34 +1181,113 @@ return diskGlow;
 
 
 def build_m_spacewar_starfield():
+    """
+    Dual-mode unlit TwoSided starfield shader:
+      - SkyDomeMode < 0.5: InstancedStaticMesh per-star spectral catalog spheres
+        (PerInstanceCustomData [0..3] = R, G, B, RelMag via SW_EvaluateStarRadiance).
+      - SkyDomeMode >= 0.5: 360-deg spherical procedural multi-scale starfield +
+        subtle warm-amber/deep-teal galactic dust band on grounded navy-black deep space
+        for ASpacewarStarSystemActor::SkyBackdropMesh.
+    """
     mat = _get_or_create_material("M_SpacewarStarfield")
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    mat.set_editor_property("two_sided", False)
+    mat.set_editor_property("two_sided", True)
     MEL.set_base_material_usage(mat, unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES, True)
 
-    wn = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -620, -320)
-    cam_vec = MEL.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS, -620, -220)
-    time_node = MEL.create_material_expression(mat, unreal.MaterialExpressionTime, -620, -120)
+    wn = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -620, -360)
+    cam_vec = MEL.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS, -620, -260)
+    time_node = MEL.create_material_expression(mat, unreal.MaterialExpressionTime, -620, -160)
 
     # Matches USpacewarStarfieldComponent::NumCustomDataFloats = 4: [0]=R, [1]=G, [2]=B, [3]=RelMag
     defaults = [(0, 1.0), (1, 0.96), (2, 0.90), (3, 1.0)]
     picd_nodes = []
     for idx, default_val in defaults:
         node = MEL.create_material_expression(
-            mat, unreal.MaterialExpressionPerInstanceCustomData, -620, -10 + idx * 95
+            mat, unreal.MaterialExpressionPerInstanceCustomData, -620, -50 + idx * 95
         )
         node.set_editor_property("data_index", idx)
         node.set_editor_property("const_default_value", float(default_val))
         picd_nodes.append(node)
 
-    p_scint = _make_scalar_param(mat, "Scintillate", 0.0, -620, 390)
-    p_bright = _make_scalar_param(mat, "BrightnessScale", 3.5, -620, 480)
+    p_scint = _make_scalar_param(mat, "Scintillate", 0.0, -620, 350)
+    p_bright = _make_scalar_param(mat, "BrightnessScale", 4.5, -620, 440)
+    p_sky_mode = _make_scalar_param(mat, "SkyDomeMode", 0.0, -620, 530)
+    p_dust = _make_scalar_param(mat, "DustIntensity", 0.72, -620, 620)
 
     hlsl_code = """
 float3 nWorld = normalize(WorldNormal + float3(1e-5, 0.0, 0.0));
 float3 vDir = normalize(ViewDir + float3(1e-5, 0.0, 0.0));
-float ndotv = saturate(dot(nWorld, vDir));
+
+if (SkyDomeMode > 0.5)
+{
+    // 360-deg spherical procedural starfield + subtle galactic dust band evaluated directly
+    // from outward camera ray direction (zero pole pinching, zero UV seams, crisp HDR stars).
+    float3 rayDir = normalize(-vDir + float3(1e-5, 0.0, 0.0));
+
+    // Grounded astronomy deep-space navy-black base (never crushes to pure flat #000000)
+    float3 galAxis = normalize(float3(0.28, -0.52, 0.80));
+    float galLat = dot(rayDir, galAxis);
+    float galBand = exp(-(galLat * galLat) * 10.5);
+
+    // Layered trigonometric 3D filament modulation for subtle galactic dust wisps
+    float w1 = 0.5 + 0.5 * sin(rayDir.x * 9.0 + sin(rayDir.y * 13.0) * 1.4 + rayDir.z * 7.0);
+    float w2 = 0.5 + 0.5 * cos(rayDir.y * 17.0 - rayDir.z * 11.0 + sin(rayDir.x * 15.0) * 1.2);
+    float w3 = 0.5 + 0.5 * sin((rayDir.x + rayDir.z) * 23.0 - rayDir.y * 19.0);
+    float dustCloud = saturate(w1 * 0.45 + w2 * 0.35 + w3 * 0.20);
+    float darkRift = 1.0 - 0.55 * exp(-(galLat * galLat) * 75.0) * smoothstep(0.35, 0.78, w2);
+
+    float3 spaceBase = float3(0.00035, 0.00060, 0.00145);
+    float3 dustColor = lerp(float3(0.005, 0.015, 0.026), float3(0.020, 0.012, 0.006), w1 * 0.75);
+    float3 skyColor = spaceBase + dustColor * galBand * (0.25 + 0.75 * dustCloud) * darkRift * max(DustIntensity, 0.0);
+
+    // 3 multi-scale 3D procedural star layers (pinpoint hero stars, mid field, fine galactic dust stars)
+    float3 starAccum = float3(0.0, 0.0, 0.0);
+    const float layerScales[3] = { 96.0, 210.0, 420.0 };
+    const float layerThresh[3] = { 0.962, 0.935, 0.905 };
+    const float layerSharp[3]  = { 620.0, 920.0, 1450.0 };
+    const float layerGain[3]   = { 2.8, 1.25, 0.45 };
+
+    [unroll]
+    for (int li = 0; li < 3; ++li)
+    {
+        float3 p = rayDir * layerScales[li];
+        float3 cell = floor(p);
+        float3 f = frac(p);
+
+        float h0 = frac(sin(dot(cell, float3(127.1, 311.7, 74.7)) + (float)li * 19.3) * 43758.5453);
+        float h1 = frac(sin(dot(cell, float3(269.5, 183.3, 246.1)) + (float)li * 31.7) * 43758.5453);
+        float h2 = frac(sin(dot(cell, float3(113.5, 271.9, 124.6)) + (float)li * 47.1) * 43758.5453);
+        float h3 = frac(sin(dot(cell, float3(419.2, 371.9, 287.3)) + (float)li * 11.9) * 43758.5453);
+
+        // Increase star density subtly inside the galactic band
+        float effThresh = layerThresh[li] - galBand * 0.045;
+        if (h0 > effThresh)
+        {
+            float3 starCenter = float3(0.18, 0.18, 0.18) + 0.64 * float3(h1, h2, h3);
+            float3 delta = f - starCenter;
+            float distSq = dot(delta, delta);
+            float core = exp(-distSq * layerSharp[li]);
+            float halo = exp(-distSq * (layerSharp[li] * 0.22)) * 0.09;
+
+            float magNorm = saturate((h0 - effThresh) / max(1.0 - effThresh, 1e-3));
+            float magBoost = 0.30 + 1.70 * (magNorm * magNorm);
+
+            // Realistic spectral star tint (O/B blue-white -> F/G crisp white-gold -> K/M warm amber)
+            float3 tint = (h3 < 0.22) ? float3(0.68, 0.84, 1.0)
+                        : (h3 < 0.58) ? float3(0.98, 0.98, 1.0)
+                        : (h3 < 0.84) ? float3(1.0, 0.86, 0.62)
+                                      : float3(1.0, 0.66, 0.38);
+
+            starAccum += tint * (core + halo) * magBoost * layerGain[li];
+        }
+    }
+
+    return skyColor + starAccum * max(BrightnessScale * 0.55, 0.1);
+}
+
+// Per-instance catalog star sphere mode (SkyDomeMode < 0.5)
+float ndotv = abs(dot(nWorld, vDir));
 float radial = sqrt(max(1.0 - ndotv * ndotv, 0.0));
 float2 centeredUV = float2(radial * 0.85, 0.0);
 float3 starColor = max(float3(StarR, StarG, StarB), float3(0.02, 0.02, 0.02));
@@ -1239,14 +1318,17 @@ return rad * max(BrightnessScale, 0.1);
             ("TimeSec", time_node, ""),
             ("Scintillate", p_scint, ""),
             ("BrightnessScale", p_bright, ""),
+            ("SkyDomeMode", p_sky_mode, ""),
+            ("DustIntensity", p_dust, ""),
         ],
     )
     _connect_prop(custom, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
 
     def _fallback(m):
+        m.set_editor_property("two_sided", True)
         MEL.set_base_material_usage(m, unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES, True)
         col = _make_vector_param(m, "Color", (1.0, 0.96, 0.90, 1.0), -420, -60)
-        b = _make_scalar_param(m, "BrightnessScale", 3.5, -420, 120)
+        b = _make_scalar_param(m, "BrightnessScale", 4.5, -420, 120)
         mul = MEL.create_material_expression(m, unreal.MaterialExpressionMultiply, -180, 0)
         _connect_expr(col, "RGB", mul, "A")
         _connect_expr(b, "", mul, "B")
@@ -1662,27 +1744,30 @@ return baseCol;
 
 
 def build_m_spacewar_interior_glass():
-    """Translucent dark-tinted cockpit canopy glass with aerospace Fresnel reflection sheen."""
+    """Ultra-clear optical aerospace cockpit canopy glass with subtle Fresnel grazing sheen only."""
     mat = _get_or_create_material("M_SpacewarInteriorGlass")
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("two_sided", False)
 
     wn = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -560, -220)
     cam_vec = MEL.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS, -560, -120)
-    p_color = _make_vector_param(mat, "Color", (0.06, 0.15, 0.22, 1.0), -560, -10)
-    p_base_op = _make_scalar_param(mat, "Opacity", 0.16, -560, 160)
-    p_fres_op = _make_scalar_param(mat, "FresnelOpacity", 0.46, -560, 250)
-    p_spec_tint = _make_scalar_param(mat, "SpecularTint", 0.55, -560, 340)
+    p_color = _make_vector_param(mat, "Color", (0.03, 0.08, 0.12, 1.0), -560, -10)
+    p_base_op = _make_scalar_param(mat, "Opacity", 0.04, -560, 160)
+    p_fres_op = _make_scalar_param(mat, "FresnelOpacity", 0.22, -560, 250)
+    p_spec_tint = _make_scalar_param(mat, "SpecularTint", 0.28, -560, 340)
 
     hlsl_code = """
 float3 nWorld = normalize(WorldNormal + float3(1e-5, 0.0, 0.0));
 float3 vDir = normalize(ViewDir + float3(1e-5, 0.0, 0.0));
 float ndotv = abs(dot(nWorld, vDir));
-float fresnel = pow(max(1.0 - ndotv, 1e-4), 3.4);
+float fresnel = pow(max(1.0 - ndotv, 1e-4), 4.2);
 
-float3 canopyGlow = lerp(Color * 0.45, Color * 1.45 + float3(0.18, 0.30, 0.38) * max(SpecularTint, 0.0), fresnel);
-OutOpacity = saturate(clamp(BaseOpacity, 0.02, 0.85) + fresnel * clamp(FresnelOpacity, 0.0, 0.90));
+// Keep center pane crystal clear (0.015..0.045 opacity) even if callers pass legacy 0.22 Opacity,
+// showing aerospace canopy sheen only at grazing edges with zero milky washout over deep space.
+float clearCenter = clamp(BaseOpacity * 0.18, 0.015, 0.05);
+float3 canopyGlow = Color * (0.04 + 0.55 * fresnel) + float3(0.08, 0.18, 0.24) * max(SpecularTint, 0.0) * fresnel;
+OutOpacity = saturate(clearCenter + fresnel * clamp(FresnelOpacity * 0.55, 0.0, 0.30));
 return canopyGlow;
 """.strip()
 
@@ -1707,8 +1792,8 @@ return canopyGlow;
     _connect_prop(custom, "OutOpacity", unreal.MaterialProperty.MP_OPACITY)
 
     def _fallback(m):
-        c = _make_vector_param(m, "Color", (0.06, 0.15, 0.22, 1.0), -420, -60)
-        op = _make_scalar_param(m, "Opacity", 0.22, -420, 120)
+        c = _make_vector_param(m, "Color", (0.03, 0.08, 0.12, 1.0), -420, -60)
+        op = _make_scalar_param(m, "Opacity", 0.04, -420, 120)
         _connect_prop(c, "RGB", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
         _connect_prop(op, "", unreal.MaterialProperty.MP_OPACITY)
 
@@ -1752,18 +1837,27 @@ def _look_at_rotator(origin: unreal.Vector, target: unreal.Vector) -> unreal.Rot
 
 def generate_dorvi293_map() -> bool:
     """
-    Creates the dark deep-space playable level /Game/Spacewar/Maps/L_Dorvi293:
-    - Blank non-partitioned world (no daytime sky atmosphere, fog, clouds, sun, or floor)
+    Creates the populated deep-space playable level /Game/Spacewar/Maps/L_Dorvi293:
+    - Blank non-partitioned world (no daytime sky atmosphere, fog, clouds, or floor)
     - Zero-G WorldSettings
-    - Unbound deep-space PostProcessVolume (locked dark-space exposure + HDR star bloom)
-    - PlayerStart positioned cleanly outside Dorvi-293 A photosphere looking toward the star
-    - Preview CameraActor framed on Dorvi-293 origin
+    - Unbound deep-space PostProcessVolume tuned so space + ships stay crisp & readable
+      (MinBrightness=0.5, MaxBrightness=1.5, ExposureBias=+0.25)
+    - Persistent ASpacewarStarSystemActor (builds live Dorvi-293 Editor preview via OnConstruction:
+      360-deg sky-dome starfield, 720 spectral catalog stars, Dorvi-293 A & B, all 8 planets with
+      tilted rings & Bruneton atmospheres, DirectionalLight & subtle SpaceAmbientSkyLight)
+    - Persistent ASpacewarOrbitalStationActor (Heliosphere Relay Waystation at (-32000, +30000, +4200) cm)
+    - PlayerStart at (0, 0, 0) Yaw=+145 deg framing Dorvi-293 A (left), Hero Ringed Planet I +
+      Heliosphere Waystation (center-right), and Dorvi-293 II (far-right)
+    - Preview CameraActor at (+1147, -803, +240) cm looking Yaw=+145 deg, Pitch=-5 deg
     """
     if not EAL.does_directory_exist(MAPS_DIR):
         EAL.make_directory(MAPS_DIR)
 
-    _log(f"Creating/updating deep-space playable map {DORVI293_MAP_PATH}...")
+    _log(f"Creating/updating populated deep-space playable map {DORVI293_MAP_PATH}...")
     level_sub = _get_level_editor_subsystem()
+    star_sys_cls = getattr(unreal, "SpacewarStarSystemActor", None)
+    station_cls = getattr(unreal, "SpacewarOrbitalStationActor", None)
+
     if EAL.does_asset_exist(DORVI293_MAP_PATH):
         if level_sub is not None:
             ok = level_sub.load_level(DORVI293_MAP_PATH)
@@ -1772,13 +1866,18 @@ def generate_dorvi293_map() -> bool:
         if not ok:
             raise RuntimeError(f"Failed to load existing level at {DORVI293_MAP_PATH}")
         # Clean previously authored level actors so regenerating L_Dorvi293 stays strictly idempotent.
-        rebuild_classes = (
+        rebuild_classes = [
             unreal.PostProcessVolume,
             unreal.PlayerStart,
             unreal.CameraActor,
-        )
+        ]
+        if star_sys_cls is not None:
+            rebuild_classes.append(star_sys_cls)
+        if station_cls is not None:
+            rebuild_classes.append(station_cls)
+        rebuild_tuple = tuple(rebuild_classes)
         for actor in _get_all_level_actors():
-            if isinstance(actor, rebuild_classes):
+            if isinstance(actor, rebuild_tuple):
                 _destroy_actor(actor)
     else:
         if level_sub is not None:
@@ -1809,7 +1908,7 @@ def generate_dorvi293_map() -> bool:
             ws.set_editor_property("global_gravity_set", True)
             ws.set_editor_property("global_gravity_z", 0.0)
 
-    # 1. Unbound deep-space PostProcessVolume: prevents pure black vacuum from greying out via auto-exposure.
+    # 1. Unbound deep-space PostProcessVolume: locked histogram exposure so space & ships stay crisp.
     pp_volume = _spawn_actor(unreal.PostProcessVolume, unreal.Vector(0.0, 0.0, 0.0))
     if pp_volume is not None:
         pp_volume.set_actor_label("SpacewarDeepSpacePostProcess")
@@ -1821,28 +1920,53 @@ def generate_dorvi293_map() -> bool:
         pp_settings.set_editor_property("override_auto_exposure_method", True)
         pp_settings.set_editor_property("auto_exposure_method", unreal.AutoExposureMethod.AEM_HISTOGRAM)
         pp_settings.set_editor_property("override_auto_exposure_min_brightness", True)
-        pp_settings.set_editor_property("auto_exposure_min_brightness", 0.45)
+        pp_settings.set_editor_property("auto_exposure_min_brightness", 0.5)
         pp_settings.set_editor_property("override_auto_exposure_max_brightness", True)
-        pp_settings.set_editor_property("auto_exposure_max_brightness", 2.0)
+        pp_settings.set_editor_property("auto_exposure_max_brightness", 1.5)
         pp_settings.set_editor_property("override_auto_exposure_bias", True)
-        pp_settings.set_editor_property("auto_exposure_bias", 0.0)
+        pp_settings.set_editor_property("auto_exposure_bias", 0.25)
         pp_settings.set_editor_property("override_bloom_intensity", True)
-        pp_settings.set_editor_property("bloom_intensity", 0.75)
+        pp_settings.set_editor_property("bloom_intensity", 0.65)
         pp_settings.set_editor_property("override_bloom_threshold", True)
         pp_settings.set_editor_property("bloom_threshold", 1.0)
         pp_settings.set_editor_property("override_vignette_intensity", True)
-        pp_settings.set_editor_property("vignette_intensity", 0.25)
+        pp_settings.set_editor_property("vignette_intensity", 0.20)
         pp_volume.set_editor_property("settings", pp_settings)
 
-    # 2. PlayerStart outside Dorvi-293 A photosphere, facing the primary star and orbital plane.
-    start_loc = unreal.Vector(-85000.0, -28000.0, 14000.0)
-    start_rot = _look_at_rotator(start_loc, unreal.Vector(0.0, 0.0, 0.0))
+    # 2. Persistent ASpacewarStarSystemActor so Editor Viewport renders live Dorvi-293 before Play
+    #    (reused by ASpacewarGameMode::BeginPlay to avoid duplicate star systems).
+    if star_sys_cls is not None:
+        star_sys = _spawn_actor(star_sys_cls, unreal.Vector(0.0, 0.0, 0.0), unreal.Rotator(0.0, 0.0, 0.0))
+        if star_sys is not None:
+            star_sys.set_actor_label("ActiveStarSystemActor")
+            if hasattr(star_sys, "build_editor_preview_dorvi293"):
+                star_sys.build_editor_preview_dorvi293()
+
+    # 3. Persistent Heliosphere Relay Waystation ahead-right at (-32000, +30000, +4200) cm (440.6 m,
+    #    Yaw=+136.8 deg, Pitch=+5.5 deg — framed cleanly beside Hero Ringed Planet Dorvi-293 I).
+    if station_cls is not None:
+        waystation = _spawn_actor(
+            station_cls,
+            unreal.Vector(-32000.0, 30000.0, 4200.0),
+            unreal.Rotator(0.0, 0.0, -35.0),
+        )
+        if waystation is not None:
+            waystation.set_actor_label("HeliosphereRelayWaystation")
+            if hasattr(waystation, "build_station_geometry"):
+                waystation.build_station_geometry()
+
+    # 4. PlayerStart at local orbital origin (0, 0, 0), Yaw=+145 deg framing Dorvi-293 A (left),
+    #    Hero Ringed Planet Dorvi-293 I + Heliosphere Waystation (center-right), and Dorvi-293 II (right).
+    start_loc = unreal.Vector(0.0, 0.0, 0.0)
+    start_rot = unreal.Rotator(0.0, 0.0, 145.0)
     player_start = _spawn_actor(unreal.PlayerStart, start_loc, start_rot)
     if player_start is not None:
         player_start.set_actor_label("SpacewarPlayerStart")
 
-    # 3. Bookmark CameraActor for editor framing & high-res viewport screenshots.
-    preview_cam = _spawn_actor(unreal.CameraActor, start_loc, start_rot)
+    # 5. Bookmark Preview CameraActor matching the 3P opening vista behind PlayerStart.
+    preview_cam_loc = unreal.Vector(1147.0, -803.0, 240.0)
+    preview_cam_rot = unreal.Rotator(0.0, -5.0, 145.0)
+    preview_cam = _spawn_actor(unreal.CameraActor, preview_cam_loc, preview_cam_rot)
     if preview_cam is not None:
         preview_cam.set_actor_label("Dorvi293_PreviewCamera")
 
@@ -1854,7 +1978,10 @@ def generate_dorvi293_map() -> bool:
     if not saved:
         raise RuntimeError(f"Failed to save level {DORVI293_MAP_PATH}")
 
-    _log(f"Saved deep-space map {DORVI293_MAP_PATH} (PlayerStart + unbound deep-space PostProcessVolume).")
+    _log(
+        f"Saved populated deep-space map {DORVI293_MAP_PATH} "
+        f"(ActiveStarSystemActor + HeliosphereRelayWaystation + PlayerStart + PreviewCamera + PostProcessVolume)."
+    )
     return True
 
 

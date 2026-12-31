@@ -4,11 +4,16 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Camera/CameraComponent.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/Level.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
@@ -26,6 +31,7 @@
 #include "SpacewarExplorationComponent.h"
 #include "SpacewarFlightComponent.h"
 #include "SpacewarGalaxyMapRenderer.h"
+#include "SpacewarGameMode.h"
 #include "SpacewarHullAssembler.h"
 #include "SpacewarInteriorActor.h"
 #include "SpacewarInteriorComponent.h"
@@ -1448,6 +1454,161 @@ bool FSpacewarHazardsBiomesAndActTwoTest::RunTest(const FString& Parameters)
     const std::vector<SpacewarCore::ProceduralEncounterRecord> Encounters =
         SpacewarCore::ActTwoCampaignEngine::GenerateSystemEncounters(Sys, SpacewarCore::kDebugUniverseSeed);
     TestTrue(TEXT("Generated >= 2 deterministic procedural encounters in Dorvi-293"), Encounters.size() >= 2);
+
+    TempWorld->DestroyWorld(false);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarRealCameraStartupNotBlackTest,
+    "Spacewar.Visual.RealCameraStartupNotBlack",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarRealCameraStartupNotBlackTest::RunTest(const FString& Parameters)
+{
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_RealCamStartup"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (!TempWorld) return false;
+
+    UGameInstance* TempGI = NewObject<UGameInstance>(GetTransientPackage());
+    USpacewarUniverseSubsystem* Univ = NewObject<USpacewarUniverseSubsystem>(TempGI);
+    Univ->GenerateDebugStarSystem();
+
+    // 1. Verify OriginFrame starts pre-anchored at (1.0 AU, 0, 0) so Tick 1 never triggers a -1,496 km world shift.
+    const double ExpectedOneAuM = SpacewarCore::AUToMeters(1.0);
+    const SpacewarCore::Vec3d InitialOriginM = Univ->GetOriginFrame().GetOrigin().value;
+    TestTrue(TEXT("OriginFrame starts anchored at 1.0 AU along +X"),
+        FMath::Abs(InitialOriginM.x - ExpectedOneAuM) < 1.0 &&
+        FMath::Abs(InitialOriginM.y) < 1.0 &&
+        FMath::Abs(InitialOriginM.z) < 1.0);
+
+    // 2. Spawn ASpacewarShipPawn and exercise InitializeComponents + DispatchBeginPlay to catch bAutoActivate hijacks.
+    ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>(FVector::ZeroVector, FRotator::ZeroRotator);
+    TestNotNull(TEXT("Spawned ASpacewarShipPawn"), Pawn);
+    if (!Pawn || !Pawn->ExternalCamera || !Pawn->CockpitCamera || !Pawn->ExternalSpringArm || !Pawn->FlightComponent)
+    {
+        TempWorld->DestroyWorld(false);
+        return false;
+    }
+
+    Pawn->InitializeComponents();
+    Pawn->DispatchBeginPlay();
+
+    TestFalse(TEXT("CockpitCamera bAutoActivate is false (no hijack)"), Pawn->CockpitCamera->bAutoActivate);
+    TestTrue(TEXT("ExternalCamera bAutoActivate is true"), Pawn->ExternalCamera->bAutoActivate);
+    TestTrue(TEXT("Startup activates ExternalCamera (3P)"), Pawn->ExternalCamera->IsActive());
+    TestFalse(TEXT("Startup keeps CockpitCamera (1P) inactive"), Pawn->CockpitCamera->IsActive());
+    TestEqual(TEXT("Startup CameraMode is ThirdPersonExternal"), Pawn->GetCameraMode(), ESpacewarCameraMode::ThirdPersonExternal);
+    TestFalse(TEXT("ExternalSpringArm bDoCollisionTest is false (no hull collapse)"), Pawn->ExternalSpringArm->bDoCollisionTest);
+
+    // Step several ticks on 1.0 AU pre-anchored OriginFrame: zero Tick-1 shift and zero chase-cam lag pop.
+    for (int32 i = 0; i < 5; ++i)
+    {
+        Pawn->FlightComponent->StepFlight(0.016f, Univ);
+    }
+    TestEqual(TEXT("Zero Tick-1 multi-km origin shifts at startup"), Pawn->FlightComponent->GetOriginShiftCount(), 0);
+    TestTrue(TEXT("Ship remains near render origin (0,0,0) across startup ticks"), Pawn->GetActorLocation().Size() < 500.0);
+    TestTrue(TEXT("ExternalCamera stays framed near ship (no lag teleport)"),
+        FVector::Dist(Pawn->ExternalCamera->GetComponentLocation(), Pawn->GetActorLocation()) < 3000.0);
+
+    // Toggle [V] into 1P Cockpit and confirm CockpitCamera activates & InteriorActor becomes visible.
+    Pawn->ToggleCameraMode();
+    TestTrue(TEXT("V toggle activates CockpitCamera (1P)"), Pawn->CockpitCamera->IsActive());
+    TestFalse(TEXT("V toggle deactivates ExternalCamera (3P)"), Pawn->ExternalCamera->IsActive());
+    TestNotNull(TEXT("1P Cockpit spawns/retains InteriorActor"), Pawn->InteriorActor.Get());
+    if (Pawn->InteriorActor)
+    {
+        TestFalse(TEXT("1P Cockpit reveals InteriorActor"), Pawn->InteriorActor->IsHidden());
+    }
+    // Toggle [V] back to 3P External.
+    Pawn->ToggleCameraMode();
+    TestTrue(TEXT("Second V toggle re-activates ExternalCamera"), Pawn->ExternalCamera->IsActive());
+    TestFalse(TEXT("Second V toggle deactivates CockpitCamera"), Pawn->CockpitCamera->IsActive());
+
+    // 3. Verify ASpacewarStarSystemActor sky-dome, real-time star lighting, and origin-pinned >=600-star catalog.
+    ASpacewarStarSystemActor* SysActor = TempWorld->SpawnActor<ASpacewarStarSystemActor>(FVector::ZeroVector, FRotator::ZeroRotator);
+    TestNotNull(TEXT("Spawned ASpacewarStarSystemActor"), SysActor);
+    if (SysActor)
+    {
+        SysActor->BuildFromData(Univ->GetActiveSystem(), Univ->GetOriginFrame(), {1.0e-5, 1.0e-3});
+        if (SysActor->StarfieldComponent)
+        {
+            SysActor->StarfieldComponent->PopulateDeterministicBackdrop();
+        }
+        TestNotNull(TEXT("StarSystemActor has SkyBackdropMesh"), SysActor->SkyBackdropMesh.Get());
+        if (SysActor->SkyBackdropMesh)
+        {
+            TestNotNull(TEXT("SkyBackdropMesh has static mesh assigned"), SysActor->SkyBackdropMesh->GetStaticMesh().Get());
+        }
+        TestNotNull(TEXT("StarSystemActor has PrimaryStarDirectionalLight"), SysActor->PrimaryStarDirectionalLight.Get());
+        if (SysActor->PrimaryStarDirectionalLight)
+        {
+            TestTrue(TEXT("PrimaryStarDirectionalLight intensity >= 2.0"), SysActor->PrimaryStarDirectionalLight->Intensity >= 2.0f);
+        }
+        TestNotNull(TEXT("StarSystemActor has SpaceAmbientSkyLight"), SysActor->SpaceAmbientSkyLight.Get());
+        if (SysActor->SpaceAmbientSkyLight)
+        {
+            TestTrue(TEXT("SpaceAmbientSkyLight intensity > 0"), SysActor->SpaceAmbientSkyLight->Intensity > 0.0f);
+        }
+        TestNotNull(TEXT("StarSystemActor has StarfieldComponent"), SysActor->StarfieldComponent.Get());
+        if (SysActor->StarfieldComponent)
+        {
+            TestTrue(TEXT("StarfieldComponent populated >= 600 catalog stars"),
+                SysActor->StarfieldComponent->GetInstanceCount() >= 600);
+        }
+
+        // Shift OriginFrame by 500 km and confirm SkyBackdropMesh & StarfieldComponent stay pinned at (0,0,0).
+        Univ->GetOriginFrame().ForceOrigin({{ExpectedOneAuM + 500000.0, 250000.0, -100000.0}});
+        SysActor->RefreshTransformsFromOrigin(Univ->GetOriginFrame());
+        if (SysActor->SkyBackdropMesh)
+        {
+            TestTrue(TEXT("SkyBackdropMesh stays pinned at render origin after shift"),
+                SysActor->SkyBackdropMesh->GetComponentLocation().Size() < 1.0);
+        }
+        if (SysActor->StarfieldComponent)
+        {
+            TestTrue(TEXT("StarfieldComponent stays pinned at render origin after shift"),
+                SysActor->StarfieldComponent->GetComponentLocation().Size() < 1.0);
+        }
+    }
+
+    // 4. Verify saved /Game/Spacewar/Maps/L_Dorvi293 contains persistent StarSystemActor & OrbitalStationActor,
+    //    and ASpacewarGameMode reuses pre-placed actors without spawning duplicates.
+    UWorld* SavedDorviMap = Cast<UWorld>(StaticLoadObject(UWorld::StaticClass(), nullptr, TEXT("/Game/Spacewar/Maps/L_Dorvi293.L_Dorvi293")));
+    TestNotNull(TEXT("Loaded /Game/Spacewar/Maps/L_Dorvi293 package"), SavedDorviMap);
+    if (SavedDorviMap && SavedDorviMap->PersistentLevel)
+    {
+        int32 MapStarSystems = 0;
+        int32 MapStations = 0;
+        for (AActor* MapActor : SavedDorviMap->PersistentLevel->Actors)
+        {
+            if (Cast<ASpacewarStarSystemActor>(MapActor)) ++MapStarSystems;
+            if (Cast<ASpacewarOrbitalStationActor>(MapActor)) ++MapStations;
+        }
+        TestEqual(TEXT("L_Dorvi293 has 1 persistent ASpacewarStarSystemActor"), MapStarSystems, 1);
+        TestEqual(TEXT("L_Dorvi293 has 1 persistent ASpacewarOrbitalStationActor"), MapStations, 1);
+    }
+
+    UWorld* DedupWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_GameModeDedup"));
+    TestNotNull(TEXT("Created deduplication test UWorld"), DedupWorld);
+    if (DedupWorld)
+    {
+        DedupWorld->SpawnActor<ASpacewarStarSystemActor>(FVector::ZeroVector, FRotator::ZeroRotator);
+        DedupWorld->SpawnActor<ASpacewarOrbitalStationActor>(FVector(-32000.0, 30000.0, 4200.0), FRotator::ZeroRotator);
+        ASpacewarGameMode* GM = DedupWorld->SpawnActor<ASpacewarGameMode>();
+        TestNotNull(TEXT("Spawned ASpacewarGameMode"), GM);
+        if (GM)
+        {
+            GM->DispatchBeginPlay();
+        }
+        int32 PostSysCount = 0;
+        for (TActorIterator<ASpacewarStarSystemActor> It(DedupWorld); It; ++It) { ++PostSysCount; }
+        int32 PostStationCount = 0;
+        for (TActorIterator<ASpacewarOrbitalStationActor> It(DedupWorld); It; ++It) { ++PostStationCount; }
+        TestEqual(TEXT("GameMode reuses persistent ASpacewarStarSystemActor (no duplicate)"), PostSysCount, 1);
+        TestEqual(TEXT("GameMode reuses persistent ASpacewarOrbitalStationActor (no duplicate)"), PostStationCount, 1);
+        DedupWorld->DestroyWorld(false);
+    }
 
     TempWorld->DestroyWorld(false);
     return true;

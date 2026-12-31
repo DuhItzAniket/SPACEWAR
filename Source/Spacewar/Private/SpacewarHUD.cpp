@@ -304,17 +304,18 @@ void ASpacewarHUD::DrawHUD()
 
                 if (StatusLines.Num() > 0)
                 {
-                    // Dock cleanly below the top-left Navigation panel (Y=18..168) so top-center
-                    // Discovery Toasts (Y=18..48) and Act I Decision Banners (Y=56..130) stay unobstructed.
-                    const float BoxW = 460.0f;
+                    // Dock cleanly on the right side directly below Orbital Telemetry (Y=196..330)
+                    // so top-left Navigation, left Passive Contacts, and top-center Toasts stay 100% unobstructed.
+                    const float BoxW = 420.0f;
                     const float BoxH = 14.0f + StatusLines.Num() * 18.0f;
-                    const float BoxX = 18.0f;
-                    const float BoxY = 180.0f;
+                    const float BoxX = Canvas->ClipX - BoxW - 18.0f;
+                    const float BoxY = 342.0f;
                     DrawRect(PanelBg, BoxX, BoxY, BoxW, BoxH);
                     float LineY = BoxY + 8.0f;
                     for (const auto& Entry : StatusLines)
                     {
-                        DrawText(Entry.Key, Entry.Value, BoxX + 12.0f, LineY, Font, 0.88f);
+                        const FString Clipped = (Entry.Key.Len() > 54) ? (Entry.Key.Left(51) + TEXT("...")) : Entry.Key;
+                        DrawText(Clipped, Entry.Value, BoxX + 12.0f, LineY, Font, 0.86f);
                         LineY += 18.0f;
                     }
                 }
