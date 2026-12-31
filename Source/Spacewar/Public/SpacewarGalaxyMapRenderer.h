@@ -19,6 +19,7 @@ struct SPACEWAR_API FSpacewarGalaxyMapLayout
     FBox2D ViewportBounds = FBox2D(ForceInit);
     FBox2D OverlayFrame = FBox2D(ForceInit);
     FBox2D HeaderRect = FBox2D(ForceInit);
+    FBox2D GalaxyBarRect = FBox2D(ForceInit);
     FBox2D StarChartRect = FBox2D(ForceInit);
     FBox2D TelemetryRect = FBox2D(ForceInit);
     FBox2D LogPanelRect = FBox2D(ForceInit);

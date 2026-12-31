@@ -70,6 +70,23 @@ void USpacewarUniverseSubsystem::SetActiveSystem(const SpacewarCore::StarSystemD
         static_cast<unsigned long long>(Digest));
 }
 
+void USpacewarUniverseSubsystem::SetActiveGalaxyConfig(const SpacewarCore::GalaxyConfig& NewConfig)
+{
+    if (StreamingManager.IsValid())
+    {
+        StreamingManager->CancelAllPending();
+        StreamingManager.Reset();
+    }
+
+    ActiveGalaxyConfig = NewConfig;
+    ActiveArchive.playerGalaxyId = NewConfig.galaxyId.value;
+    SpacewarCore::StreamingConfig StreamCfg;
+    StreamingManager = MakeUnique<SpacewarCore::SpatialStreamingManager>(ActiveGalaxyConfig, StreamCfg);
+
+    UE_LOG(LogSpacewar, Log, TEXT("Switched active galaxy config -> GalaxyID=%llu"),
+        static_cast<unsigned long long>(ActiveGalaxyConfig.galaxyId.value));
+}
+
 FString USpacewarUniverseSubsystem::GetActiveSystemName() const
 {
     return UTF8_TO_TCHAR(ActiveSystem.name.c_str());

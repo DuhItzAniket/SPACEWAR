@@ -27,10 +27,12 @@
 #include "SpacewarInteriorActor.h"
 #include "SpacewarInteriorComponent.h"
 #include "SpacewarMenuOverlayRenderer.h"
+#include "SpacewarOrbitalStationActor.h"
 #include "SpacewarProjectileActor.h"
 #include "SpacewarSaveGame.h"
 #include "SpacewarScalabilityManager.h"
 #include "SpacewarShipSystemsComponent.h"
+#include "SpacewarStarSystemActor.h"
 #include "SpacewarTacticalHudRenderer.h"
 #include "SpacewarTransitController.h"
 #include "SpacewarUniverseSubsystem.h"
@@ -546,8 +548,11 @@ void ASpacewarShipPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
     PlayerInputComponent->BindKey(EKeys::MouseScrollUp,   IE_Pressed, this, &ASpacewarShipPawn::HandleScrollUp);
     PlayerInputComponent->BindKey(EKeys::MouseScrollDown, IE_Pressed, this, &ASpacewarShipPawn::HandleScrollDown);
 
-    // Airlock pressurization cycle (C)
+    // Airlock pressurization cycle (C) & Phase 8 Expansion actions (H: Ship Class, K: Dock Waystation, B: Biome Survey)
     PlayerInputComponent->BindKey(EKeys::C, IE_Pressed, this, &ASpacewarShipPawn::HandleCycleAirlock);
+    PlayerInputComponent->BindKey(EKeys::H, IE_Pressed, this, &ASpacewarShipPawn::HandleCycleShipClass);
+    PlayerInputComponent->BindKey(EKeys::K, IE_Pressed, this, &ASpacewarShipPawn::HandleDockWaystation);
+    PlayerInputComponent->BindKey(EKeys::B, IE_Pressed, this, &ASpacewarShipPawn::HandleBiomeSurvey);
 
     // Direct compartment shortcuts when on-foot (1-4) / weapon slots when piloting (1-3) / menu rows (1-6)
     PlayerInputComponent->BindKey(EKeys::One,   IE_Pressed, this, &ASpacewarShipPawn::HandleSelectCompartment0);
@@ -755,6 +760,263 @@ bool ASpacewarShipPawn::TriggerAirlockPressurizationCycle()
         return false;
     }
     return Interior->CycleAirlockPressurization(InteriorComponent);
+}
+
+FString ASpacewarShipPawn::GetActiveShipClassName() const
+{
+    const SpacewarCore::ShipClassSpec Spec = SpacewarCore::ShipClassRegistry::GetSpec(ActiveShipClass);
+    return UTF8_TO_TCHAR(Spec.displayName.c_str());
+}
+
+FString ASpacewarShipPawn::CycleSpacecraftClass(int32 Delta)
+{
+    ActiveShipClass = SpacewarCore::ShipClassRegistry::CycleClass(ActiveShipClass, Delta);
+    const SpacewarCore::ShipClassSpec Spec = SpacewarCore::ShipClassRegistry::GetSpec(ActiveShipClass);
+
+    if (FlightComponent)
+    {
+        FlightComponent->SetFlightConfig(Spec.flightConfig);
+        FlightComponent->GetMutableFlightState().propellantKg = FMath::Min(
+            FlightComponent->GetFlightState().propellantKg,
+            Spec.maxPropellantKg);
+    }
+    if (TransitController)
+    {
+        TransitController->SetJumpRangeMultiplier(Spec.jumpRangeMultiplier);
+    }
+
+    if (!HasAnyFlags(RF_ClassDefaultObject) && HullMesh)
+    {
+        USpacewarHullAssembler::ClearHullAssembly(ExteriorHullRefs);
+        bool bBuilt = false;
+        switch (ActiveShipClass)
+        {
+        case SpacewarCore::ShipClassId::ClassII_DartInterceptor:
+            bBuilt = USpacewarHullAssembler::BuildDartInterceptorExterior(this, HullMesh, ExteriorHullRefs);
+            break;
+        case SpacewarCore::ShipClassId::ClassVI_BulwarkHeavySalvager:
+            bBuilt = USpacewarHullAssembler::BuildBulwarkSalvagerExterior(this, HullMesh, ExteriorHullRefs);
+            break;
+        case SpacewarCore::ShipClassId::ClassIV_KestrelSurveyCutter:
+        default:
+            bBuilt = USpacewarHullAssembler::BuildKestrel7Exterior(this, HullMesh, ExteriorHullRefs);
+            break;
+        }
+        if (bBuilt)
+        {
+            HullMesh->SetVisibility(false, false);
+            USpacewarHullAssembler::UpdateKestrel7Thrusters(ExteriorHullRefs, 0.65f, 1.0f, false);
+            SyncExteriorHullVisibility();
+        }
+    }
+
+    const FString ClassName = UTF8_TO_TCHAR(Spec.displayName.c_str());
+    DiscoveryToastText = FString::Printf(TEXT("ACTIVE VESSEL: %s (%s | %d PARTS MAX)"),
+        *ClassName.ToUpper(),
+        UTF8_TO_TCHAR(Spec.classCode.c_str()),
+        Spec.maxSpareParts);
+    DiscoveryToastRemainingSec = DiscoveryToastDurationSec;
+    return ClassName;
+}
+
+bool ASpacewarShipPawn::TriggerWaystationDockAndResupply(USpacewarUniverseSubsystem* ExplicitUniv)
+{
+    UWorld* World = GetWorld();
+    if (!World || !FlightComponent || !ShipSystemsComponent)
+    {
+        return false;
+    }
+
+    ASpacewarOrbitalStationActor* NearestStation = nullptr;
+    double BestDist = TNumericLimits<double>::Max();
+    for (TActorIterator<ASpacewarOrbitalStationActor> It(World); It; ++It)
+    {
+        if (!IsValid(*It)) continue;
+        const double D = FVector::Dist(GetActorLocation(), It->GetActorLocation());
+        if (D < BestDist)
+        {
+            BestDist = D;
+            NearestStation = *It;
+        }
+    }
+
+    if (!NearestStation || !NearestStation->IsLocationInDockingRange(GetActorLocation()))
+    {
+        DiscoveryToastText = NearestStation
+            ? FString::Printf(TEXT("DOCKING OUT OF RANGE (%.0f m / %.0f m MAX)"),
+                NearestStation->GetDistanceToLocationMeters(GetActorLocation()),
+                NearestStation->GetDockingRadiusCm() / 100.0)
+            : TEXT("NO ORBITAL WAYSTATION IN SECTOR");
+        DiscoveryToastRemainingSec = DiscoveryToastDurationSec;
+        return false;
+    }
+
+    const SpacewarCore::ShipClassSpec Spec = SpacewarCore::ShipClassRegistry::GetSpec(ActiveShipClass);
+    int32 PartsAdded = 0;
+    double FuelAdded = 0.0;
+    int32 RepairedCount = 0;
+    const bool bDocked = NearestStation->ExecuteDockingService(
+        FlightComponent,
+        ShipSystemsComponent,
+        Spec.maxSpareParts,
+        Spec.maxPropellantKg,
+        PartsAdded,
+        FuelAdded,
+        RepairedCount);
+
+    if (!bDocked)
+    {
+        return false;
+    }
+
+    USpacewarUniverseSubsystem* Univ = ExplicitUniv;
+    if (!Univ)
+    {
+        if (UGameInstance* GI = GetGameInstance())
+        {
+            Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>();
+        }
+    }
+    if (Univ)
+    {
+        ActTwoCampaign.RecordWaystationDocked(Univ->GetMutableArchive());
+    }
+
+    DiscoveryToastText = FString::Printf(TEXT("DOCKED %s: +%d PARTS | +%.0f KG FUEL | %d REPAIRED"),
+        *NearestStation->GetStationName().ToUpper(),
+        PartsAdded,
+        FuelAdded,
+        RepairedCount);
+    DiscoveryToastRemainingSec = DiscoveryToastDurationSec;
+    return true;
+}
+
+bool ASpacewarShipPawn::TriggerLowOrbitBiomeSurvey(USpacewarUniverseSubsystem* ExplicitUniv)
+{
+    USpacewarUniverseSubsystem* Univ = ExplicitUniv;
+    if (!Univ)
+    {
+        if (UGameInstance* GI = GetGameInstance())
+        {
+            Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>();
+        }
+    }
+
+    const SpacewarCore::StarSystemData* ActiveSys = (Univ && !Univ->GetActiveSystem().planets.empty())
+        ? &Univ->GetActiveSystem()
+        : nullptr;
+    SpacewarCore::StarSystemData FallbackSys;
+    if (!ActiveSys)
+    {
+        FallbackSys = SpacewarCore::StarSystemGenerator::GenerateDebugStarSystem();
+        ActiveSys = &FallbackSys;
+    }
+    if (ActiveSys->planets.empty())
+    {
+        return false;
+    }
+
+    const SpacewarCore::Vec3d ShipPos = FlightComponent
+        ? FlightComponent->GetFlightState().position.value
+        : SpacewarCore::Vec3d{SpacewarCore::AUToMeters(1.0), 0.0, 0.0};
+
+    const SpacewarCore::PlanetData* NearestPlanet = nullptr;
+    double BestDistSq = TNumericLimits<double>::Max();
+    for (const SpacewarCore::PlanetData& P : ActiveSys->planets)
+    {
+        if (P.destroyed) continue;
+        const SpacewarCore::SystemCoordMeters PosM = SpacewarCore::StarSystemGenerator::EvaluatePlanetPositionMeters(P, 0.0);
+        const SpacewarCore::Vec3d Diff = PosM.value - ShipPos;
+        const double D2 = Diff.x * Diff.x + Diff.y * Diff.y + Diff.z * Diff.z;
+        if (D2 < BestDistSq)
+        {
+            BestDistSq = D2;
+            NearestPlanet = &P;
+        }
+    }
+    if (!NearestPlanet)
+    {
+        return false;
+    }
+
+    LastBiomeSurvey = SpacewarCore::PlanetarySurfaceSurveyor::GenerateSurvey(*NearestPlanet);
+    bHasBiomeSurvey = !LastBiomeSurvey.regions.empty();
+    if (!bHasBiomeSurvey)
+    {
+        return false;
+    }
+
+    const FString PlanetName = UTF8_TO_TCHAR(LastBiomeSurvey.planetName.c_str());
+    const FString Summary = FString::Printf(
+        TEXT("%s: %d Biomes | Safe Orbit %.0f km | Entry %.0f km | %.0f Sci"),
+        *PlanetName,
+        static_cast<int32>(LastBiomeSurvey.regions.size()),
+        LastBiomeSurvey.lowOrbitAltitudeKm,
+        LastBiomeSurvey.entryHazardAltitudeKm,
+        LastBiomeSurvey.totalScienceYield);
+
+    if (TransitController)
+    {
+        TransitController->SetLastBiomeSurveySummary(Summary);
+    }
+    if (Univ)
+    {
+        ActTwoCampaign.RecordBiomeSurveyCompleted(LastBiomeSurvey.planetName, Univ->GetMutableArchive());
+    }
+
+    DiscoveryToastText = FString::Printf(TEXT("BIOME SURVEY // %s"), *Summary.ToUpper());
+    DiscoveryToastRemainingSec = DiscoveryToastDurationSec;
+    return true;
+}
+
+bool ASpacewarShipPawn::SwitchActiveGalaxyByIndex(
+    int32 GalaxyIndex,
+    USpacewarUniverseSubsystem* ExplicitUniv,
+    ASpacewarStarSystemActor* ExplicitSysActor)
+{
+    if (!TransitController)
+    {
+        return false;
+    }
+    USpacewarUniverseSubsystem* Univ = ExplicitUniv;
+    if (!Univ)
+    {
+        if (UGameInstance* GI = GetGameInstance())
+        {
+            Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>();
+        }
+    }
+    const uint64 PriorGalaxyId = Univ ? Univ->GetActiveSystem().galaxyId.value : 0;
+    const bool bSwitched = TransitController->SwitchActiveGalaxy(
+        GalaxyIndex, Univ, ExplicitSysActor, ShipSystemsComponent, FlightComponent);
+    if (bSwitched && Univ)
+    {
+        const SpacewarCore::GalaxyID NewGalaxyId = Univ->GetActiveSystem().galaxyId;
+        if (NewGalaxyId.value > 1)
+        {
+            ActTwoCampaign.RecordIntergalacticRelayJump(NewGalaxyId, Univ->GetMutableArchive());
+        }
+        if (NewGalaxyId.value != PriorGalaxyId)
+        {
+            DiscoveryToastText = FString::Printf(TEXT("INTERGALACTIC RELAY ARRIVAL: %s"), *Univ->GetActiveSystemName().ToUpper());
+            DiscoveryToastRemainingSec = DiscoveryToastDurationSec;
+        }
+    }
+    return bSwitched;
+}
+
+bool ASpacewarShipPawn::CycleActiveGalaxy(
+    int32 Delta,
+    USpacewarUniverseSubsystem* ExplicitUniv,
+    ASpacewarStarSystemActor* ExplicitSysActor)
+{
+    if (!TransitController)
+    {
+        return false;
+    }
+    const int32 GalaxyCount = FMath::Max(1, TransitController->GetGalaxyCatalog().Num());
+    const int32 NextIdx = ((TransitController->GetActiveGalaxyIndex() + Delta) % GalaxyCount + GalaxyCount) % GalaxyCount;
+    return SwitchActiveGalaxyByIndex(NextIdx, ExplicitUniv, ExplicitSysActor);
 }
 
 FSpacewarMenuCallbacks ASpacewarShipPawn::BuildMenuCallbacks()
@@ -1194,6 +1456,7 @@ void ASpacewarShipPawn::HandleSelectCompartment0()
         FSpacewarMenuOverlayRenderer::SelectRowByNumber(MenuState, 1, BuildMenuCallbacks(), true);
         return;
     }
+    if (IsGalaxyMapVisible()) { SwitchActiveGalaxyByIndex(0); return; }
     if (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior)
     {
         MoveInteriorCompartment(0);
@@ -1211,6 +1474,7 @@ void ASpacewarShipPawn::HandleSelectCompartment1()
         FSpacewarMenuOverlayRenderer::SelectRowByNumber(MenuState, 2, BuildMenuCallbacks(), true);
         return;
     }
+    if (IsGalaxyMapVisible()) { SwitchActiveGalaxyByIndex(1); return; }
     if (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior)
     {
         MoveInteriorCompartment(1);
@@ -1228,6 +1492,7 @@ void ASpacewarShipPawn::HandleSelectCompartment2()
         FSpacewarMenuOverlayRenderer::SelectRowByNumber(MenuState, 3, BuildMenuCallbacks(), true);
         return;
     }
+    if (IsGalaxyMapVisible()) { SwitchActiveGalaxyByIndex(2); return; }
     if (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior)
     {
         MoveInteriorCompartment(2);
@@ -1245,6 +1510,7 @@ void ASpacewarShipPawn::HandleSelectCompartment3()
         FSpacewarMenuOverlayRenderer::SelectRowByNumber(MenuState, 4, BuildMenuCallbacks(), true);
         return;
     }
+    if (IsGalaxyMapVisible()) { SwitchActiveGalaxyByIndex(3); return; }
     MoveInteriorCompartment(3);
 }
 
@@ -1253,7 +1519,9 @@ void ASpacewarShipPawn::HandleMenuShortcut5()
     if (MenuState.bMenuOpen)
     {
         FSpacewarMenuOverlayRenderer::SelectRowByNumber(MenuState, 5, BuildMenuCallbacks(), true);
+        return;
     }
+    if (IsGalaxyMapVisible()) { SwitchActiveGalaxyByIndex(4); }
 }
 
 void ASpacewarShipPawn::HandleMenuShortcut6()
@@ -1273,8 +1541,18 @@ void ASpacewarShipPawn::HandleMenuConfirm() { if (MenuState.bMenuOpen) FSpacewar
 
 void ASpacewarShipPawn::HandleMapZoomIn() { if (!MenuState.bMenuOpen && IsStarSystemMapVisible()) AdjustStarSystemMapZoom(0.25f); }
 void ASpacewarShipPawn::HandleMapZoomOut() { if (!MenuState.bMenuOpen && IsStarSystemMapVisible()) AdjustStarSystemMapZoom(-0.25f); }
-void ASpacewarShipPawn::HandleMapTiltUp() { if (!MenuState.bMenuOpen && IsStarSystemMapVisible()) AdjustStarSystemMapTilt(5.0f); }
-void ASpacewarShipPawn::HandleMapTiltDown() { if (!MenuState.bMenuOpen && IsStarSystemMapVisible()) AdjustStarSystemMapTilt(-5.0f); }
+void ASpacewarShipPawn::HandleMapTiltUp()
+{
+    if (MenuState.bMenuOpen) return;
+    if (IsGalaxyMapVisible()) { CycleActiveGalaxy(1); }
+    else if (IsStarSystemMapVisible()) { AdjustStarSystemMapTilt(5.0f); }
+}
+void ASpacewarShipPawn::HandleMapTiltDown()
+{
+    if (MenuState.bMenuOpen) return;
+    if (IsGalaxyMapVisible()) { CycleActiveGalaxy(-1); }
+    else if (IsStarSystemMapVisible()) { AdjustStarSystemMapTilt(-5.0f); }
+}
 
 void ASpacewarShipPawn::HandleScrollUp()
 {
@@ -1301,6 +1579,30 @@ void ASpacewarShipPawn::HandleCycleAirlock()
     if (!MenuState.bMenuOpen)
     {
         TriggerAirlockPressurizationCycle();
+    }
+}
+
+void ASpacewarShipPawn::HandleCycleShipClass()
+{
+    if (!MenuState.bMenuOpen)
+    {
+        CycleSpacecraftClass(1);
+    }
+}
+
+void ASpacewarShipPawn::HandleDockWaystation()
+{
+    if (!MenuState.bMenuOpen)
+    {
+        TriggerWaystationDockAndResupply();
+    }
+}
+
+void ASpacewarShipPawn::HandleBiomeSurvey()
+{
+    if (!MenuState.bMenuOpen)
+    {
+        TriggerLowOrbitBiomeSurvey();
     }
 }
 

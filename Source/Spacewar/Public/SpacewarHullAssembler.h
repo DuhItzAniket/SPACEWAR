@@ -43,6 +43,9 @@ struct SPACEWAR_API FSpacewarHullVisualRefs
     TObjectPtr<UStaticMeshComponent> RightPlumeMesh = nullptr;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Hull")
+    TArray<TObjectPtr<UStaticMeshComponent>> ExtraPlumeMeshes;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Hull")
     TObjectPtr<UStaticMeshComponent> ShieldShellMesh = nullptr;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Hull")
@@ -61,6 +64,9 @@ struct SPACEWAR_API FSpacewarHullVisualRefs
     TObjectPtr<UMaterialInstanceDynamic> RightPlumeMID = nullptr;
 
     UPROPERTY(Transient)
+    TArray<TObjectPtr<UMaterialInstanceDynamic>> ExtraPlumeMIDs;
+
+    UPROPERTY(Transient)
     TArray<TObjectPtr<UMaterialInstanceDynamic>> RadiatorFinMIDs;
 
     UPROPERTY(Transient)
@@ -77,6 +83,9 @@ struct SPACEWAR_API FSpacewarHullVisualRefs
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Hull")
     FVector BaseRightPlumeNozzleCm = FVector::ZeroVector;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Hull")
+    TArray<FVector> ExtraPlumeNozzlesCm;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Hull")
     bool bUsingAuthoredPbrMaterials = false;
@@ -111,11 +120,19 @@ class SPACEWAR_API USpacewarHullAssembler : public UBlueprintFunctionLibrary
     GENERATED_BODY()
 
 public:
-    /** Builds the sculpted MV Kestrel-7 exterior under Root using authored PBR materials with safe fallback. */
+    /** Builds the sculpted MV Kestrel-7 (Class-IV Survey Cutter) exterior under Root using authored PBR materials with safe fallback. */
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Hull")
     static bool BuildKestrel7Exterior(AActor* Owner, USceneComponent* Root, FSpacewarHullVisualRefs& OutRefs);
 
-    /** Dynamically updates MV Kestrel-7 plasma plume scale/emissive and dorsal radiator heat glow. */
+    /** Builds the sculpted Class-II Dart Interceptor exterior (needle nose, swept forward-cant fins, single cyan-white plume). */
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Hull")
+    static bool BuildDartInterceptorExterior(AActor* Owner, USceneComponent* Root, FSpacewarHullVisualRefs& OutRefs);
+
+    /** Builds the sculpted Class-VI Bulwark Heavy Salvager exterior (twin-pontoon hull, dorsal amber cargo frames, dual salvage bays, quad plumes). */
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Hull")
+    static bool BuildBulwarkSalvagerExterior(AActor* Owner, USceneComponent* Root, FSpacewarHullVisualRefs& OutRefs);
+
+    /** Dynamically updates spacecraft plasma plume scale/emissive (1, 2, or 4 plumes) and dorsal radiator heat glow. */
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Hull")
     static void UpdateKestrel7Thrusters(
         const FSpacewarHullVisualRefs& Refs,

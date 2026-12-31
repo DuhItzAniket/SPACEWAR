@@ -562,6 +562,285 @@ bool USpacewarHullAssembler::BuildKestrel7Exterior(AActor* Owner, USceneComponen
     return true;
 }
 
+bool USpacewarHullAssembler::BuildDartInterceptorExterior(AActor* Owner, USceneComponent* Root, FSpacewarHullVisualRefs& OutRefs)
+{
+    if (!Owner || !Root || Owner->HasAnyFlags(RF_ClassDefaultObject))
+    {
+        return false;
+    }
+
+    ClearHullAssembly(OutRefs);
+
+    const FHullAssetBundle Assets = LoadHullAssets();
+    if (!Assets.Cube || !Assets.Cylinder || !Assets.Cone || !Assets.Sphere)
+    {
+        UE_LOG(LogSpacewar, Warning, TEXT("USpacewarHullAssembler: Engine BasicShapes unavailable for Class-II Dart Interceptor."));
+        return false;
+    }
+
+    USceneComponent* AssemblyRoot = NewObject<USceneComponent>(
+        Owner,
+        MakeUniqueObjectName(Owner, USceneComponent::StaticClass(), TEXT("DartInterceptor_HullAssemblyRoot")));
+    if (!AssemblyRoot)
+    {
+        return false;
+    }
+
+    AssemblyRoot->SetupAttachment(Root);
+    AssemblyRoot->SetUsingAbsoluteScale(true);
+    AssemblyRoot->SetRelativeLocation(FVector::ZeroVector);
+    AssemblyRoot->SetRelativeRotation(FRotator::ZeroRotator);
+    AssemblyRoot->SetRelativeScale3D(FVector::OneVector);
+    if (Owner->GetWorld())
+    {
+        AssemblyRoot->RegisterComponent();
+    }
+
+    OutRefs.HullAssemblyRoot = AssemblyRoot;
+    OutRefs.bUsingAuthoredPbrMaterials = Assets.bAuthoredHull && Assets.bAuthoredDeck && Assets.bAuthoredEmissive;
+    OutRefs.bUsingAuthoredGlass = Assets.bAuthoredGlass;
+
+    const FLinearColor kDartTitanium(0.46f, 0.50f, 0.56f, 1.0f);
+    const FLinearColor kDartCarbon(0.14f, 0.17f, 0.22f, 1.0f);
+    const FLinearColor kDartTealTrim(0.16f, 0.78f, 0.74f, 1.0f);
+    const FLinearColor kCanopyGlass(0.08f, 0.22f, 0.28f, 0.24f);
+    const FLinearColor kAmberRadiator(0.98f, 0.58f, 0.14f, 1.0f);
+    const FLinearColor kCyanWhitePlume(0.54f, 0.96f, 1.0f, 1.0f);
+    const FLinearColor kPortNavRed(1.0f, 0.14f, 0.10f, 1.0f);
+    const FLinearColor kStbdNavGreen(0.14f, 0.98f, 0.42f, 1.0f);
+
+    const FRotator AlongX(90.0f, 0.0f, 0.0f);
+
+    // 1. Sleek needle-nosed fuselage spine + chin intake + laser rangefinder spear.
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_CoreBody"), FVector(-285.0, -68.0, -40.0), FVector(235.0, 68.0, 46.0), FRotator::ZeroRotator, EHullPartMat::Hull, kDartTitanium, 0.36f, 0.44f, 1.0f, nullptr, true);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_NoseFairing"), FVector(215.0, -48.0, -32.0), FVector(465.0, 48.0, 22.0), FRotator(-6.0f, 0.0f, 0.0f), EHullPartMat::Hull, kDartTitanium, 0.38f, 0.42f, 1.0f, nullptr, true);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_NeedleProw"), FVector(442.0, -24.0, -22.0), FVector(575.0, 24.0, 6.0), FRotator(-8.0f, 0.0f, 0.0f), EHullPartMat::Hull, kDartCarbon, 0.48f, 0.40f, 1.0f, nullptr, true);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_VentralKeel"), FVector(-220.0, -44.0, -62.0), FVector(210.0, 44.0, -36.0), FRotator::ZeroRotator, EHullPartMat::Deck, kDartCarbon, 0.64f, 0.42f);
+    AddHullCylinder(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_PitotSpear"), FVector(610.0, 0.0, -10.0), 5.5f, 82.0f, AlongX, EHullPartMat::Deck, kDartCarbon, 0.72f, 0.34f);
+    AddHullSphere(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_SensorTip"), FVector(652.0, 0.0, -10.0), FVector(7.0, 7.0, 7.0), EHullPartMat::Emissive, kDartTealTrim, 0.1f, 0.2f, 2.8f);
+
+    // 2. Compact faceted interceptor canopy frame + translucent tinted glass.
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_CanopyFrameRear"), FVector(42.0, -46.0, 42.0), FVector(88.0, 46.0, 82.0), FRotator(14.0f, 0.0f, 0.0f), EHullPartMat::Hull, kDartCarbon, 0.46f, 0.42f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_CanopySpine"), FVector(80.0, -7.0, 32.0), FVector(255.0, 7.0, 78.0), FRotator(-18.0f, 0.0f, 0.0f), EHullPartMat::Hull, kDartCarbon, 0.46f, 0.42f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_CanopyGlass"), FVector(78.0, -42.0, 30.0), FVector(252.0, 42.0, 76.0), FRotator(-18.0f, 0.0f, 0.0f), EHullPartMat::Glass, kCanopyGlass);
+
+    // 3. Swept forward-cant interceptor wings + phosphor-teal leading accents + dorsal V-stabilizers.
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_ForwardWingPort"), FVector(-155.0, -335.0, -18.0), FVector(155.0, -64.0, 8.0), FRotator(0.0f, 24.0f, -6.0f), EHullPartMat::Hull, kDartCarbon, 0.44f, 0.42f, 1.0f, nullptr, true);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_ForwardWingStbd"), FVector(-155.0, 64.0, -18.0), FVector(155.0, 335.0, 8.0), FRotator(0.0f, -24.0f, 6.0f), EHullPartMat::Hull, kDartCarbon, 0.44f, 0.42f, 1.0f, nullptr, true);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_WingTrimPort"), FVector(10.0, -310.0, -8.0), FVector(65.0, -80.0, 11.0), FRotator(0.0f, 24.0f, -6.0f), EHullPartMat::Emissive, kDartTealTrim, 0.1f, 0.2f, 1.4f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_WingTrimStbd"), FVector(10.0, 80.0, -8.0), FVector(65.0, 310.0, 11.0), FRotator(0.0f, -24.0f, 6.0f), EHullPartMat::Emissive, kDartTealTrim, 0.1f, 0.2f, 1.4f);
+
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_TailFinPort"), FVector(-305.0, -124.0, 30.0), FVector(-130.0, -52.0, 108.0), FRotator(0.0f, 0.0f, -28.0f), EHullPartMat::Hull, kDartTitanium, 0.38f, 0.44f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_TailFinStbd"), FVector(-305.0, 52.0, 30.0), FVector(-130.0, 124.0, 108.0), FRotator(0.0f, 0.0f, 28.0f), EHullPartMat::Hull, kDartTitanium, 0.38f, 0.44f);
+
+    // Compact dorsal radiator strips (tracked in RadiatorFinMIDs for live thermal glow).
+    auto AddDartRadiator = [&](const FString& Name, const FVector& MinCm, const FVector& MaxCm)
+    {
+        UMaterialInstanceDynamic* FinMID = nullptr;
+        UStaticMeshComponent* FinComp = AddHullBox(
+            Owner, AssemblyRoot, Assets, OutRefs, Name, MinCm, MaxCm, FRotator::ZeroRotator,
+            EHullPartMat::Emissive, kAmberRadiator, 0.2f, 0.3f, 1.4f, &FinMID);
+        if (FinComp) OutRefs.RadiatorFinMeshes.Add(FinComp);
+        if (FinMID) OutRefs.RadiatorFinMIDs.Add(FinMID);
+    };
+    AddDartRadiator(TEXT("Dart_RadStripPort"), FVector(-245.0, -54.0, 46.0), FVector(-55.0, -40.0, 56.0));
+    AddDartRadiator(TEXT("Dart_RadStripStbd"), FVector(-245.0, 40.0, 46.0), FVector(-55.0, 54.0, 56.0));
+
+    // Wingtip red/green nav strobes.
+    AddHullSphere(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_NavStrobePort"), FVector(95.0, -342.0, -14.0), FVector(10.0, 10.0, 10.0), EHullPartMat::Emissive, kPortNavRed, 0.1f, 0.2f, 3.6f);
+    AddHullSphere(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_NavStrobeStbd"), FVector(95.0, 342.0, -14.0), FVector(10.0, 10.0, 10.0), EHullPartMat::Emissive, kStbdNavGreen, 0.1f, 0.2f, 3.6f);
+    OutRefs.PortNavLight = AddHullPointLight(Owner, AssemblyRoot, TEXT("Dart_PortNavLight"), FVector(95.0, -356.0, -14.0), kPortNavRed, 1400.0f, 380.0f);
+    OutRefs.StarboardNavLight = AddHullPointLight(Owner, AssemblyRoot, TEXT("Dart_StbdNavLight"), FVector(95.0, 356.0, -14.0), kStbdNavGreen, 1400.0f, 380.0f);
+
+    // 4. Single high-intensity centerline engine bell + cyan-white thruster plume.
+    AddHullCylinder(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_EngineCowling"), FVector(-288.0, 0.0, 0.0), 54.0f, 96.0f, AlongX, EHullPartMat::Hull, kDartCarbon, 0.60f, 0.38f);
+    AddHullCylinder(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Dart_NozzleRing"), FVector(-340.0, 0.0, 0.0), 48.0f, 30.0f, AlongX, EHullPartMat::Deck, kDartCarbon, 0.76f, 0.32f);
+
+    // Pitch=+90 deg maps Cone apex (+Z) aft along -X with wide base (-Z) flush inside the nozzle.
+    const FRotator PlumeAftRot(90.0f, 0.0f, 0.0f);
+    OutRefs.BasePlumeScale = FVector(0.96, 0.96, 2.85);
+    OutRefs.BaseLeftPlumeNozzleCm = FVector(-348.0, 0.0, 0.0);
+
+    UMaterialInstanceDynamic* MainPlumeMID = MakePartMID(Owner, Assets, EHullPartMat::Emissive, kCyanWhitePlume, 0.1f, 0.2f, 4.2f);
+    OutRefs.LeftPlumeMID = MainPlumeMID;
+    const FVector InitPlumePos = OutRefs.BaseLeftPlumeNozzleCm - FVector(OutRefs.BasePlumeScale.Z * 50.0, 0.0, 0.0);
+    OutRefs.LeftPlumeMesh = SpawnHullMeshPart(Owner, AssemblyRoot, Assets.Cone, TEXT("Dart_CenterPlume"), InitPlumePos, PlumeAftRot, OutRefs.BasePlumeScale, MainPlumeMID, false);
+    if (OutRefs.LeftPlumeMesh)
+    {
+        OutRefs.EmissiveMeshes.Add(OutRefs.LeftPlumeMesh);
+        ++OutRefs.TotalMeshCount;
+    }
+
+    OutRefs.ThrusterLight = AddHullPointLight(Owner, AssemblyRoot, TEXT("Dart_ThrusterLight"), FVector(-410.0, 0.0, 0.0), kCyanWhitePlume, 6200.0f, 1800.0f);
+
+    UpdateKestrel7Thrusters(OutRefs, 0.35f, 1.0f, false);
+
+    UE_LOG(LogSpacewar, Log, TEXT("USpacewarHullAssembler built Class-II Dart Interceptor exterior (%d meshes, authoredPbr=%s)"),
+        OutRefs.TotalMeshCount,
+        OutRefs.bUsingAuthoredPbrMaterials ? TEXT("yes") : TEXT("fallback"));
+
+    return true;
+}
+
+bool USpacewarHullAssembler::BuildBulwarkSalvagerExterior(AActor* Owner, USceneComponent* Root, FSpacewarHullVisualRefs& OutRefs)
+{
+    if (!Owner || !Root || Owner->HasAnyFlags(RF_ClassDefaultObject))
+    {
+        return false;
+    }
+
+    ClearHullAssembly(OutRefs);
+
+    const FHullAssetBundle Assets = LoadHullAssets();
+    if (!Assets.Cube || !Assets.Cylinder || !Assets.Cone || !Assets.Sphere)
+    {
+        UE_LOG(LogSpacewar, Warning, TEXT("USpacewarHullAssembler: Engine BasicShapes unavailable for Class-VI Bulwark Salvager."));
+        return false;
+    }
+
+    USceneComponent* AssemblyRoot = NewObject<USceneComponent>(
+        Owner,
+        MakeUniqueObjectName(Owner, USceneComponent::StaticClass(), TEXT("BulwarkSalvager_HullAssemblyRoot")));
+    if (!AssemblyRoot)
+    {
+        return false;
+    }
+
+    AssemblyRoot->SetupAttachment(Root);
+    AssemblyRoot->SetUsingAbsoluteScale(true);
+    AssemblyRoot->SetRelativeLocation(FVector::ZeroVector);
+    AssemblyRoot->SetRelativeRotation(FRotator::ZeroRotator);
+    AssemblyRoot->SetRelativeScale3D(FVector::OneVector);
+    if (Owner->GetWorld())
+    {
+        AssemblyRoot->RegisterComponent();
+    }
+
+    OutRefs.HullAssemblyRoot = AssemblyRoot;
+    OutRefs.bUsingAuthoredPbrMaterials = Assets.bAuthoredHull && Assets.bAuthoredDeck && Assets.bAuthoredEmissive;
+    OutRefs.bUsingAuthoredGlass = Assets.bAuthoredGlass;
+
+    const FLinearColor kHeavyCeramic(0.36f, 0.38f, 0.40f, 1.0f);
+    const FLinearColor kIndustrialSlate(0.16f, 0.19f, 0.23f, 1.0f);
+    const FLinearColor kHeavyDeckSteel(0.11f, 0.13f, 0.15f, 1.0f);
+    const FLinearColor kCargoAmber(0.90f, 0.56f, 0.12f, 1.0f);
+    const FLinearColor kCargoPodTan(0.44f, 0.41f, 0.35f, 1.0f);
+    const FLinearColor kSalvageTeal(0.22f, 0.92f, 0.86f, 1.0f);
+    const FLinearColor kBridgeGlass(0.08f, 0.20f, 0.26f, 0.26f);
+    const FLinearColor kQuadPlumeCyan(0.28f, 0.86f, 1.0f, 1.0f);
+    const FLinearColor kPortNavRed(1.0f, 0.14f, 0.10f, 1.0f);
+    const FLinearColor kStbdNavGreen(0.14f, 0.98f, 0.42f, 1.0f);
+
+    const FRotator AlongX(90.0f, 0.0f, 0.0f);
+
+    // 1. Wide industrial twin-pontoon hull + heavy reinforced bow rams + cross-bridge hull.
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_PontoonPort"), FVector(-515.0, -420.0, -108.0), FVector(455.0, -210.0, 94.0), FRotator::ZeroRotator, EHullPartMat::Hull, kHeavyCeramic, 0.34f, 0.54f, 1.0f, nullptr, true);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_PontoonStbd"), FVector(-515.0, 210.0, -108.0), FVector(455.0, 420.0, 94.0), FRotator::ZeroRotator, EHullPartMat::Hull, kHeavyCeramic, 0.34f, 0.54f, 1.0f, nullptr, true);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_PontoonKeelPort"), FVector(-495.0, -398.0, -138.0), FVector(430.0, -230.0, -104.0), FRotator::ZeroRotator, EHullPartMat::Deck, kHeavyDeckSteel, 0.66f, 0.44f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_PontoonKeelStbd"), FVector(-495.0, 230.0, -138.0), FVector(430.0, 398.0, -104.0), FRotator::ZeroRotator, EHullPartMat::Deck, kHeavyDeckSteel, 0.66f, 0.44f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_BowBumperPort"), FVector(445.0, -412.0, -88.0), FVector(535.0, -225.0, 62.0), FRotator(-10.0f, 0.0f, 0.0f), EHullPartMat::Hull, kCargoAmber, 0.30f, 0.56f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_BowBumperStbd"), FVector(445.0, 225.0, -88.0), FVector(535.0, 412.0, 62.0), FRotator(-10.0f, 0.0f, 0.0f), EHullPartMat::Hull, kCargoAmber, 0.30f, 0.56f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_CrossHullCore"), FVector(-435.0, -224.0, -76.0), FVector(235.0, 224.0, 108.0), FRotator::ZeroRotator, EHullPartMat::Hull, kIndustrialSlate, 0.42f, 0.48f, 1.0f, nullptr, true);
+
+    // 2. Armored raised command bridge tower + panoramic bridge glass + comms mast.
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_BridgeTower"), FVector(85.0, -134.0, 104.0), FVector(310.0, 134.0, 192.0), FRotator::ZeroRotator, EHullPartMat::Hull, kIndustrialSlate, 0.40f, 0.48f, 1.0f, nullptr, true);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_BridgeGlass"), FVector(286.0, -112.0, 126.0), FVector(318.0, 112.0, 174.0), FRotator(-12.0f, 0.0f, 0.0f), EHullPartMat::Glass, kBridgeGlass);
+    AddHullCylinder(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_CommsMast"), FVector(165.0, 88.0, 244.0), 8.0f, 112.0f, FRotator::ZeroRotator, EHullPartMat::Deck, kHeavyDeckSteel, 0.70f, 0.38f);
+
+    // 3. Dorsal amber cargo frames, modular freight pods, and dorsal radiator banks.
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_CargoFramePortFore"), FVector(40.0, -395.0, 94.0), FVector(295.0, -235.0, 154.0), FRotator::ZeroRotator, EHullPartMat::Hull, kCargoAmber, 0.28f, 0.56f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_CargoFrameStbdFore"), FVector(40.0, 235.0, 94.0), FVector(295.0, 395.0, 154.0), FRotator::ZeroRotator, EHullPartMat::Hull, kCargoAmber, 0.28f, 0.56f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_CargoPodPortAft"), FVector(-395.0, -385.0, 94.0), FVector(-45.0, -245.0, 168.0), FRotator::ZeroRotator, EHullPartMat::Hull, kCargoPodTan, 0.25f, 0.58f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_CargoPodStbdAft"), FVector(-395.0, 245.0, 94.0), FVector(-45.0, 385.0, 168.0), FRotator::ZeroRotator, EHullPartMat::Hull, kCargoPodTan, 0.25f, 0.58f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_CargoRailPort"), FVector(-410.0, -398.0, 168.0), FVector(310.0, -384.0, 184.0), FRotator::ZeroRotator, EHullPartMat::Hull, kCargoAmber, 0.28f, 0.54f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_CargoRailStbd"), FVector(-410.0, 384.0, 168.0), FVector(310.0, 398.0, 184.0), FRotator::ZeroRotator, EHullPartMat::Hull, kCargoAmber, 0.28f, 0.54f);
+
+    auto AddBulwarkRadiator = [&](const FString& Name, const FVector& MinCm, const FVector& MaxCm, const FRotator& Rot)
+    {
+        UMaterialInstanceDynamic* FinMID = nullptr;
+        UStaticMeshComponent* FinComp = AddHullBox(
+            Owner, AssemblyRoot, Assets, OutRefs, Name, MinCm, MaxCm, Rot,
+            EHullPartMat::Emissive, kCargoAmber, 0.2f, 0.3f, 1.5f, &FinMID);
+        if (FinComp) OutRefs.RadiatorFinMeshes.Add(FinComp);
+        if (FinMID) OutRefs.RadiatorFinMIDs.Add(FinMID);
+    };
+    AddBulwarkRadiator(TEXT("Blk_RadFinPort"), FVector(-385.0, -148.0, 110.0), FVector(-65.0, -134.0, 196.0), FRotator(0.0f, 0.0f, -24.0f));
+    AddBulwarkRadiator(TEXT("Blk_RadFinStbd"), FVector(-385.0, 134.0, 110.0), FVector(-65.0, 148.0, 196.0), FRotator(0.0f, 0.0f, 24.0f));
+
+    // 4. Dual bow salvage bays + magnetic grapple arms + phosphor-teal floodlight strips.
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_SalvageBayPortDeck"), FVector(230.0, -210.0, -92.0), FVector(430.0, -28.0, -68.0), FRotator::ZeroRotator, EHullPartMat::Deck, kHeavyDeckSteel, 0.68f, 0.42f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_SalvageBayStbdDeck"), FVector(230.0, 28.0, -92.0), FVector(430.0, 210.0, -68.0), FRotator::ZeroRotator, EHullPartMat::Deck, kHeavyDeckSteel, 0.68f, 0.42f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_SalvageArmPort"), FVector(340.0, -198.0, -64.0), FVector(495.0, -172.0, -34.0), FRotator(0.0f, 12.0f, 0.0f), EHullPartMat::Hull, kCargoAmber, 0.36f, 0.50f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_SalvageArmStbd"), FVector(340.0, 172.0, -64.0), FVector(495.0, 198.0, -34.0), FRotator(0.0f, -12.0f, 0.0f), EHullPartMat::Hull, kCargoAmber, 0.36f, 0.50f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_SalvageBeaconPort"), FVector(240.0, -206.0, -22.0), FVector(415.0, -194.0, -10.0), FRotator::ZeroRotator, EHullPartMat::Emissive, kSalvageTeal, 0.1f, 0.2f, 2.2f);
+    AddHullBox(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_SalvageBeaconStbd"), FVector(240.0, 194.0, -22.0), FVector(415.0, 206.0, -10.0), FRotator::ZeroRotator, EHullPartMat::Emissive, kSalvageTeal, 0.1f, 0.2f, 2.2f);
+
+    // 5. Outer pontoon nav strobes.
+    AddHullSphere(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_NavStrobePort"), FVector(120.0, -432.0, 12.0), FVector(14.0, 14.0, 14.0), EHullPartMat::Emissive, kPortNavRed, 0.1f, 0.2f, 3.4f);
+    AddHullSphere(Owner, AssemblyRoot, Assets, OutRefs, TEXT("Blk_NavStrobeStbd"), FVector(120.0, 432.0, 12.0), FVector(14.0, 14.0, 14.0), EHullPartMat::Emissive, kStbdNavGreen, 0.1f, 0.2f, 3.4f);
+    OutRefs.PortNavLight = AddHullPointLight(Owner, AssemblyRoot, TEXT("Blk_PortNavLight"), FVector(120.0, -450.0, 14.0), kPortNavRed, 1800.0f, 480.0f);
+    OutRefs.StarboardNavLight = AddHullPointLight(Owner, AssemblyRoot, TEXT("Blk_StbdNavLight"), FVector(120.0, 450.0, 14.0), kStbdNavGreen, 1800.0f, 480.0f);
+
+    // 6. Quad heavy engine bells + quad glowing plumes (2 main + 2 upper).
+    const FVector QuadNozzles[4] = {
+        FVector(-548.0, -315.0, -46.0),
+        FVector(-548.0,  315.0, -46.0),
+        FVector(-548.0, -315.0,  46.0),
+        FVector(-548.0,  315.0,  46.0)
+    };
+    for (int32 q = 0; q < 4; ++q)
+    {
+        AddHullCylinder(
+            Owner, AssemblyRoot, Assets, OutRefs,
+            FString::Printf(TEXT("Blk_QuadNozzle_%d"), q),
+            QuadNozzles[q] + FVector(22.0, 0.0, 0.0),
+            44.0f, 56.0f, AlongX, EHullPartMat::Deck, kHeavyDeckSteel, 0.72f, 0.36f);
+    }
+
+    const FRotator PlumeAftRot(90.0f, 0.0f, 0.0f);
+    OutRefs.BasePlumeScale = FVector(0.80, 0.80, 2.05);
+    OutRefs.BaseLeftPlumeNozzleCm = QuadNozzles[0];
+    OutRefs.BaseRightPlumeNozzleCm = QuadNozzles[1];
+
+    auto SpawnQuadPlume = [&](int32 Idx, const FVector& NozzleCm, TObjectPtr<UStaticMeshComponent>* OutMeshSlot, TObjectPtr<UMaterialInstanceDynamic>* OutMidSlot, bool bAddToExtra)
+    {
+        UMaterialInstanceDynamic* PlumeMID = MakePartMID(Owner, Assets, EHullPartMat::Emissive, kQuadPlumeCyan, 0.1f, 0.2f, 3.0f);
+        const FVector InitPos = NozzleCm - FVector(OutRefs.BasePlumeScale.Z * 50.0, 0.0, 0.0);
+        UStaticMeshComponent* PlumeMesh = SpawnHullMeshPart(
+            Owner, AssemblyRoot, Assets.Cone,
+            FString::Printf(TEXT("Blk_QuadPlume_%d"), Idx),
+            InitPos, PlumeAftRot, OutRefs.BasePlumeScale, PlumeMID, false);
+        if (OutMeshSlot) *OutMeshSlot = PlumeMesh;
+        if (OutMidSlot) *OutMidSlot = PlumeMID;
+        if (PlumeMesh)
+        {
+            OutRefs.EmissiveMeshes.Add(PlumeMesh);
+            ++OutRefs.TotalMeshCount;
+        }
+        if (bAddToExtra)
+        {
+            OutRefs.ExtraPlumeMeshes.Add(PlumeMesh);
+            OutRefs.ExtraPlumeMIDs.Add(PlumeMID);
+            OutRefs.ExtraPlumeNozzlesCm.Add(NozzleCm);
+        }
+    };
+
+    SpawnQuadPlume(0, QuadNozzles[0], &OutRefs.LeftPlumeMesh, &OutRefs.LeftPlumeMID, false);
+    SpawnQuadPlume(1, QuadNozzles[1], &OutRefs.RightPlumeMesh, &OutRefs.RightPlumeMID, false);
+    SpawnQuadPlume(2, QuadNozzles[2], nullptr, nullptr, true);
+    SpawnQuadPlume(3, QuadNozzles[3], nullptr, nullptr, true);
+
+    OutRefs.ThrusterLight = AddHullPointLight(Owner, AssemblyRoot, TEXT("Blk_QuadThrusterLight"), FVector(-610.0, 0.0, 0.0), kQuadPlumeCyan, 7800.0f, 2400.0f);
+
+    UpdateKestrel7Thrusters(OutRefs, 0.25f, 1.0f, false);
+
+    UE_LOG(LogSpacewar, Log, TEXT("USpacewarHullAssembler built Class-VI Bulwark Salvager exterior (%d meshes, 4 plumes, authoredPbr=%s)"),
+        OutRefs.TotalMeshCount,
+        OutRefs.bUsingAuthoredPbrMaterials ? TEXT("yes") : TEXT("fallback"));
+
+    return true;
+}
+
 void USpacewarHullAssembler::UpdateKestrel7Thrusters(
     const FSpacewarHullVisualRefs& Refs,
     float ForwardThrottle,
@@ -590,6 +869,17 @@ void USpacewarHullAssembler::UpdateKestrel7Thrusters(
         Refs.RightPlumeMesh->SetRelativeScale3D(PlumeScale);
         Refs.RightPlumeMesh->SetRelativeLocation(Refs.BaseRightPlumeNozzleCm - FVector(HalfLenCm, 0.0, 0.0));
     }
+    for (int32 i = 0; i < Refs.ExtraPlumeMeshes.Num(); ++i)
+    {
+        UStaticMeshComponent* ExtraMesh = Refs.ExtraPlumeMeshes[i];
+        if (!ExtraMesh) continue;
+        ExtraMesh->SetVisibility(bEngineOnline);
+        ExtraMesh->SetRelativeScale3D(PlumeScale);
+        if (Refs.ExtraPlumeNozzlesCm.IsValidIndex(i))
+        {
+            ExtraMesh->SetRelativeLocation(Refs.ExtraPlumeNozzlesCm[i] - FVector(HalfLenCm, 0.0, 0.0));
+        }
+    }
 
     const FLinearColor PlumeTint = FMath::Lerp(
         FLinearColor(0.18f, 0.74f, 0.96f, 1.0f),
@@ -609,6 +899,10 @@ void USpacewarHullAssembler::UpdateKestrel7Thrusters(
     };
     ApplyPlumeMID(Refs.LeftPlumeMID);
     ApplyPlumeMID(Refs.RightPlumeMID);
+    for (UMaterialInstanceDynamic* ExtraMID : Refs.ExtraPlumeMIDs)
+    {
+        ApplyPlumeMID(ExtraMID);
+    }
 
     if (Refs.ThrusterLight)
     {

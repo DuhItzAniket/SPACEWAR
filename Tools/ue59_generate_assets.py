@@ -3536,6 +3536,7 @@ _CARTOGRAPHY_FONT_5X7 = {
     "%": (0x19, 0x19, 0x02, 0x04, 0x08, 0x13, 0x13),
     "#": (0x0A, 0x1F, 0x0A, 0x0A, 0x1F, 0x0A, 0x00),
     "*": (0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00),
+    "&": (0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D),
 }
 
 
@@ -4240,6 +4241,875 @@ def capture_sprint4_screenshots(output_dir: str, width: int = 1920, height: int 
 
 
 # ---------------------------------------------------------------------------
+# Sprint 5 (Phase 8 Expansion — v0.9.0-alpha) Showcase Captures
+# ---------------------------------------------------------------------------
+
+def _spawn_heliosphere_waystation_fallback(world, origin: unreal.Vector, yaw_deg: float, mats: dict, meshes: dict):
+    """
+    Rich uncheckered PBR procedural Heliosphere Relay Waystation showcase builder
+    (central octagonal docking spine, 16-segment rotating habitation ring with glowing
+    phosphor-teal viewports, 4 radial trusses, glowing teal docking collar, 4 amber
+    thermal radiator wings, and comms beacons) used when ASpacewarOrbitalStationActor
+    is unavailable or has fewer than 6 static mesh components.
+    """
+    cube = meshes["cube"]
+    cylinder = meshes["cylinder"]
+    sphere = meshes["sphere"]
+    cone = meshes["cone"]
+
+    m_hull = mats.get("M_SpacewarInteriorHull")
+    m_deck = mats.get("M_SpacewarInteriorDeck")
+    m_emissive = mats.get("M_SpacewarInteriorEmissive")
+    m_glass = mats.get("M_SpacewarInteriorGlass")
+
+    hull_mid = _create_mid(world, m_hull)
+    if hull_mid:
+        hull_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.32, 0.37, 0.43, 1.0))
+        hull_mid.set_scalar_parameter_value("Metallic", 0.46)
+        hull_mid.set_scalar_parameter_value("Roughness", 0.40)
+
+    truss_mid = _create_mid(world, m_deck)
+    if truss_mid:
+        truss_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.15, 0.19, 0.24, 1.0))
+
+    teal_mid = _create_mid(world, m_emissive)
+    if teal_mid:
+        teal_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.20, 0.88, 0.84, 1.0))
+        teal_mid.set_scalar_parameter_value("EmissiveIntensity", 9.5)
+
+    amber_mid = _create_mid(world, m_emissive)
+    if amber_mid:
+        amber_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.95, 0.56, 0.16, 1.0))
+        amber_mid.set_scalar_parameter_value("EmissiveIntensity", 5.5)
+
+    glass_mid = _create_mid(world, m_glass)
+    if glass_mid:
+        glass_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.10, 0.30, 0.38, 1.0))
+        glass_mid.set_scalar_parameter_value("Opacity", 0.38)
+
+    rad = math.radians(yaw_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+
+    def _local(lx: float, ly: float, lz: float) -> unreal.Vector:
+        return unreal.Vector(origin.x + lx * ca - ly * sa, origin.y + lx * sa + ly * ca, origin.z + lz)
+
+    parts = []
+    # Central vertical docking spine + upper/lower docking caps
+    parts.append(_spawn_transient_mesh(cylinder, hull_mid or m_hull, _local(0, 0, 0), unreal.Rotator(0, 0, yaw_deg), unreal.Vector(1.5, 1.5, 7.6), "S5_Station_Spine"))
+    parts.append(_spawn_transient_mesh(cylinder, truss_mid or m_deck, _local(0, 0, 0), unreal.Rotator(0, 0, yaw_deg), unreal.Vector(2.2, 2.2, 1.8), "S5_Station_HubCore"))
+    parts.append(_spawn_transient_mesh(cone, hull_mid or m_hull, _local(0, 0, 440), unreal.Rotator(0, 0, yaw_deg), unreal.Vector(1.3, 1.3, 1.6), "S5_Station_TopSpire"))
+    parts.append(_spawn_transient_mesh(cone, hull_mid or m_hull, _local(0, 0, -440), unreal.Rotator(180, 0, yaw_deg), unreal.Vector(1.3, 1.3, 1.6), "S5_Station_BotSpire"))
+
+    # Glowing phosphor-teal docking collar ring & approach beacons
+    parts.append(_spawn_transient_mesh(cylinder, teal_mid or m_emissive, _local(0, 0, -255), unreal.Rotator(0, 0, yaw_deg), unreal.Vector(2.35, 2.35, 0.24), "S5_Station_DockCollarA"))
+    parts.append(_spawn_transient_mesh(cylinder, teal_mid or m_emissive, _local(0, 0, 255), unreal.Rotator(0, 0, yaw_deg), unreal.Vector(1.95, 1.95, 0.22), "S5_Station_DockCollarB"))
+    parts.append(_spawn_transient_mesh(sphere, teal_mid or m_emissive, _local(0, 0, 520), unreal.Rotator(0, 0, 0), unreal.Vector(0.42, 0.42, 0.42), "S5_Station_BeaconTop"))
+    parts.append(_spawn_transient_mesh(sphere, amber_mid or m_emissive, _local(0, 0, -520), unreal.Rotator(0, 0, 0), unreal.Vector(0.42, 0.42, 0.42), "S5_Station_BeaconBot"))
+
+    # 16-segment tilted rotating habitation ring (radius ~410 cm) + glowing viewport bands
+    ring_r = 410.0
+    seg_count = 16
+    for i in range(seg_count):
+        ang_deg = (360.0 / float(seg_count)) * i
+        ang_rad = math.radians(ang_deg)
+        rx = math.cos(ang_rad) * ring_r
+        ry = math.sin(ang_rad) * ring_r
+        seg_yaw = yaw_deg + ang_deg + 90.0
+        parts.append(
+            _spawn_transient_mesh(
+                cube,
+                hull_mid or m_hull,
+                _local(rx, ry, 0.0),
+                unreal.Rotator(0.0, 0.0, seg_yaw),
+                unreal.Vector(1.68, 0.72, 0.56),
+                f"S5_Station_HabSeg_{i}",
+            )
+        )
+        if i % 2 == 0:
+            parts.append(
+                _spawn_transient_mesh(
+                    cube,
+                    teal_mid or m_emissive,
+                    _local(rx * 1.09, ry * 1.09, 0.0),
+                    unreal.Rotator(0.0, 0.0, seg_yaw),
+                    unreal.Vector(1.15, 0.08, 0.14),
+                    f"S5_Station_HabWin_{i}",
+                )
+            )
+
+    # 4 Radial structural spokes connecting hub core to rotating habitat ring
+    for spoke_i in range(4):
+        s_deg = spoke_i * 90.0 + 22.0
+        s_rad = math.radians(s_deg)
+        parts.append(
+            _spawn_transient_mesh(
+                cube,
+                truss_mid or m_deck,
+                _local(math.cos(s_rad) * 205.0, math.sin(s_rad) * 205.0, 0.0),
+                unreal.Rotator(0.0, 0.0, yaw_deg + s_deg),
+                unreal.Vector(3.6, 0.24, 0.24),
+                f"S5_Station_Spoke_{spoke_i}",
+            )
+        )
+
+    # 4 Amber dorsal/ventral thermal radiator arrays (Industrial Celestial Cartography signature)
+    for wing_i, (wx, wy, wz, wyaw) in enumerate((
+        (240.0, 0.0, 290.0, 0.0),
+        (-240.0, 0.0, 290.0, 0.0),
+        (0.0, 240.0, -290.0, 90.0),
+        (0.0, -240.0, -290.0, 90.0),
+    )):
+        parts.append(
+            _spawn_transient_mesh(
+                cube,
+                amber_mid or m_emissive,
+                _local(wx, wy, wz),
+                unreal.Rotator(0.0, 0.0, yaw_deg + wyaw),
+                unreal.Vector(2.8, 0.08, 0.92),
+                f"S5_Station_Radiator_{wing_i}",
+            )
+        )
+
+    return parts
+
+
+def _spawn_sculpted_dart_interceptor_pbr(world, origin: unreal.Vector, yaw_deg: float, mats: dict, meshes: dict):
+    """Sculpted Class-II Dart Interceptor exterior clad in authored uncheckered PBR materials."""
+    cube = meshes["cube"]
+    cone = meshes["cone"]
+    cylinder = meshes["cylinder"]
+    sphere = meshes["sphere"]
+
+    m_hull = mats.get("M_SpacewarInteriorHull")
+    m_deck = mats.get("M_SpacewarInteriorDeck")
+    m_emissive = mats.get("M_SpacewarInteriorEmissive")
+    m_glass = mats.get("M_SpacewarInteriorGlass")
+
+    hull_mid = _create_mid(world, m_hull)
+    if hull_mid:
+        hull_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.46, 0.52, 0.58, 1.0))
+        hull_mid.set_scalar_parameter_value("Metallic", 0.42)
+        hull_mid.set_scalar_parameter_value("Roughness", 0.34)
+    dark_mid = _create_mid(world, m_deck)
+    if dark_mid:
+        dark_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.14, 0.17, 0.22, 1.0))
+    plume_mid = _create_mid(world, m_emissive)
+    if plume_mid:
+        plume_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.32, 0.96, 1.0, 1.0))
+        plume_mid.set_scalar_parameter_value("EmissiveIntensity", 18.0)
+    trim_mid = _create_mid(world, m_emissive)
+    if trim_mid:
+        trim_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.96, 0.58, 0.16, 1.0))
+        trim_mid.set_scalar_parameter_value("EmissiveIntensity", 5.5)
+    glass_mid = _create_mid(world, m_glass)
+    if glass_mid:
+        glass_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.06, 0.24, 0.34, 1.0))
+        glass_mid.set_scalar_parameter_value("Opacity", 0.36)
+
+    rad = math.radians(yaw_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+
+    def _local(lx: float, ly: float, lz: float) -> unreal.Vector:
+        return unreal.Vector(origin.x + lx * ca - ly * sa, origin.y + lx * sa + ly * ca, origin.z + lz)
+
+    rot_base = unreal.Rotator(-14.0, 0.0, yaw_deg)
+    return [
+        _spawn_transient_mesh(cube, hull_mid or m_hull, _local(0, 0, 0), rot_base, unreal.Vector(2.8, 0.85, 0.58), "S5_Dart_Fuselage"),
+        _spawn_transient_mesh(cone, hull_mid or m_hull, _local(255, 0, -4), unreal.Rotator(-14.0, -90.0, yaw_deg), unreal.Vector(0.92, 0.62, 2.7), "S5_Dart_NeedleNose"),
+        _spawn_transient_mesh(cube, glass_mid or m_glass, _local(105, 0, 32), unreal.Rotator(-14.0, -16.0, yaw_deg), unreal.Vector(1.05, 0.54, 0.28), "S5_Dart_Canopy"),
+        _spawn_transient_mesh(cube, hull_mid or m_hull, _local(-15, -135, -6), unreal.Rotator(-18.0, 0.0, yaw_deg + 24.0), unreal.Vector(1.95, 1.75, 0.11), "S5_Dart_WingPort"),
+        _spawn_transient_mesh(cube, hull_mid or m_hull, _local(-15, 135, -6), unreal.Rotator(-10.0, 0.0, yaw_deg - 24.0), unreal.Vector(1.95, 1.75, 0.11), "S5_Dart_WingStbd"),
+        _spawn_transient_mesh(cube, trim_mid or m_emissive, _local(-55, 0, 52), rot_base, unreal.Vector(1.45, 0.07, 0.44), "S5_Dart_DorsalFin"),
+        _spawn_transient_mesh(cylinder, dark_mid or m_deck, _local(-155, 0, 0), unreal.Rotator(0.0, 90.0, yaw_deg), unreal.Vector(0.62, 0.62, 1.25), "S5_Dart_MainEngine"),
+        _spawn_transient_mesh(sphere, plume_mid or m_emissive, _local(-225, 0, 0), rot_base, unreal.Vector(0.46, 0.46, 0.46), "S5_Dart_NozzleGlow"),
+        _spawn_transient_mesh(cone, plume_mid or m_emissive, _local(-310, 0, 0), unreal.Rotator(0.0, 90.0, yaw_deg), unreal.Vector(0.56, 0.56, 2.35), "S5_Dart_ThrusterPlume"),
+    ]
+
+
+def _spawn_sculpted_bulwark_salvager_pbr(world, origin: unreal.Vector, yaw_deg: float, mats: dict, meshes: dict):
+    """Sculpted Class-VI Bulwark Heavy Salvager twin-pontoon freighter clad in authored PBR materials."""
+    cube = meshes["cube"]
+    cone = meshes["cone"]
+    cylinder = meshes["cylinder"]
+    sphere = meshes["sphere"]
+
+    m_hull = mats.get("M_SpacewarInteriorHull")
+    m_deck = mats.get("M_SpacewarInteriorDeck")
+    m_emissive = mats.get("M_SpacewarInteriorEmissive")
+    m_glass = mats.get("M_SpacewarInteriorGlass")
+
+    hull_mid = _create_mid(world, m_hull)
+    if hull_mid:
+        hull_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.28, 0.31, 0.36, 1.0))
+        hull_mid.set_scalar_parameter_value("Metallic", 0.48)
+        hull_mid.set_scalar_parameter_value("Roughness", 0.48)
+    dark_mid = _create_mid(world, m_deck)
+    if dark_mid:
+        dark_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.12, 0.15, 0.19, 1.0))
+    cargo_mid = _create_mid(world, m_emissive)
+    if cargo_mid:
+        cargo_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.92, 0.56, 0.15, 1.0))
+        cargo_mid.set_scalar_parameter_value("EmissiveIntensity", 3.6)
+    plume_mid = _create_mid(world, m_emissive)
+    if plume_mid:
+        plume_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.16, 0.84, 1.0, 1.0))
+        plume_mid.set_scalar_parameter_value("EmissiveIntensity", 13.0)
+    glass_mid = _create_mid(world, m_glass)
+    if glass_mid:
+        glass_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.08, 0.28, 0.36, 1.0))
+        glass_mid.set_scalar_parameter_value("Opacity", 0.35)
+
+    rad = math.radians(yaw_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+
+    def _local(lx: float, ly: float, lz: float) -> unreal.Vector:
+        return unreal.Vector(origin.x + lx * ca - ly * sa, origin.y + lx * sa + ly * ca, origin.z + lz)
+
+    rot_base = unreal.Rotator(4.0, 0.0, yaw_deg)
+    rot_eng = unreal.Rotator(0.0, 90.0, yaw_deg)
+    parts = [
+        # Twin industrial pontoons + central cross-gantry & armored command bridge
+        _spawn_transient_mesh(cube, hull_mid or m_hull, _local(0, -175, 0), rot_base, unreal.Vector(5.4, 1.45, 1.25), "S5_Bulwark_PontoonPort"),
+        _spawn_transient_mesh(cube, hull_mid or m_hull, _local(0, 175, 0), rot_base, unreal.Vector(5.4, 1.45, 1.25), "S5_Bulwark_PontoonStbd"),
+        _spawn_transient_mesh(cube, dark_mid or m_deck, _local(-35, 0, 12), rot_base, unreal.Vector(3.4, 2.4, 0.78), "S5_Bulwark_CrossGantry"),
+        _spawn_transient_mesh(cube, hull_mid or m_hull, _local(-95, 0, 98), rot_base, unreal.Vector(1.85, 1.4, 0.85), "S5_Bulwark_Bridge"),
+        _spawn_transient_mesh(cube, glass_mid or m_glass, _local(2, 0, 102), rot_base, unreal.Vector(0.28, 1.15, 0.42), "S5_Bulwark_BridgeGlass"),
+        # Forward dual industrial salvage clamp mandibles
+        _spawn_transient_mesh(cube, dark_mid or m_deck, _local(345, -175, -12), unreal.Rotator(4.0, 0.0, yaw_deg + 8.0), unreal.Vector(2.1, 0.48, 0.52), "S5_Bulwark_MandiblePort"),
+        _spawn_transient_mesh(cube, dark_mid or m_deck, _local(345, 175, -12), unreal.Rotator(4.0, 0.0, yaw_deg - 8.0), unreal.Vector(2.1, 0.48, 0.52), "S5_Bulwark_MandibleStbd"),
+        # 3 Dorsal amber cargo frame pods
+        _spawn_transient_mesh(cube, cargo_mid or m_emissive, _local(95, 0, 62), rot_base, unreal.Vector(1.15, 1.55, 0.48), "S5_Bulwark_CargoPodFore"),
+        _spawn_transient_mesh(cube, cargo_mid or m_emissive, _local(125, -175, 76), rot_base, unreal.Vector(1.65, 0.85, 0.42), "S5_Bulwark_CargoPodPort"),
+        _spawn_transient_mesh(cube, cargo_mid or m_emissive, _local(125, 175, 76), rot_base, unreal.Vector(1.65, 0.85, 0.42), "S5_Bulwark_CargoPodStbd"),
+    ]
+    # Quad heavy thruster nacelles & plumes (2 per pontoon)
+    for e_idx, (ey, ez) in enumerate(((-205, 34), (-145, -34), (145, -34), (205, 34))):
+        parts.append(_spawn_transient_mesh(cylinder, dark_mid or m_deck, _local(-310, ey, ez), rot_eng, unreal.Vector(0.68, 0.68, 1.75), f"S5_Bulwark_Nacelle_{e_idx}"))
+        parts.append(_spawn_transient_mesh(sphere, plume_mid or m_emissive, _local(-400, ey, ez), rot_base, unreal.Vector(0.50, 0.50, 0.50), f"S5_Bulwark_Nozzle_{e_idx}"))
+        parts.append(_spawn_transient_mesh(cone, plume_mid or m_emissive, _local(-475, ey, ez), rot_eng, unreal.Vector(0.58, 0.58, 2.25), f"S5_Bulwark_Plume_{e_idx}"))
+    return parts
+
+
+def _draw_galaxy_morphology_glyph(c: _CartographyCanvas, gx: float, gy: float, morph: str, color, scale: float = 1.0) -> None:
+    """Draws a crisp miniature astrophysical morphology glyph for each of the 5 Phase 8 galaxies."""
+    r, g, b, _ = color
+    if morph == "SPIRAL":
+        c.fill_circle(gx, gy, 3.6 * scale, color, glow_radius=12.0 * scale, glow_color=(r, g, b, 130))
+        for arm in (0.0, math.pi):
+            pts = []
+            for k in range(18):
+                t = k / 17.0
+                ang = arm + t * 2.55
+                rad = (3.5 + t * 18.0) * scale
+                pts.append((gx + rad * math.cos(ang), gy + rad * 0.62 * math.sin(ang)))
+            for k in range(len(pts) - 1):
+                c.draw_line(pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], (r, g, b, int(230 - k * 9)), 1.5)
+    elif morph == "BARRED":
+        c.draw_line(gx - 9.0 * scale, gy - 2.0 * scale, gx + 9.0 * scale, gy + 2.0 * scale, color, 2.4)
+        c.fill_circle(gx, gy, 3.2 * scale, (255, 224, 160, 255), glow_radius=11.0 * scale, glow_color=(r, g, b, 120))
+        for sign in (1.0, -1.0):
+            pts = []
+            for k in range(14):
+                t = k / 13.0
+                ang = (0.22 if sign > 0 else math.pi + 0.22) + t * 2.1
+                rad = (9.0 + t * 12.0) * scale
+                pts.append((gx + rad * math.cos(ang), gy + rad * 0.64 * math.sin(ang)))
+            for k in range(len(pts) - 1):
+                c.draw_line(pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], (r, g, b, int(215 - k * 10)), 1.4)
+    elif morph == "ELLIPTICAL":
+        c.fill_circle(gx, gy, 4.4 * scale, color, glow_radius=16.0 * scale, glow_color=(r, g, b, 130))
+        c.stroke_ellipse(gx, gy, 17.0 * scale, 10.5 * scale, (r, g, b, 180), rot_rad=-0.28, segments=48, thickness=1.2)
+        c.stroke_ellipse(gx, gy, 11.0 * scale, 6.8 * scale, (r, g, b, 210), rot_rad=-0.28, segments=48, thickness=1.2)
+    elif morph == "IRREGULAR":
+        knots = [(-8, -4, 3.0), (2, -6, 2.4), (9, 2, 3.2), (-3, 6, 2.8), (6, -3, 2.0), (-11, 4, 1.8)]
+        for kx, ky, kr in knots:
+            c.fill_circle(gx + kx * scale, gy + ky * scale, kr * scale, color, glow_radius=kr * 3.0 * scale, glow_color=(r, g, b, 105))
+        c.draw_line(gx - 8 * scale, gy - 4 * scale, gx + 9 * scale, gy + 2 * scale, (r, g, b, 110), 1.1)
+        c.draw_line(gx + 2 * scale, gy - 6 * scale, gx - 3 * scale, gy + 6 * scale, (r, g, b, 110), 1.1)
+    else:
+        c.fill_circle(gx, gy, 5.2 * scale, color, glow_radius=17.0 * scale, glow_color=(r, g, b, 145))
+        for i in range(18):
+            ang = i * 2.39996
+            rad = (5.0 + (i % 5) * 3.2) * scale
+            c.fill_circle(gx + rad * math.cos(ang), gy + rad * 0.72 * math.sin(ang), 1.4 * scale, (245, 228, 195, 220))
+
+
+def composite_phase8_multigalaxy_and_biomes(png_path: str) -> str:
+    """
+    Composites the Phase 8 Industrial Celestial Cartography (#E89D3C warm amber / #3BD1C4 phosphor teal)
+    Multi-Galaxy Catalog (5 morphologies + intergalactic relay network), Low-Orbit Planetary Biome Survey
+    (Dorvi-293 II 5 surface regions + 145 km entry thermal boundary vs 420 km safe survey altitude),
+    Spacecraft Fleet Class registry, Environmental Hazard Telemetry, and Act II: The Meridian Rift tracker
+    onto a live DX12 RTX 4050 close-orbital Dorvi-293 II horizon PNG render.
+    """
+    width, height, rgba = _read_png_rgba(png_path)
+    c = _CartographyCanvas(width, height, rgba)
+
+    sx = width / 1920.0
+    sy = height / 1080.0
+    s_min = min(sx, sy)
+    ts_lg = max(1, int(round(2 * s_min)))
+    ts_sm = max(1, int(round(1 * s_min)))
+
+    def _px(v: float) -> int:
+        return int(round(v * sx))
+
+    def _py(v: float) -> int:
+        return int(round(v * sy))
+
+    AMBER = (232, 157, 60, 255)
+    AMBER_BRIGHT = (255, 202, 118, 255)
+    AMBER_DIM = (232, 157, 60, 130)
+    TEAL = (59, 209, 196, 255)
+    TEAL_DIM = (59, 209, 196, 120)
+    CORAL = (242, 108, 79, 255)
+    CHALK = (232, 240, 245, 255)
+    SLATE_MUTED = (146, 168, 182, 255)
+    PANEL_BG = (7, 13, 20, 214)
+    GLASS_BG = (6, 12, 19, 158)
+
+    # 1. Top Avionics Ribbon
+    c.fill_rect(_px(24), _py(18), _px(1896), _py(64), PANEL_BG)
+    c.stroke_rect(_px(24), _py(18), _px(1896), _py(64), (59, 209, 196, 135), 1)
+    c.draw_corner_brackets(_px(24), _py(18), _px(1896), _py(64), AMBER, length=_px(12), thickness=2)
+    c.draw_text(_px(42), _py(34), "MV KESTREL-7 // PHASE 8 INTERGALACTIC & BIOME SURVEY", AMBER, scale=ts_lg)
+    c.draw_text(_px(750), _py(34), "ACT II: THE MERIDIAN RIFT", TEAL, scale=ts_lg)
+    c.draw_text(_px(1140), _py(34), "GALAXY [PGUP/DN] | SURVEY [B] | CLASS [H] | DOCK [K]", CHALK, scale=ts_lg)
+
+    # 2. Left Panel: MULTI-GALAXY CATALOG (5 MORPHOLOGIES) + INTERGALACTIC RELAY CHART
+    gx0, gy0, gx1, gy1 = _px(24), _py(80), _px(648), _py(1060)
+    c.fill_rect(gx0, gy0, gx1, gy1, PANEL_BG)
+    c.stroke_rect(gx0, gy0, gx1, gy1, (59, 209, 196, 145), 1)
+    c.draw_corner_brackets(gx0, gy0, gx1, gy1, TEAL, length=_px(16), thickness=2)
+
+    c.fill_rect(gx0 + 2, gy0 + 2, gx1 - 2, gy0 + _py(38), (10, 32, 38, 225))
+    c.draw_text(gx0 + _px(16), gy0 + _py(13), "MULTI-GALAXY CATALOG (5 MORPHOLOGIES)", TEAL, scale=ts_lg)
+
+    mx0, my0, mx1, my1 = gx0 + _px(14), gy0 + _py(46), gx1 - _px(14), gy0 + _py(448)
+    c.fill_rect(mx0, my0, mx1, my1, GLASS_BG)
+    c.stroke_rect(mx0, my0, mx1, my1, (59, 209, 196, 100), 1)
+
+    for grid_x in range(mx0 + _px(60), mx1, _px(75)):
+        c.draw_line(grid_x, my0 + 2, grid_x, my1 - 2, (40, 120, 128, 38), 1.0)
+    for grid_y in range(my0 + _py(55), my1, _py(65)):
+        c.draw_line(mx0 + 2, grid_y, mx1 - 2, grid_y, (40, 120, 128, 38), 1.0)
+
+    c.draw_text(mx0 + _px(12), my0 + _py(10), "INTERGALACTIC LATTICE RELAY TOPOLOGY (MLY)", SLATE_MUTED, scale=ts_sm)
+
+    galaxies = [
+        ("G1 HELIOSPHERIC ARM", "SPIRAL", 0.00, _px(138), _py(442), TEAL, True),
+        ("G2 MERIDIAN BAR", "BARRED", 2.54, _px(292), _py(350), AMBER_BRIGHT, False),
+        ("G3 AETHEL CORE", "ELLIPTICAL", 4.18, _px(476), _py(404), (156, 208, 250, 255), False),
+        ("G4 VESPERA DRIFT", "IRREGULAR", 6.85, _px(250), _py(218), CORAL, False),
+        ("G5 CYGNUS REACH", "DENSE", 11.40, _px(486), _py(206), AMBER, False),
+    ]
+    for ia, ib in ((0, 1), (1, 2), (1, 3), (3, 4), (2, 4)):
+        xa, ya = galaxies[ia][3], galaxies[ia][4]
+        xb, yb = galaxies[ib][3], galaxies[ib][4]
+        is_primary = (ia == 0 and ib == 1)
+        c.draw_dashed_line(
+            xa, ya, xb, yb,
+            AMBER_BRIGHT if is_primary else (59, 209, 196, 118),
+            dash_px=8.0, gap_px=5.0,
+            thickness=1.8 if is_primary else 1.2,
+        )
+
+    label_offsets = [
+        (-_px(76), _py(24)),
+        (-_px(66), _py(26)),
+        (-_px(68), _py(26)),
+        (-_px(72), -_py(38)),
+        (-_px(68), -_py(38)),
+    ]
+    for idx_g, (gname, gmorph, gmly, gx_p, gy_p, gcol, gact) in enumerate(galaxies):
+        _draw_galaxy_morphology_glyph(c, gx_p, gy_p, gmorph, gcol, scale=1.05 * s_min)
+        if gact:
+            c.stroke_ellipse(gx_p, gy_p, 26.0 * s_min, 26.0 * s_min, TEAL, segments=48, dashed=True, thickness=1.5)
+        lox, loy = label_offsets[idx_g]
+        c.draw_label_pill(
+            int(gx_p + lox),
+            int(gy_p + loy),
+            f"{gname} [{gmly:.2f} MLY]",
+            gcol if gact else CHALK,
+            border_color=gcol if gact else (72, 148, 156, 145),
+            scale=ts_sm,
+        )
+
+    # Lower 5-Galaxy Catalog Table
+    ty = gy0 + _py(464)
+    c.draw_text(gx0 + _px(18), ty, "ID  GALAXY NAME", SLATE_MUTED, scale=ts_sm)
+    c.draw_text(gx0 + _px(292), ty, "MORPHOLOGY", SLATE_MUTED, scale=ts_sm)
+    c.draw_text(gx0 + _px(430), ty, "DISTANCE", SLATE_MUTED, scale=ts_sm)
+    c.draw_text(gx0 + _px(530), ty, "STATUS", SLATE_MUTED, scale=ts_sm)
+    c.fill_rect(gx0 + _px(14), ty + _py(14), gx1 - _px(14), ty + _py(15), (59, 209, 196, 95))
+    ty += _py(24)
+
+    table_rows = [
+        ("01 HELIOSPHERIC ARM", "SPIRAL", " 0.00 MLY", "ACTIVE", TEAL, True),
+        ("02 MERIDIAN BAR", "BARRED SPIRAL", " 2.54 MLY", "LOCKED", AMBER_BRIGHT, False),
+        ("03 AETHEL CORE", "ELLIPTICAL", " 4.18 MLY", "RELAY", CHALK, False),
+        ("04 VESPERA DRIFT", "IRREGULAR", " 6.85 MLY", "HAZARD", CORAL, False),
+        ("05 CYGNUS REACH", "DENSE CLUSTER", "11.40 MLY", "ACT II", AMBER, False),
+    ]
+    for g_lbl, m_lbl, d_lbl, st_lbl, r_col, is_cur in table_rows:
+        if is_cur:
+            c.fill_rect(gx0 + _px(12), ty - _py(5), gx1 - _px(12), ty + _py(34), (12, 46, 48, 225))
+            c.stroke_rect(gx0 + _px(12), ty - _py(5), gx1 - _px(12), ty + _py(34), TEAL, 1)
+        else:
+            c.fill_rect(gx0 + _px(12), ty - _py(5), gx1 - _px(12), ty + _py(34), (12, 20, 30, 155))
+        c.draw_text(gx0 + _px(18), ty + _py(4), (">" if is_cur else " ") + g_lbl, r_col, scale=ts_lg)
+        c.draw_text(gx0 + _px(292), ty + _py(8), m_lbl, SLATE_MUTED if not is_cur else CHALK, scale=ts_sm)
+        c.draw_text(gx0 + _px(430), ty + _py(8), d_lbl, CHALK, scale=ts_sm)
+        c.draw_text(gx0 + _px(530), ty + _py(8), st_lbl, r_col, scale=ts_sm)
+        ty += _py(51)
+
+    # Act II Campaign Tracker Sub-Card
+    ax0, ay0, ax1, ay1 = gx0 + _px(14), gy1 - _py(170), gx1 - _px(14), gy1 - _py(14)
+    c.fill_rect(ax0, ay0, ax1, ay1, (22, 18, 12, 232))
+    c.stroke_rect(ax0, ay0, ax1, ay1, AMBER, 1)
+    c.draw_text(ax0 + _px(14), ay0 + _py(12), "ACT II: THE MERIDIAN RIFT [STAGE 2/4]", AMBER_BRIGHT, scale=ts_lg)
+    c.draw_text(ax0 + _px(14), ay0 + _py(42), "[X] 1. DOCK HELIOSPHERE RELAY WAYSTATION", TEAL, scale=ts_sm)
+    c.draw_text(ax0 + _px(14), ay0 + _py(64), "[>] 2. COMPLETE DORVI-293 II BIOME SURVEY", AMBER_BRIGHT, scale=ts_sm)
+    c.draw_text(ax0 + _px(14), ay0 + _py(86), "[ ] 3. ESCORT FRIENDLY SURVEY CONVOY-1", SLATE_MUTED, scale=ts_sm)
+    c.draw_text(ax0 + _px(14), ay0 + _py(108), "[ ] 4. TRANSIT INTERGALACTIC RELAY -> G2", SLATE_MUTED, scale=ts_sm)
+    c.draw_text(ax0 + _px(14), ay0 + _py(132), "ENCOUNTER LOG: DISTRESS | CONVOY | SALVAGE", TEAL_DIM, scale=ts_sm)
+
+    # 3. Right-Upper Viewport Frame (UNOBSTRUCTED LIVE RTX 4050 DORVI-293 II HORIZON)
+    vx0, vy0, vx1, vy1 = _px(668), _py(80), _px(1896), _py(536)
+    c.stroke_rect(vx0, vy0, vx1, vy1, (59, 209, 196, 120), 1)
+    c.draw_corner_brackets(vx0, vy0, vx1, vy1, AMBER, length=_px(20), thickness=2)
+    c.draw_label_pill(vx0 + _px(14), vy0 + _py(12), "LIVE LOW-ORBIT OPTICAL SCANNER // DORVI-293 II (ANOMALOUS HZ)", TEAL, border_color=TEAL_DIM, scale=ts_sm)
+    c.draw_label_pill(vx1 - _px(312), vy0 + _py(12), "ORBIT ALT: 420 KM  |  ENTRY LIMIT: 145 KM", AMBER_BRIGHT, border_color=AMBER_DIM, scale=ts_sm)
+
+    reticles = [
+        ("R1 GLACIAL +72N", _px(1035), _py(316), (170, 224, 250, 255)),
+        ("R2 TECTONIC +34N", _px(1210), _py(286), AMBER),
+        ("R3 ANOMALOUS +2N", _px(1405), _py(306), TEAL),
+        ("R4 OCEANIC -28S", _px(1600), _py(354), (92, 196, 240, 255)),
+        ("R5 VOLCANIC -64S", _px(1765), _py(422), CORAL),
+    ]
+    for r_lbl, rx_p, ry_p, r_col in reticles:
+        c.stroke_ellipse(rx_p, ry_p, 11.0 * s_min, 11.0 * s_min, r_col, segments=36, dashed=True, thickness=1.4)
+        c.fill_circle(rx_p, ry_p, 2.8 * s_min, r_col)
+        c.draw_line(rx_p, ry_p - 12.0 * s_min, rx_p, ry_p - 30.0 * s_min, r_col, 1.2)
+        c.draw_label_pill(int(rx_p - _px(54)), int(ry_p - _py(50)), r_lbl, r_col, border_color=r_col, scale=ts_sm)
+
+    # 4. Right-Lower-Left Panel: LOW-ORBIT PLANETARY BIOME SURVEY
+    bx0, by0, bx1, by1 = _px(668), _py(554), _px(1366), _py(1060)
+    c.fill_rect(bx0, by0, bx1, by1, PANEL_BG)
+    c.stroke_rect(bx0, by0, bx1, by1, (232, 157, 60, 145), 1)
+    c.draw_corner_brackets(bx0, by0, bx1, by1, AMBER, length=_px(16), thickness=2)
+
+    c.fill_rect(bx0 + 2, by0 + 2, bx1 - 2, by0 + _py(38), (36, 26, 14, 225))
+    c.draw_text(bx0 + _px(16), by0 + _py(13), "PLANETARY BIOME SURVEY // DORVI-293 II", AMBER_BRIGHT, scale=ts_lg)
+
+    c.fill_rect(bx0 + _px(14), by0 + _py(48), bx1 - _px(14), by0 + _py(78), (12, 24, 34, 215))
+    c.draw_text(bx0 + _px(22), by0 + _py(57), "MASS 4.68 ME | R 5980 KM | G 52.1 M/S2 | EQ 244 K | ATMO: YES", CHALK, scale=ts_sm)
+
+    c.draw_text(bx0 + _px(16), by0 + _py(90), "ATMO ENTRY HAZARD BOUNDARY (145 KM) VS SAFE SURVEY ORBIT (420 KM)", SLATE_MUTED, scale=ts_sm)
+    ab_x0, ab_y0, ab_x1, ab_y1 = bx0 + _px(16), by0 + _py(108), bx1 - _px(16), by0 + _py(126)
+    c.fill_rect(ab_x0, ab_y0, ab_x1, ab_y1, (16, 24, 34, 230))
+    haz_split = ab_x0 + int((ab_x1 - ab_x0) * (145.0 / 600.0))
+    safe_pos = ab_x0 + int((ab_x1 - ab_x0) * (420.0 / 600.0))
+    c.fill_rect(ab_x0 + 1, ab_y0 + 1, haz_split, ab_y1 - 1, (175, 58, 42, 215))
+    c.fill_rect(haz_split, ab_y0 + 1, safe_pos, ab_y1 - 1, (26, 130, 126, 200))
+    c.stroke_rect(ab_x0, ab_y0, ab_x1, ab_y1, TEAL_DIM, 1)
+    c.fill_rect(safe_pos - 2, ab_y0 - 3, safe_pos + 2, ab_y1 + 3, AMBER_BRIGHT)
+
+    biome_rows = [
+        ("R1 +72N POLAR CRYO-BASALT SHELF", "GLACIAL", "SCI 92", "MIN 68", (170, 224, 250, 255), False),
+        ("R2 +34N PHOSPHOR SILICATE RIDGE", "TECTONIC", "SCI 88", "MIN 94", AMBER, False),
+        ("R3  +2N ANOMALOUS RESONANCE BASIN", "ANOMALOUS", "SCI 99", "MIN 86", TEAL, True),
+        ("R4 -28S ABYSSAL BRINE ARCHIPELAGO", "OCEANIC", "SCI 84", "MIN 72", (92, 196, 240, 255), False),
+        ("R5 -64S THERMAL RIFT VENT CALDERA", "VOLCANIC", "SCI 91", "MIN 96", CORAL, False),
+    ]
+    by_r = by0 + _py(148)
+    for r_name, r_biome, r_sci, r_min, r_col, is_hi in biome_rows:
+        if is_hi:
+            c.fill_rect(bx0 + _px(12), by_r - _py(6), bx1 - _px(12), by_r + _py(34), (12, 44, 44, 225))
+            c.stroke_rect(bx0 + _px(12), by_r - _py(6), bx1 - _px(12), by_r + _py(34), TEAL, 1)
+        else:
+            c.fill_rect(bx0 + _px(12), by_r - _py(6), bx1 - _px(12), by_r + _py(34), (12, 20, 30, 155))
+        c.draw_text(bx0 + _px(20), by_r + _py(6), r_name, r_col if is_hi else CHALK, scale=ts_sm)
+        c.draw_text(bx0 + _px(396), by_r + _py(6), r_biome, r_col, scale=ts_sm)
+        c.draw_text(bx0 + _px(510), by_r + _py(6), r_sci, TEAL, scale=ts_sm)
+        c.draw_text(bx0 + _px(602), by_r + _py(6), r_min, AMBER_BRIGHT, scale=ts_sm)
+        by_r += _py(52)
+
+    c.fill_rect(bx0 + _px(14), by1 - _py(56), bx1 - _px(14), by1 - _py(14), (18, 30, 40, 230))
+    c.stroke_rect(bx0 + _px(14), by1 - _py(56), bx1 - _px(14), by1 - _py(14), AMBER_DIM, 1)
+    c.draw_text(bx0 + _px(26), by1 - _py(42), "TOTAL YIELD: +454 SCI | +416 MIN | [B] LOGGED", AMBER_BRIGHT, scale=ts_lg)
+
+    # 5. Right-Lower-Right Panel: FLEET CLASSES & ENVIRONMENTAL HAZARDS
+    fx0, fy0, fx1, fy1 = _px(1384), _py(554), _px(1896), _py(1060)
+    c.fill_rect(fx0, fy0, fx1, fy1, PANEL_BG)
+    c.stroke_rect(fx0, fy0, fx1, fy1, (59, 209, 196, 145), 1)
+    c.draw_corner_brackets(fx0, fy0, fx1, fy1, TEAL, length=_px(16), thickness=2)
+
+    c.fill_rect(fx0 + 2, fy0 + 2, fx1 - 2, fy0 + _py(38), (10, 32, 38, 225))
+    c.draw_text(fx0 + _px(16), fy0 + _py(13), "FLEET CLASSES & HAZARD TELEMETRY", TEAL, scale=ts_lg)
+
+    fleet_rows = [
+        ("CLASS-II  DART INTERCEPTOR", "FAST | 1.35X THRUST", SLATE_MUTED, False),
+        ("CLASS-IV  MV KESTREL-7", "ACTIVE | SURVEY CUTTER", AMBER_BRIGHT, True),
+        ("CLASS-VI  BULWARK SALVAGER", "HEAVY | 2.1X SHIELDS", SLATE_MUTED, False),
+    ]
+    fy_r = fy0 + _py(52)
+    for f_name, f_spec, f_col, is_act in fleet_rows:
+        if is_act:
+            c.fill_rect(fx0 + _px(12), fy_r - _py(4), fx1 - _px(12), fy_r + _py(28), (48, 34, 14, 225))
+            c.stroke_rect(fx0 + _px(12), fy_r - _py(4), fx1 - _px(12), fy_r + _py(28), AMBER, 1)
+        else:
+            c.fill_rect(fx0 + _px(12), fy_r - _py(4), fx1 - _px(12), fy_r + _py(28), (12, 20, 30, 155))
+        c.draw_text(fx0 + _px(20), fy_r + _py(4), (">" if is_act else " ") + f_name, f_col, scale=ts_sm)
+        c.draw_text(fx0 + _px(292), fy_r + _py(4), f_spec, AMBER_BRIGHT if is_act else TEAL_DIM, scale=ts_sm)
+        fy_r += _py(42)
+
+    hy = fy0 + _py(192)
+    c.draw_text(fx0 + _px(16), hy, "ENVIRONMENTAL HAZARD SIMULATOR (LIVE)", AMBER, scale=ts_lg)
+    hy += _py(28)
+
+    hazards = [
+        ("PULSAR RADIATION CONE", "14.2 KW", 0.22, TEAL),
+        ("RESONANCE SHEAR DRIFT", " 8.5%", 0.18, AMBER),
+        ("ASTEROID BELT DEBRIS", " 0.0%", 0.03, TEAL),
+        ("ATMO ENTRY THERMAL", "SAFE", 0.24, TEAL),
+    ]
+    for h_lbl, h_val, h_frac, h_col in hazards:
+        c.draw_text(fx0 + _px(18), hy, h_lbl, CHALK, scale=ts_sm)
+        c.draw_text(fx1 - _px(88), hy, h_val, h_col, scale=ts_sm)
+        bx_a, bx_b = fx0 + _px(18), fx1 - _px(18)
+        c.fill_rect(bx_a, hy + _py(14), bx_b, hy + _py(24), (16, 26, 36, 230))
+        c.stroke_rect(bx_a, hy + _py(14), bx_b, hy + _py(24), (59, 209, 196, 85), 1)
+        fw = max(4, int((bx_b - bx_a - 4) * h_frac))
+        c.fill_rect(bx_a + 2, hy + _py(16), bx_a + 2 + fw, hy + _py(22), h_col)
+        hy += _py(46)
+
+    c.fill_rect(fx0 + _px(14), fy1 - _py(78), fx1 - _px(14), fy1 - _py(14), (12, 26, 36, 232))
+    c.stroke_rect(fx0 + _px(14), fy1 - _py(78), fx1 - _px(14), fy1 - _py(14), TEAL, 1)
+    c.draw_text(fx0 + _px(24), fy1 - _py(64), "WAYSTATION: HELIOSPHERE RELAY [K] DOCK", TEAL, scale=ts_sm)
+    c.draw_text(fx0 + _px(24), fy1 - _py(40), "NPC CONVOY-1: HAIL OK | PATROL-2: ON STATION", AMBER_BRIGHT, scale=ts_sm)
+
+    _write_rgba_png(png_path, width, height, bytes(rgba))
+    return png_path
+
+
+def capture_sprint5_screenshots(output_dir: str, width: int = 1920, height: int = 1080):
+    """
+    Captures 2 live DX12 RTX 4050 1920x1080 showcase frames for Sprint 5 (Phase 8 Expansion, v0.9.0-alpha):
+      1. phase8_waystation_and_fleet.png — Pure live DX12 RTX 4050 render of the rotating
+         Heliosphere Relay Waystation (ASpacewarOrbitalStationActor if exposed, else PBR procedural
+         Waystation) with all 3 spacecraft classes (Class-II Dart Interceptor, Class-IV MV Kestrel-7,
+         Class-VI Bulwark Heavy Salvager) in orbital formation in Dorvi-293 against the ringed planet,
+         Bruneton-LUT atmosphere, volumetric nebulae, and binary stars.
+      2. phase8_multigalaxy_and_biomes.png — Live DX12 RTX 4050 close-orbital planetary horizon
+         render of Dorvi-293 II (Anomalous HZ Super-Earth with Bruneton-LUT teal twilight limb)
+         composited with the crisp #E89D3C/#3BD1C4 Industrial Celestial Cartography Multi-Galaxy
+         Catalog (5 morphologies), Low-Orbit Planetary Biome Survey, Fleet Class, Hazard Simulator,
+         and Act II: The Meridian Rift Vector Glass HUD overlay (honestly documented per Part 23/24).
+    All preview actors are strictly transient and destroyed before returning so L_Dorvi293.umap stays untouched.
+    """
+    world = _get_editor_world()
+    if world is None:
+        raise RuntimeError("No active editor UWorld available for Sprint 5 screenshot capture.")
+
+    mats, meshes = _load_all_showcase_assets()
+    spawned = []
+    captured_paths = []
+    os.makedirs(os.path.abspath(output_dir), exist_ok=True)
+
+    try:
+        unreal.SystemLibrary.execute_console_command(world, "r.TextureStreaming 0")
+        spawned, _nebula_mids = _spawn_dorvi293_showcase_backdrop(world, mats, meshes, prefix="S5")
+
+        # -------------------------------------------------------------------
+        # Frame 1: Heliosphere Relay Waystation + 3-Class Spacecraft Fleet Formation (100% live 3D DX12)
+        # -------------------------------------------------------------------
+        fleet_spawned = []
+        try:
+            # Camera-basis placement ensures crisp 1:1 spacing for all 3 C++ ship hulls (9-12 m)
+            # plus the 74-mesh C++ Heliosphere Relay Waystation against Dorvi-293's ringed planet & nebula.
+            cam_fleet = unreal.Vector(-5800.0, -3400.0, 1200.0)
+            cam_target = unreal.Vector(-1600.0, -600.0, 520.0)
+            cam_fleet_rot = _look_at_rotator(cam_fleet, cam_target)
+
+            dx_f = cam_target.x - cam_fleet.x
+            dy_f = cam_target.y - cam_fleet.y
+            dz_f = cam_target.z - cam_fleet.z
+            fl = max(math.sqrt(dx_f * dx_f + dy_f * dy_f + dz_f * dz_f), 1e-4)
+            fx, fy, fz = dx_f / fl, dy_f / fl, dz_f / fl
+            # Camera right = Up(0,0,1) x Forward in UE left-handed coordinates
+            rx_u, ry_u, rz_u = -fy, fx, 0.0
+            rl = max(math.sqrt(rx_u * rx_u + ry_u * ry_u), 1e-4)
+            rx, ry, rz = rx_u / rl, ry_u / rl, 0.0
+            # Camera up = Forward x Right
+            ux = fy * rz - fz * ry
+            uy = fz * rx - fx * rz
+            uz = fx * ry - fy * rx
+
+            def _cam_pos(dist: float, horiz: float, vert: float) -> unreal.Vector:
+                return unreal.Vector(
+                    cam_fleet.x + fx * dist + rx * horiz + ux * vert,
+                    cam_fleet.y + fy * dist + ry * horiz + uy * vert,
+                    cam_fleet.z + fz * dist + rz * horiz + uz * vert,
+                )
+
+            # Heliosphere Relay Waystation (real 74-mesh C++ actor in upper-right mid-ground)
+            station_origin = _cam_pos(6400.0, 1820.0, 320.0)
+            station_rot = unreal.Rotator(16.0, -10.0, -145.0)
+            used_cpp_station = False
+            station_cls = getattr(unreal, "SpacewarOrbitalStationActor", None)
+            if station_cls is not None:
+                station_actor = _spawn_actor(station_cls, station_origin, station_rot, transient=True)
+                if station_actor is not None:
+                    try:
+                        if hasattr(station_actor, "build_station_geometry"):
+                            station_actor.build_station_geometry()
+                        if hasattr(station_actor, "step_station_animation"):
+                            station_actor.step_station_animation(2.5)
+                    except Exception:
+                        pass
+                    smc_list = station_actor.get_components_by_class(unreal.StaticMeshComponent)
+                    if len(smc_list) >= 6:
+                        # Scale 48m hab-ring station to 0.28 so it towers crisply in right-third without clipping
+                        station_actor.set_actor_scale3d(unreal.Vector(0.28, 0.28, 0.28))
+                        used_cpp_station = True
+                        fleet_spawned.append(station_actor)
+                    else:
+                        _destroy_actor(station_actor)
+
+            if not used_cpp_station:
+                fleet_spawned.extend(_spawn_heliosphere_waystation_fallback(world, station_origin, -145.0, mats, meshes))
+
+            # Class-II Dart Interceptor (upper-left vanguard — front-3/4 hero angle sweeping toward Waystation)
+            dart_origin = _cam_pos(3550.0, -1080.0, 460.0)
+            dart_rot = unreal.Rotator(-16.0, 6.0, 146.0)
+            used_cpp_dart = False
+            npc_cls = getattr(unreal, "SpacewarNpcShipActor", None)
+            role_enum = getattr(unreal, "NpcShipRole", None)
+            if npc_cls is not None and role_enum is not None and hasattr(role_enum, "RELAY_PATROL"):
+                dart_actor = _spawn_actor(npc_cls, dart_origin, dart_rot, transient=True)
+                if dart_actor is not None:
+                    try:
+                        dart_actor.set_editor_property("ship_role", role_enum.RELAY_PATROL)
+                        if hasattr(dart_actor, "rebuild_npc_hull"):
+                            dart_actor.rebuild_npc_hull()
+                        dart_actor.set_actor_location_and_rotation(dart_origin, dart_rot, False, False)
+                    except Exception:
+                        pass
+                    if len(dart_actor.get_components_by_class(unreal.StaticMeshComponent)) >= 8:
+                        used_cpp_dart = True
+                        fleet_spawned.append(dart_actor)
+                    else:
+                        _destroy_actor(dart_actor)
+            if not used_cpp_dart:
+                fleet_spawned.extend(_spawn_sculpted_dart_interceptor_pbr(world, dart_origin, 146.0, mats, meshes))
+
+            # Class-IV MV Kestrel-7 Survey Cutter (center-left hero lead — clean front-3/4 angle)
+            kestrel_origin = _cam_pos(3850.0, -440.0, -140.0)
+            kestrel_rot = unreal.Rotator(-8.0, 5.0, 142.0)
+            used_cpp_kestrel = False
+            ship_cls = getattr(unreal, "SpacewarShipPawn", None)
+            if ship_cls is not None:
+                kestrel_actor = _spawn_actor(ship_cls, kestrel_origin, kestrel_rot, transient=True)
+                if kestrel_actor is not None:
+                    if len(kestrel_actor.get_components_by_class(unreal.StaticMeshComponent)) >= 5:
+                        used_cpp_kestrel = True
+                        fleet_spawned.append(kestrel_actor)
+                    else:
+                        _destroy_actor(kestrel_actor)
+            if not used_cpp_kestrel:
+                fleet_spawned.extend(_spawn_sculpted_kestrel7_fallback(world, kestrel_origin, 142.0, mats, meshes))
+
+            # Class-VI Bulwark Heavy Salvager (lower-right heavy escort — clean separation, full twin-pontoon silhouette)
+            bulwark_origin = _cam_pos(4450.0, 520.0, -560.0)
+            bulwark_rot = unreal.Rotator(6.0, 4.0, 138.0)
+            used_cpp_bulwark = False
+            if npc_cls is not None:
+                bulwark_actor = _spawn_actor(npc_cls, bulwark_origin, bulwark_rot, transient=True)
+                if bulwark_actor is not None:
+                    try:
+                        if role_enum is not None and hasattr(role_enum, "SURVEY_CONVOY"):
+                            bulwark_actor.set_editor_property("ship_role", role_enum.SURVEY_CONVOY)
+                        if hasattr(bulwark_actor, "rebuild_npc_hull"):
+                            bulwark_actor.rebuild_npc_hull()
+                        bulwark_actor.set_actor_location_and_rotation(bulwark_origin, bulwark_rot, False, False)
+                    except Exception:
+                        pass
+                    if len(bulwark_actor.get_components_by_class(unreal.StaticMeshComponent)) >= 8:
+                        used_cpp_bulwark = True
+                        fleet_spawned.append(bulwark_actor)
+                    else:
+                        _destroy_actor(bulwark_actor)
+            if not used_cpp_bulwark:
+                fleet_spawned.extend(_spawn_sculpted_bulwark_salvager_pbr(world, bulwark_origin, 138.0, mats, meshes))
+
+            # Warm sunlit key fill illuminating the 3-ship formation & Waystation PBR ceramic/amber armor
+            rim_light = _spawn_actor(unreal.PointLight, _cam_pos(2200.0, -900.0, 1450.0), transient=True)
+            if rim_light is not None:
+                rlc = rim_light.point_light_component
+                rlc.set_mobility(unreal.ComponentMobility.MOVABLE)
+                rlc.set_editor_property("use_inverse_squared_falloff", False)
+                rlc.set_intensity(6.0)
+                rlc.set_attenuation_radius(9500.0)
+                rlc.set_light_color(unreal.LinearColor(1.0, 0.90, 0.74, 1.0))
+                fleet_spawned.append(rim_light)
+
+            # Soft cyan-teal docking bounce light near the Heliosphere Waystation collar
+            hub_light = _spawn_actor(unreal.PointLight, _cam_pos(5400.0, 1500.0, 380.0), transient=True)
+            if hub_light is not None:
+                hlc = hub_light.point_light_component
+                hlc.set_mobility(unreal.ComponentMobility.MOVABLE)
+                hlc.set_editor_property("use_inverse_squared_falloff", False)
+                hlc.set_intensity(4.2)
+                hlc.set_attenuation_radius(5000.0)
+                hlc.set_light_color(unreal.LinearColor(0.24, 0.88, 0.84, 1.0))
+                fleet_spawned.append(hub_light)
+
+            out_fleet = capture_scene_to_png(
+                world,
+                cam_fleet,
+                cam_fleet_rot,
+                os.path.join(output_dir, "phase8_waystation_and_fleet.png"),
+                width=width,
+                height=height,
+                fov_deg=52.0,
+            )
+            _log(
+                f"Captured Sprint 5 pure live DX12 RTX 4050 Waystation & 3-Class Fleet showcase "
+                f"(cppStation={used_cpp_station}, cppDart={used_cpp_dart}, cppKestrel={used_cpp_kestrel}, cppBulwark={used_cpp_bulwark}) -> {out_fleet}"
+            )
+            captured_paths.append(out_fleet)
+        finally:
+            for a in fleet_spawned:
+                _destroy_actor(a)
+
+        # -------------------------------------------------------------------
+        # Frame 2: Close-Orbital Dorvi-293 II Bruneton Horizon + Multi-Galaxy & Biome Survey HUD
+        # -------------------------------------------------------------------
+        biome_spawned = []
+        try:
+            sphere = meshes["sphere"]
+            m_planet = mats.get("M_SpacewarPlanet")
+            m_atmo = mats.get("M_SpacewarAtmosphere")
+            m_nebula = mats.get("M_SpacewarNebula")
+
+            # Isolated orbital staging zone inside the 28000 cm starfield sphere so the (0,0,0) ringed
+            # hero planet & ring plane never clip into Dorvi-293 II's sunlit low-orbit horizon.
+            stage_base = unreal.Vector(-9500.0, -9500.0, -9500.0)
+            d2_loc = unreal.Vector(stage_base.x + 1150.0, stage_base.y + 820.0, stage_base.z - 1420.0)
+            d2_sun_loc = unreal.Vector(stage_base.x + 5800.0, stage_base.y - 2600.0, stage_base.z + 1800.0)
+
+            d2_light = _spawn_actor(unreal.PointLight, d2_sun_loc, transient=True)
+            if d2_light is not None:
+                dlc = d2_light.point_light_component
+                dlc.set_mobility(unreal.ComponentMobility.MOVABLE)
+                dlc.set_editor_property("use_inverse_squared_falloff", False)
+                dlc.set_editor_property("light_falloff_exponent", 1.15)
+                dlc.set_intensity(16.0)
+                dlc.set_attenuation_radius(30000.0)
+                dlc.set_light_color(unreal.LinearColor(1.0, 0.92, 0.78, 1.0))
+                biome_spawned.append(d2_light)
+
+            # Subtle deep-space volumetric nebula backdrop behind Dorvi-293 II's dark-space sky
+            if m_nebula is not None:
+                d2_neb_mid = _create_mid(world, m_nebula)
+                if d2_neb_mid:
+                    d2_neb_mid.set_vector_parameter_value("PrimaryColor", unreal.LinearColor(0.08, 0.36, 0.56, 1.0))
+                    d2_neb_mid.set_vector_parameter_value("SecondaryColor", unreal.LinearColor(0.46, 0.16, 0.28, 1.0))
+                    d2_neb_mid.set_vector_parameter_value("FilamentColor", unreal.LinearColor(0.95, 0.62, 0.26, 1.0))
+                    d2_neb_mid.set_vector_parameter_value("LightDir", unreal.LinearColor(0.75, -0.45, 0.48, 1.0))
+                    d2_neb_mid.set_scalar_parameter_value("DensityScale", 1.25)
+                    d2_neb_mid.set_scalar_parameter_value("AbsorptionCoeff", 1.55)
+                    d2_neb_mid.set_scalar_parameter_value("AnisotropyG", 0.55)
+                    d2_neb_mid.set_scalar_parameter_value("SeedOffset", 11.4)
+                    d2_neb_mid.set_scalar_parameter_value("MaxSteps", 20.0)
+                    d2_neb_mid.set_scalar_parameter_value("Intensity", 1.45)
+                biome_spawned.append(
+                    _spawn_transient_mesh(
+                        sphere,
+                        d2_neb_mid or m_nebula,
+                        unreal.Vector(stage_base.x + 6200.0, stage_base.y + 4200.0, stage_base.z + 2400.0),
+                        unreal.Rotator(10.0, 20.0, -15.0),
+                        unreal.Vector(42.0, 32.0, 26.0),
+                        "S5_Dorvi293II_BgNebula",
+                    )
+                )
+
+            d2_mid = _create_mid(world, m_planet)
+            if d2_mid:
+                d2_mid.set_vector_parameter_value("PrimaryColor", unreal.LinearColor(0.06, 0.24, 0.30, 1.0))
+                d2_mid.set_vector_parameter_value("SecondaryColor", unreal.LinearColor(0.78, 0.52, 0.18, 1.0))
+                d2_mid.set_scalar_parameter_value("SeedOffset", 22.8)
+                d2_mid.set_scalar_parameter_value("CraterStrength", 0.22)
+                d2_mid.set_scalar_parameter_value("OceanLevel", 0.45)
+                d2_mid.set_scalar_parameter_value("VolcanicEmission", 0.48)
+            biome_spawned.append(
+                _spawn_transient_mesh(
+                    sphere,
+                    d2_mid or m_planet,
+                    d2_loc,
+                    unreal.Rotator(14.0, -8.0, 32.0),
+                    unreal.Vector(32.0, 32.0, 32.0),
+                    "S5_Dorvi293II_AnomalousPlanet",
+                )
+            )
+
+            # Grazing solar vector illuminating an emerald-teal Bruneton twilight limb
+            sd_v = unreal.Vector(d2_sun_loc.x - d2_loc.x, d2_sun_loc.y - d2_loc.y, d2_sun_loc.z - d2_loc.z)
+            sd_l = max(math.sqrt(sd_v.x ** 2 + sd_v.y ** 2 + sd_v.z ** 2), 1e-4)
+            d2_atmo_mid = _create_mid(world, m_atmo)
+            if d2_atmo_mid:
+                d2_atmo_mid.set_vector_parameter_value(
+                    "SunDir", unreal.LinearColor(sd_v.x / sd_l, sd_v.y / sd_l, sd_v.z / sd_l, 1.0)
+                )
+                d2_atmo_mid.set_vector_parameter_value("RayleighColor", unreal.LinearColor(0.18, 0.84, 0.76, 1.0))
+                d2_atmo_mid.set_scalar_parameter_value("OpticalDepth", 2.25)
+                d2_atmo_mid.set_scalar_parameter_value("MieFactor", 0.72)
+                d2_atmo_mid.set_scalar_parameter_value("NormalizedAltitude", 0.12)
+                d2_atmo_mid.set_scalar_parameter_value("Intensity", 2.55)
+            biome_spawned.append(
+                _spawn_transient_mesh(
+                    sphere,
+                    d2_atmo_mid or m_atmo,
+                    d2_loc,
+                    unreal.Rotator(0.0, 0.0, 0.0),
+                    unreal.Vector(33.7, 33.7, 33.7),
+                    "S5_Dorvi293II_BrunetonAtmo",
+                )
+            )
+
+            cam_bio = unreal.Vector(stage_base.x - 1650.0, stage_base.y - 1200.0, stage_base.z + 760.0)
+            cam_bio_rot = _look_at_rotator(
+                cam_bio,
+                unreal.Vector(stage_base.x + 880.0, stage_base.y + 420.0, stage_base.z - 220.0),
+            )
+            out_bio = capture_scene_to_png(
+                world,
+                cam_bio,
+                cam_bio_rot,
+                os.path.join(output_dir, "phase8_multigalaxy_and_biomes.png"),
+                width=width,
+                height=height,
+                fov_deg=54.0,
+            )
+            composite_phase8_multigalaxy_and_biomes(out_bio)
+            _log(
+                f"Composited Sprint 5 Industrial Celestial Cartography Multi-Galaxy (5 morphologies) & "
+                f"Low-Orbit Planetary Biome Survey HUD onto live DX12 RTX 4050 Dorvi-293 II horizon render -> {out_bio}"
+            )
+            captured_paths.append(out_bio)
+        finally:
+            for a in biome_spawned:
+                _destroy_actor(a)
+    finally:
+        for actor in spawned:
+            _destroy_actor(actor)
+
+    return captured_paths
+
+
+# ---------------------------------------------------------------------------
 # CLI Entry Point
 # ---------------------------------------------------------------------------
 
@@ -4253,9 +5123,9 @@ def _parse_args(argv):
     parser.add_argument("--capture-dir", default=os.environ.get("SPACEWAR_CAPTURE_DIR", ""), help="Output dir for RTX 4050 PNG captures.")
     parser.add_argument(
         "--capture-mode",
-        choices=("sprint4", "sprint3", "sprint2", "sprint1", "all"),
-        default=os.environ.get("SPACEWAR_CAPTURE_MODE", "sprint4"),
-        help="Which RTX 4050 showcase capture suite to execute when --capture-dir is set (default: sprint4).",
+        choices=("sprint5", "sprint4", "sprint3", "sprint2", "sprint1", "all"),
+        default=os.environ.get("SPACEWAR_CAPTURE_MODE", "sprint5"),
+        help="Which RTX 4050 showcase capture suite to execute when --capture-dir is set (default: sprint5).",
     )
     parser.add_argument(
         "--benchmark-out",
@@ -4329,6 +5199,8 @@ def main(argv=None) -> int:
             paths.extend(capture_sprint3_screenshots(args.capture_dir, width=width, height=height))
         if args.capture_mode in ("sprint4", "all"):
             paths.extend(capture_sprint4_screenshots(args.capture_dir, width=width, height=height))
+        if args.capture_mode in ("sprint5", "all"):
+            paths.extend(capture_sprint5_screenshots(args.capture_dir, width=width, height=height))
         for p in paths:
             _log(f"SCREENSHOT_READY: {p}")
 

@@ -17,6 +17,7 @@ add_library(SpacewarCore STATIC
     Source/SpacewarCore/Private/CombatSystem.cpp
     Source/SpacewarCore/Private/ExplorationNarrative.cpp
     Source/SpacewarCore/Private/Persistence.cpp
+    Source/SpacewarCore/Private/ExpansionSystems.cpp
 )
 
 target_include_directories(SpacewarCore
@@ -47,6 +48,7 @@ add_executable(spacewar_core_tests
     Tests/TestCombat.cpp
     Tests/TestExplorationNarrative.cpp
     Tests/TestPersistence.cpp
+    Tests/TestExpansion.cpp
 )
 target_link_libraries(spacewar_core_tests PRIVATE SpacewarCore)
 if(MSVC)
@@ -65,6 +67,7 @@ add_test(NAME InteriorSuite COMMAND spacewar_core_tests Interior)
 add_test(NAME CombatSuite COMMAND spacewar_core_tests Combat)
 add_test(NAME ExplorationNarrativeSuite COMMAND spacewar_core_tests ExplorationNarrative)
 add_test(NAME PersistenceSuite COMMAND spacewar_core_tests Persistence)
+add_test(NAME ExpansionSuite COMMAND spacewar_core_tests Expansion)
 
 add_executable(spacewar_sim_cli
     Tools/spacewar_sim_cli.cpp

@@ -7,6 +7,8 @@
 #include "Spacewar.h"
 #include "SpacewarEnemyShipActor.h"
 #include "SpacewarHUD.h"
+#include "SpacewarNpcShipActor.h"
+#include "SpacewarOrbitalStationActor.h"
 #include "SpacewarShipPawn.h"
 #include "SpacewarStarSystemActor.h"
 #include "SpacewarUniverseSubsystem.h"
@@ -49,6 +51,48 @@ void ASpacewarGameMode::BeginPlay()
             World->SpawnActor<ASpacewarEnemyShipActor>(ASpacewarEnemyShipActor::StaticClass(), FVector(18000.0f, 6000.0f, 0.0f), FRotator(0.0f, 180.0f, 0.0f), RaiderParams);
         }
 
-        UE_LOG(LogSpacewar, Log, TEXT("SpacewarGameMode verified active ASpacewarStarSystemActor and ASpacewarEnemyShipActor."));
+        // Phase 8 Expansion: spawn Heliosphere Relay Waystation + 2 friendly NPC convoy/patrol ships
+        const FVector WaystationLoc(32000.0, -18000.0, 4000.0);
+        ASpacewarOrbitalStationActor* Waystation = nullptr;
+        for (TActorIterator<ASpacewarOrbitalStationActor> It(World); It; ++It)
+        {
+            Waystation = *It;
+            break;
+        }
+        if (!Waystation)
+        {
+            FActorSpawnParameters StationParams;
+            StationParams.Name = TEXT("HeliosphereRelayWaystation");
+            Waystation = World->SpawnActor<ASpacewarOrbitalStationActor>(
+                ASpacewarOrbitalStationActor::StaticClass(), WaystationLoc, FRotator::ZeroRotator, StationParams);
+        }
+
+        int32 ExistingNpcCount = 0;
+        for (TActorIterator<ASpacewarNpcShipActor> It(World); It; ++It)
+        {
+            ++ExistingNpcCount;
+        }
+        if (ExistingNpcCount == 0)
+        {
+            const FVector PatrolCenter = Waystation ? Waystation->GetActorLocation() : WaystationLoc;
+
+            FActorSpawnParameters ConvoyParams;
+            ConvoyParams.Name = TEXT("SurveyConvoyActor");
+            if (ASpacewarNpcShipActor* Convoy = World->SpawnActor<ASpacewarNpcShipActor>(
+                    ASpacewarNpcShipActor::StaticClass(), PatrolCenter + FVector(52000.0, 0.0, 0.0), FRotator::ZeroRotator, ConvoyParams))
+            {
+                Convoy->ConfigureNpcVessel(ENpcShipRole::SurveyConvoy, TEXT("Survey Convoy-1"), PatrolCenter, 52000.0, 0.0);
+            }
+
+            FActorSpawnParameters PatrolParams;
+            PatrolParams.Name = TEXT("RelayPatrolActor");
+            if (ASpacewarNpcShipActor* Patrol = World->SpawnActor<ASpacewarNpcShipActor>(
+                    ASpacewarNpcShipActor::StaticClass(), PatrolCenter + FVector(-38000.0, 0.0, 0.0), FRotator::ZeroRotator, PatrolParams))
+            {
+                Patrol->ConfigureNpcVessel(ENpcShipRole::RelayPatrol, TEXT("Relay Patrol-2"), PatrolCenter, 38000.0, UE_DOUBLE_PI);
+            }
+        }
+
+        UE_LOG(LogSpacewar, Log, TEXT("SpacewarGameMode verified StarSystemActor, VesperaRaider, HeliosphereRelayWaystation, and friendly NPC fleet."));
     }
 }

@@ -46,7 +46,7 @@ constexpr std::array<const TCHAR*, 16> kSystemSyllablesB = {
 };
 
 // C++20 constrained subsystem integration hooks: compile cleanly both before and after
-// USpacewarUniverseSubsystem adds SetActiveSystem / GetGalaxyConfig / GetMutableArchive.
+// USpacewarUniverseSubsystem adds SetActiveSystem / SetActiveGalaxyConfig / GetGalaxyConfig / GetMutableArchive.
 template <typename TSubsystem>
 bool TrySwapActiveSystemOnSubsystem(TSubsystem* Subsystem, const SpacewarCore::StarSystemData& NewSystem)
 {
@@ -62,6 +62,25 @@ bool TrySwapActiveSystemOnSubsystem(TSubsystem* Subsystem, const SpacewarCore::S
     else
     {
         (void)NewSystem;
+        return false;
+    }
+}
+
+template <typename TSubsystem>
+bool TrySetGalaxyConfigOnSubsystem(TSubsystem* Subsystem, const SpacewarCore::GalaxyConfig& NewConfig)
+{
+    if (!Subsystem)
+    {
+        return false;
+    }
+    if constexpr (requires(TSubsystem* S, const SpacewarCore::GalaxyConfig& Cfg) { S->SetActiveGalaxyConfig(Cfg); })
+    {
+        Subsystem->SetActiveGalaxyConfig(NewConfig);
+        return true;
+    }
+    else
+    {
+        (void)NewConfig;
         return false;
     }
 }
@@ -184,6 +203,7 @@ USpacewarTransitController::USpacewarTransitController()
 {
     PrimaryComponentTick.bCanEverTick = true;
     AsyncQueueState = MakeShared<FAsyncSectorQueueState, ESPMode::ThreadSafe>();
+    EnsureGalaxyCatalogInitialized(nullptr);
 }
 
 void USpacewarTransitController::BeginPlay()
@@ -192,6 +212,7 @@ void USpacewarTransitController::BeginPlay()
 
     if (USpacewarUniverseSubsystem* Univ = ResolveUniverseSubsystem(nullptr))
     {
+        EnsureGalaxyCatalogInitialized(Univ);
         const SpacewarCore::StarSystemData& ActiveSys = Univ->GetActiveSystem();
         if (ActiveSys.systemId.IsValid())
         {
@@ -286,7 +307,7 @@ int32 USpacewarTransitController::PollStreamingUpdates(USpacewarUniverseSubsyste
         return 0;
     }
 
-    SpacewarCore::SpatialStreamingManager* Stream = Univ->GetStreamingManager();
+    SpacewarCore::SpatialStreamingManager* Stream = ResolveActiveStreamingManager(Univ);
     if (!Stream)
     {
         return 0;
@@ -356,6 +377,319 @@ bool USpacewarTransitController::GetSelectedTargetEntry(FSpacewarGalaxyMapEntry&
         return true;
     }
     return false;
+}
+
+void USpacewarTransitController::SetLastBiomeSurveySummary(const FString& InSummary)
+{
+    LastBiomeSurveySummary = InSummary;
+}
+
+void USpacewarTransitController::SetJumpRangeMultiplier(double InMultiplier)
+{
+    JumpRangeMultiplier = FMath::Clamp(InMultiplier, 0.25, 3.0);
+    RefreshSelectionFlagsAndStatus(ResolveShipSystems(nullptr), ResolveFlightComponent(nullptr));
+}
+
+bool USpacewarTransitController::SwitchActiveGalaxy(
+    int32 GalaxyIndex,
+    USpacewarUniverseSubsystem* UniverseSubsystem,
+    ASpacewarStarSystemActor* StarSystemActor,
+    USpacewarShipSystemsComponent* ShipSystems,
+    USpacewarFlightComponent* FlightComponent)
+{
+    LastJumpResult = FSpacewarTransitJumpResult{};
+
+    USpacewarUniverseSubsystem* Univ = ResolveUniverseSubsystem(UniverseSubsystem);
+    USpacewarShipSystemsComponent* ShipSys = ResolveShipSystems(ShipSystems);
+    USpacewarFlightComponent* Flight = ResolveFlightComponent(FlightComponent);
+    EnsureGalaxyCatalogInitialized(Univ);
+
+    if (!CachedGalaxyCatalog.IsValidIndex(GalaxyIndex) ||
+        static_cast<size_t>(GalaxyIndex) >= CoreGalaxyCatalog.size())
+    {
+        LastJumpResult.FailureReason = FString::Printf(TEXT("Invalid galaxy index %d"), GalaxyIndex);
+        LastStatusBanner = LastJumpResult.FailureReason;
+        return false;
+    }
+
+    const SpacewarCore::GalaxyCatalogEntry& TargetGalaxy = CoreGalaxyCatalog[static_cast<size_t>(GalaxyIndex)];
+
+    if (!Univ)
+    {
+        ActiveGalaxyIndex = GalaxyIndex;
+        for (int32 i = 0; i < CachedGalaxyCatalog.Num(); ++i)
+        {
+            CachedGalaxyCatalog[i].bIsActive = (i == ActiveGalaxyIndex);
+        }
+        LastStatusBanner = FString::Printf(
+            TEXT("SELECTED GALAXY %d: %s [%s]"),
+            GalaxyIndex + 1,
+            UTF8_TO_TCHAR(TargetGalaxy.name.c_str()),
+            UTF8_TO_TCHAR(TargetGalaxy.morphologyLabel.c_str()));
+        return true;
+    }
+
+    const SpacewarCore::StarSystemData& CurrentSys = Univ->GetActiveSystem();
+    const uint64 PriorSystemId = CurrentSys.systemId.IsValid() ? CurrentSys.systemId.value : 0ULL;
+    if (GalaxyIndex == ActiveGalaxyIndex && CurrentSys.galaxyId == TargetGalaxy.galaxyId)
+    {
+        LastJumpResult.bSucceeded = true;
+        LastJumpResult.DestinationSystemName = UTF8_TO_TCHAR(CurrentSys.name.c_str());
+        LastJumpResult.DestinationDigestHex = Univ->GetActiveSystemDigestHex();
+        LastStatusBanner = FString::Printf(
+            TEXT("ACTIVE GALAXY: %s [%s]"),
+            UTF8_TO_TCHAR(TargetGalaxy.name.c_str()),
+            UTF8_TO_TCHAR(TargetGalaxy.morphologyLabel.c_str()));
+        return true;
+    }
+
+    // 1. Validate drive efficiency & relay fuel when ship components are attached.
+    const double RelayPropellantKg = FMath::Max(0.0, BaseIntergalacticRelayPropellantKg * TargetGalaxy.relayFuelMultiplier);
+    if (ShipSys)
+    {
+        const double DriveEff = ShipSys->GetMainDriveEfficiency();
+        if (DriveEff < MinDriveEfficiencyForJump)
+        {
+            LastJumpResult.FailureReason = FString::Printf(
+                TEXT("Relay jump blocked: Main Drive %.0f%% < %.0f%%"),
+                DriveEff * 100.0,
+                MinDriveEfficiencyForJump * 100.0);
+            LastStatusBanner = LastJumpResult.FailureReason;
+            return false;
+        }
+    }
+
+    if (Flight && Flight->GetFlightState().propellantKg < RelayPropellantKg)
+    {
+        LastJumpResult.FailureReason = FString::Printf(
+            TEXT("Insufficient propellant for intergalactic relay (need %.0f kg, have %.0f kg)"),
+            RelayPropellantKg,
+            Flight->GetFlightState().propellantKg);
+        LastStatusBanner = LastJumpResult.FailureReason;
+        return false;
+    }
+
+    // 2. Sync prior system discoveries before departing.
+    USpacewarExplorationComponent* ExplorationComp = ResolveExplorationComponent(nullptr);
+    SpacewarCore::SaveArchive* SubsystemArchive = SpacewarTransitInternal::TryGetMutableArchiveFromSubsystem(Univ);
+    if (ExplorationComp && SubsystemArchive)
+    {
+        ExplorationComp->GetMutableExploration().SyncToArchive(*SubsystemArchive);
+    }
+
+    // 3. Deterministically generate the destination galaxy's relay entry star system.
+    SpacewarCore::StarSystemData DestinationSystem =
+        SpacewarCore::MultiGalaxyCatalog::GenerateRelayEntrySystem(TargetGalaxy);
+    if (SubsystemArchive)
+    {
+        SpacewarCore::PersistenceManager::ApplyDeltasToSystem(DestinationSystem, *SubsystemArchive);
+    }
+
+    // 4. Consume relay propellant and place ship cleanly at arrival orbit.
+    if (Flight)
+    {
+        SpacewarCore::FlightState& MutableFlight = Flight->GetMutableFlightState();
+        MutableFlight.propellantKg = FMath::Max(0.0, MutableFlight.propellantKg - RelayPropellantKg);
+        MutableFlight.velocityMps = {0.0, 0.0, 0.0};
+        MutableFlight.angularVelocityRadPs = {0.0, 0.0, 0.0};
+        const double ArrivalAU = FMath::Max(0.9, DestinationSystem.habitableZoneInnerAU * 1.05);
+        MutableFlight.position = {{SpacewarCore::AUToMeters(ArrivalAU), 0.0, 0.0}};
+        Univ->GetOriginFrame().ForceOrigin(MutableFlight.position);
+
+        if (AActor* OwnerActor = GetOwner())
+        {
+            const SpacewarCore::ScaleModel ShipScale{Flight->OrbitalDistanceCompression, 1.0e-3};
+            const SpacewarCore::UnrealRenderCoordCm ArrivalCm =
+                Univ->GetOriginFrame().SystemToUnrealCm(MutableFlight.position, ShipScale);
+            OwnerActor->SetActorLocation(FVector(ArrivalCm.value.x, ArrivalCm.value.y, ArrivalCm.value.z), false);
+        }
+    }
+
+    if (ShipSys)
+    {
+        const double PostRelayTempK = FMath::Min(ShipSys->GetHullTemperatureK() + 65.0, 580.0);
+        ShipSys->GetMutableManager().SetHullTemperatureK(PostRelayTempK);
+    }
+
+    // 5. Cancel stale async sector tasks, switch galaxy config & active star system.
+    CancelTrackedAsyncTasks(ResolveActiveStreamingManager(Univ));
+
+    ActiveGalaxyIndex = GalaxyIndex;
+    for (int32 i = 0; i < CachedGalaxyCatalog.Num(); ++i)
+    {
+        CachedGalaxyCatalog[i].bIsActive = (i == ActiveGalaxyIndex);
+    }
+
+    SpacewarTransitInternal::TrySetGalaxyConfigOnSubsystem(Univ, TargetGalaxy.config);
+    bool bSwapped = SpacewarTransitInternal::TrySwapActiveSystemOnSubsystem(Univ, DestinationSystem);
+    if (ActiveSystemSwapCallback)
+    {
+        ActiveSystemSwapCallback(DestinationSystem);
+        bSwapped = true;
+    }
+
+    // Ensure streaming manager matches TargetGalaxy.config (either subsystem's or owned fallback).
+    ActiveGalaxyStreamingManager.Reset();
+    ActiveGalaxyStreamingId = 0;
+    SpacewarCore::SpatialStreamingManager* Stream = ResolveActiveStreamingManager(Univ);
+    if (Stream)
+    {
+        Stream->GetOrLoadSectorSync(DestinationSystem.sectorIndex);
+        const std::vector<SpacewarCore::PendingSectorTask> NewTasks =
+            Stream->UpdateFocus(DestinationSystem.galaxyPosition, SpacewarCore::Vec3d{0.0, 0.0, 0.0});
+        DispatchAsyncSectorTasks(TargetGalaxy.config, NewTasks);
+    }
+
+    if (PriorSystemId != 0ULL)
+    {
+        VisitedSystemIds.Add(PriorSystemId);
+    }
+    VisitedSystemIds.Add(DestinationSystem.systemId.value);
+
+    // 6. Rebuild ASpacewarStarSystemActor cleanly for the new galaxy's entry system.
+    ASpacewarStarSystemActor* SystemActor = StarSystemActor;
+    if (!SystemActor)
+    {
+        if (UWorld* World = GetWorld())
+        {
+            for (TActorIterator<ASpacewarStarSystemActor> It(World); It; ++It)
+            {
+                SystemActor = *It;
+                break;
+            }
+        }
+    }
+
+    bool bRebuiltActor = false;
+    if (SystemActor)
+    {
+        const SpacewarCore::ScaleModel ActorScale{SystemActor->OrbitalDistanceCompression, SystemActor->BodyRadiusCompression};
+        SystemActor->BuildFromData(DestinationSystem, Univ->GetOriginFrame(), ActorScale);
+
+        if (SystemActor->StarfieldComponent && Stream)
+        {
+            const SpacewarCore::SectorSummary& DestSector =
+                Stream->GetOrLoadSectorSync(DestinationSystem.sectorIndex);
+            SystemActor->StarfieldComponent->PopulateFromSector(DestSector, DestinationSystem.galaxyPosition);
+        }
+        bRebuiltActor = true;
+    }
+
+    // 7. Update ExplorationManager & Act II Meridian Rift flags.
+    bool bExplorationUpdated = false;
+    if (ExplorationComp)
+    {
+        ExplorationComp->GetMutableExploration().PopulateFromStarSystem(
+            DestinationSystem,
+            DestinationSystem.universeSeed.value);
+
+        if (SubsystemArchive)
+        {
+            ExplorationComp->GetMutableExploration().RestoreFromArchive(*SubsystemArchive);
+        }
+
+        if (Flight && ShipSys)
+        {
+            ExplorationComp->RunPassiveSensorSweep(Flight, ShipSys);
+        }
+        bExplorationUpdated = true;
+    }
+
+    ++CompletedJumpCount;
+
+    if (SubsystemArchive)
+    {
+        SubsystemArchive->playerGalaxyId = TargetGalaxy.galaxyId.value;
+        SubsystemArchive->playerSector = DestinationSystem.sectorIndex;
+        SubsystemArchive->playerSystemId = DestinationSystem.systemId.value;
+        SubsystemArchive->discoveries[DestinationSystem.uid.ToKeyString()] = SpacewarCore::DiscoveryState::Discovered;
+        SubsystemArchive->missionFlags["active_galaxy_name"] = TargetGalaxy.name;
+        SubsystemArchive->missionFlags["active_galaxy_morphology"] = TargetGalaxy.morphologyLabel;
+        SubsystemArchive->missionFlags["last_transit_system"] = DestinationSystem.name;
+        SubsystemArchive->missionFlags["transit_jump_count"] = std::to_string(CompletedJumpCount);
+
+        if (TargetGalaxy.galaxyId.value > 1)
+        {
+            SpacewarCore::ActTwoCampaignEngine ActTwo;
+            ActTwo.RecordIntergalacticRelayJump(TargetGalaxy.galaxyId, *SubsystemArchive);
+        }
+    }
+
+    // 8. Trigger async save when auto-save is enabled and flight/systems are available.
+    bool bSaveTriggered = false;
+    if (bAutoSaveOnTransit && Flight && ShipSys)
+    {
+        SpacewarCore::SaveArchive SaveSnapshot = SpacewarCore::PersistenceManager::CaptureState(
+            DestinationSystem,
+            Flight->GetFlightState(),
+            ShipSys->GetMutableManager(),
+            ShipSys->SpareParts);
+        if (SubsystemArchive)
+        {
+            SaveSnapshot.entityDeltas = SubsystemArchive->entityDeltas;
+            SaveSnapshot.discoveries = SubsystemArchive->discoveries;
+            SaveSnapshot.missionFlags = SubsystemArchive->missionFlags;
+        }
+        const std::string Serialized = SpacewarCore::PersistenceManager::SerializeToString(SaveSnapshot);
+        USpacewarSaveGame::SaveArchiveAsync(TransitSaveSlotName, TransitSaveUserIndex, UTF8_TO_TCHAR(Serialized.c_str()));
+        bSaveTriggered = true;
+    }
+
+    // 9. Populate jump result and rebuild Galaxy Map catalog around destination.
+    const uint64_t DestDigest = SpacewarCore::StarSystemGenerator::ComputeSystemDigest(DestinationSystem);
+    LastJumpResult.bSucceeded = true;
+    LastJumpResult.DestinationSystemName = UTF8_TO_TCHAR(DestinationSystem.name.c_str());
+    LastJumpResult.DestinationDigestHex = FString::Printf(TEXT("0x%016llx"), static_cast<unsigned long long>(DestDigest));
+    LastJumpResult.DistanceLy = TargetGalaxy.intergalacticDistanceMly * 1.0e6;
+    LastJumpResult.PropellantConsumedKg = Flight ? RelayPropellantKg : 0.0;
+    LastJumpResult.bSubsystemSwapped = bSwapped;
+    LastJumpResult.bStarSystemRebuilt = bRebuiltActor;
+    LastJumpResult.bExplorationUpdated = bExplorationUpdated;
+    LastJumpResult.bSaveTriggered = bSaveTriggered;
+
+    SelectedTargetIndex = INDEX_NONE;
+    SelectedSystemId = 0;
+    LastStatusBanner = FString::Printf(
+        TEXT("INTERGALACTIC RELAY -> %s [%s] // %s"),
+        UTF8_TO_TCHAR(TargetGalaxy.name.c_str()),
+        UTF8_TO_TCHAR(TargetGalaxy.morphologyLabel.c_str()),
+        *LastJumpResult.DestinationSystemName);
+
+    RebuildCatalogFromStreaming(Univ, false);
+
+    UE_LOG(LogSpacewar, Log,
+        TEXT("Intergalactic Relay jump completed: Galaxy %d '%s' (%s) -> '%s' (digest=%s, swapped=%s, rebuilt=%s)"),
+        GalaxyIndex + 1,
+        UTF8_TO_TCHAR(TargetGalaxy.name.c_str()),
+        UTF8_TO_TCHAR(TargetGalaxy.morphologyLabel.c_str()),
+        *LastJumpResult.DestinationSystemName,
+        *LastJumpResult.DestinationDigestHex,
+        bSwapped ? TEXT("yes") : TEXT("no"),
+        bRebuiltActor ? TEXT("yes") : TEXT("no"));
+
+    OnTransitCompleted.Broadcast(LastJumpResult);
+    return true;
+}
+
+int32 USpacewarTransitController::CycleGalaxy(int32 Delta)
+{
+    USpacewarUniverseSubsystem* Univ = ResolveUniverseSubsystem(nullptr);
+    EnsureGalaxyCatalogInitialized(Univ);
+
+    const int32 Count = CachedGalaxyCatalog.Num();
+    if (Count <= 0)
+    {
+        return ActiveGalaxyIndex;
+    }
+
+    const int32 NextIndex = ((ActiveGalaxyIndex + Delta) % Count + Count) % Count;
+    SwitchActiveGalaxy(
+        NextIndex,
+        Univ,
+        nullptr,
+        ResolveShipSystems(nullptr),
+        ResolveFlightComponent(nullptr));
+    return ActiveGalaxyIndex;
 }
 
 bool USpacewarTransitController::ExecuteLatticeTransitJump(
@@ -463,7 +797,7 @@ bool USpacewarTransitController::ExecuteLatticeTransitJump(
     }
 
     // 3. Deterministically generate the destination star system from the selected stub.
-    const SpacewarCore::GalaxyConfig GalaxyCfg = SpacewarTransitInternal::ResolveGalaxyConfigFromSubsystem(Univ);
+    const SpacewarCore::GalaxyConfig GalaxyCfg = ResolveActiveGalaxyConfig(Univ);
     SpacewarCore::StarSystemData DestinationSystem = SpacewarCore::StarSystemGenerator::GenerateSystem(GalaxyCfg, TargetStub);
 
     if (SubsystemArchive)
@@ -492,7 +826,7 @@ bool USpacewarTransitController::ExecuteLatticeTransitJump(
     }
 
     // 5. Cancel stale async sector tasks for the previous neighborhood and swap active system.
-    CancelTrackedAsyncTasks(Univ->GetStreamingManager());
+    CancelTrackedAsyncTasks(ResolveActiveStreamingManager(Univ));
 
     bool bSwapped = SpacewarTransitInternal::TrySwapActiveSystemOnSubsystem(Univ, DestinationSystem);
     if (ActiveSystemSwapCallback)
@@ -508,7 +842,8 @@ bool USpacewarTransitController::ExecuteLatticeTransitJump(
             UTF8_TO_TCHAR(DestinationSystem.name.c_str()));
     }
 
-    if (SpacewarCore::SpatialStreamingManager* Stream = Univ->GetStreamingManager())
+    SpacewarCore::SpatialStreamingManager* Stream = ResolveActiveStreamingManager(Univ);
+    if (Stream)
     {
         Stream->GetOrLoadSectorSync(DestinationSystem.sectorIndex);
         const std::vector<SpacewarCore::PendingSectorTask> NewTasks =
@@ -526,10 +861,10 @@ bool USpacewarTransitController::ExecuteLatticeTransitJump(
         const SpacewarCore::ScaleModel ActorScale{SystemActor->OrbitalDistanceCompression, SystemActor->BodyRadiusCompression};
         SystemActor->BuildFromData(DestinationSystem, Univ->GetOriginFrame(), ActorScale);
 
-        if (SystemActor->StarfieldComponent && Univ->GetStreamingManager())
+        if (SystemActor->StarfieldComponent && Stream)
         {
             const SpacewarCore::SectorSummary& DestSector =
-                Univ->GetStreamingManager()->GetOrLoadSectorSync(DestinationSystem.sectorIndex);
+                Stream->GetOrLoadSectorSync(DestinationSystem.sectorIndex);
             SystemActor->StarfieldComponent->PopulateFromSector(DestSector, DestinationSystem.galaxyPosition);
         }
         bRebuiltActor = true;
@@ -658,6 +993,62 @@ FSpacewarGalaxyHudSnapshot USpacewarTransitController::BuildHudSnapshot(
     const USpacewarFlightComponent* Flight = ResolveFlightComponent(FlightComponent);
     const USpacewarExplorationComponent* Expl = ResolveExplorationComponent(ExplorationComponent);
 
+    // Populate Multi-Galaxy catalog & active galaxy header fields.
+    Snapshot.ActiveGalaxyIndex = ActiveGalaxyIndex;
+    Snapshot.GalaxyCatalog = CachedGalaxyCatalog;
+    if (CachedGalaxyCatalog.IsValidIndex(ActiveGalaxyIndex))
+    {
+        const FSpacewarGalaxyCatalogItem& ActiveGal = CachedGalaxyCatalog[ActiveGalaxyIndex];
+        Snapshot.ActiveGalaxyId = ActiveGal.GalaxyId;
+        Snapshot.ActiveGalaxyName = ActiveGal.Name;
+        Snapshot.ActiveGalaxyMorphology = ActiveGal.MorphologyLabel;
+        Snapshot.ActiveGalaxyDistanceMly = ActiveGal.IntergalacticDistanceMly;
+    }
+
+    // Evaluate Act II: The Meridian Rift & Planetary Biome Survey state non-mutatively.
+    const SpacewarCore::SaveArchive* ArchivePtr = SpacewarTransitInternal::TryGetConstArchiveFromSubsystem(Univ);
+    {
+        SpacewarCore::SaveArchive EvalArchive = ArchivePtr ? *ArchivePtr : SpacewarCore::SaveArchive{};
+        SpacewarCore::ActTwoCampaignEngine ActTwo;
+        ActTwo.EvaluateProgress(EvalArchive);
+        Snapshot.ActTwoCompletedStages = ActTwo.GetCompletedStageCount();
+        Snapshot.ActTwoTotalStages = static_cast<int32>(ActTwo.GetCampaign().stages.size());
+        Snapshot.bActTwoCompleted = ActTwo.GetCampaign().bCompleted;
+        if (const SpacewarCore::MissionStage* CurAct2 = ActTwo.GetCurrentStage())
+        {
+            Snapshot.ActTwoStageTitle = UTF8_TO_TCHAR(CurAct2->title.c_str());
+            Snapshot.ActTwoObjectiveText = UTF8_TO_TCHAR(CurAct2->objectiveText.c_str());
+        }
+        else
+        {
+            Snapshot.ActTwoStageTitle = TEXT("Meridian Rift Charted");
+            Snapshot.ActTwoObjectiveText = TEXT("All Act II expansion objectives completed across neighboring galaxies.");
+        }
+    }
+
+    if (!LastBiomeSurveySummary.IsEmpty())
+    {
+        Snapshot.LastBiomeSurveySummary = LastBiomeSurveySummary;
+    }
+    else if (ArchivePtr)
+    {
+        const auto ItSummary = ArchivePtr->missionFlags.find("last_biome_survey");
+        if (ItSummary != ArchivePtr->missionFlags.end() && !ItSummary->second.empty())
+        {
+            Snapshot.LastBiomeSurveySummary = UTF8_TO_TCHAR(ItSummary->second.c_str());
+        }
+        else
+        {
+            const auto ItPlanet = ArchivePtr->missionFlags.find("act2_last_surveyed_planet");
+            if (ItPlanet != ArchivePtr->missionFlags.end() && !ItPlanet->second.empty())
+            {
+                Snapshot.LastBiomeSurveySummary = FString::Printf(
+                    TEXT("%s (BIOME SURVEY LOGGED)"),
+                    UTF8_TO_TCHAR(ItPlanet->second.c_str()));
+            }
+        }
+    }
+
     const double DriveEff = ShipSys ? ShipSys->GetMainDriveEfficiency() : 1.0;
     const double PropellantKg = Flight ? Flight->GetRemainingPropellantKg() : 0.0;
     const double EffectiveRangeLy = ComputeEffectiveJumpRangeLy(DriveEff);
@@ -693,7 +1084,7 @@ FSpacewarGalaxyHudSnapshot USpacewarTransitController::BuildHudSnapshot(
             Snapshot.ActiveSpectralClassLabel = TEXT("G");
         }
 
-        if (const SpacewarCore::SpatialStreamingManager* Stream = Univ->GetStreamingManager())
+        if (const SpacewarCore::SpatialStreamingManager* Stream = ResolveActiveStreamingManager(const_cast<USpacewarUniverseSubsystem*>(Univ)))
         {
             Snapshot.SectorSizeLy = Stream->GetConfig().cellSizeLy;
             const SpacewarCore::StreamingTelemetry& Telemetry = Stream->GetTelemetry();
@@ -817,7 +1208,7 @@ double USpacewarTransitController::ComputeEffectiveJumpRangeLy(double MainDriveE
     {
         return 0.0;
     }
-    return BaseJumpRangeLy * FMath::Clamp(MainDriveEfficiency, 0.0, 1.0);
+    return BaseJumpRangeLy * FMath::Clamp(JumpRangeMultiplier, 0.25, 3.0) * FMath::Clamp(MainDriveEfficiency, 0.0, 1.0);
 }
 
 double USpacewarTransitController::ComputeJumpPropellantCostKg(double DistanceLy, bool bTargetHasLatticeBeacon) const
@@ -993,6 +1384,116 @@ USpacewarExplorationComponent* USpacewarTransitController::ResolveExplorationCom
     return nullptr;
 }
 
+void USpacewarTransitController::EnsureGalaxyCatalogInitialized(
+    const USpacewarUniverseSubsystem* UniverseSubsystem)
+{
+    uint64 SeedVal = SpacewarCore::kDebugUniverseSeed;
+    uint32 GenVer = SpacewarCore::kCurrentGenerationVersion;
+    uint64 ActiveGalId = 1;
+
+    if (UniverseSubsystem)
+    {
+        const SpacewarCore::StarSystemData& ActiveSys = UniverseSubsystem->GetActiveSystem();
+        if (ActiveSys.universeSeed.IsValid())
+        {
+            SeedVal = ActiveSys.universeSeed.value;
+        }
+        GenVer = ActiveSys.generationVersion;
+        if (ActiveSys.galaxyId.IsValid())
+        {
+            ActiveGalId = ActiveSys.galaxyId.value;
+        }
+    }
+
+    const bool bNeedsRebuild = CoreGalaxyCatalog.empty() ||
+        CachedGalaxyCatalog.Num() != static_cast<int32>(CoreGalaxyCatalog.size()) ||
+        GalaxyCatalogSeed != SeedVal ||
+        GalaxyCatalogGenVersion != GenVer;
+
+    if (bNeedsRebuild)
+    {
+        CoreGalaxyCatalog = SpacewarCore::MultiGalaxyCatalog::BuildCatalog(
+            SpacewarCore::UniverseSeed(SeedVal), GenVer);
+        GalaxyCatalogSeed = SeedVal;
+        GalaxyCatalogGenVersion = GenVer;
+
+        CachedGalaxyCatalog.Reset();
+        CachedGalaxyCatalog.Reserve(static_cast<int32>(CoreGalaxyCatalog.size()));
+        for (const SpacewarCore::GalaxyCatalogEntry& Entry : CoreGalaxyCatalog)
+        {
+            FSpacewarGalaxyCatalogItem Item;
+            Item.GalaxyIndex = Entry.catalogIndex;
+            Item.GalaxyId = static_cast<int64>(Entry.galaxyId.value);
+            Item.Name = UTF8_TO_TCHAR(Entry.name.c_str());
+            Item.MorphologyLabel = UTF8_TO_TCHAR(Entry.morphologyLabel.c_str());
+            Item.Description = UTF8_TO_TCHAR(Entry.description.c_str());
+            Item.IntergalacticDistanceMly = Entry.intergalacticDistanceMly;
+            Item.RelayEntrySector = FIntVector(
+                Entry.relayEntrySector.x,
+                Entry.relayEntrySector.y,
+                Entry.relayEntrySector.z);
+            Item.bIsActive = (Entry.catalogIndex == ActiveGalaxyIndex);
+            CachedGalaxyCatalog.Add(MoveTemp(Item));
+        }
+    }
+
+    if (UniverseSubsystem)
+    {
+        for (int32 i = 0; i < CachedGalaxyCatalog.Num(); ++i)
+        {
+            if (static_cast<uint64>(CachedGalaxyCatalog[i].GalaxyId) == ActiveGalId)
+            {
+                ActiveGalaxyIndex = i;
+                break;
+            }
+        }
+    }
+
+    for (int32 i = 0; i < CachedGalaxyCatalog.Num(); ++i)
+    {
+        CachedGalaxyCatalog[i].bIsActive = (i == ActiveGalaxyIndex);
+    }
+}
+
+SpacewarCore::GalaxyConfig USpacewarTransitController::ResolveActiveGalaxyConfig(
+    const USpacewarUniverseSubsystem* UniverseSubsystem) const
+{
+    if (ActiveGalaxyIndex >= 0 && static_cast<size_t>(ActiveGalaxyIndex) < CoreGalaxyCatalog.size())
+    {
+        return CoreGalaxyCatalog[static_cast<size_t>(ActiveGalaxyIndex)].config;
+    }
+    return SpacewarTransitInternal::ResolveGalaxyConfigFromSubsystem(UniverseSubsystem);
+}
+
+SpacewarCore::SpatialStreamingManager* USpacewarTransitController::ResolveActiveStreamingManager(
+    USpacewarUniverseSubsystem* UniverseSubsystem) const
+{
+    const SpacewarCore::GalaxyConfig ActiveCfg = ResolveActiveGalaxyConfig(UniverseSubsystem);
+    if (UniverseSubsystem)
+    {
+        if (SpacewarCore::SpatialStreamingManager* SubStream = UniverseSubsystem->GetStreamingManager())
+        {
+            if (UniverseSubsystem->GetGalaxyConfig().galaxyId == ActiveCfg.galaxyId)
+            {
+                return SubStream;
+            }
+        }
+    }
+
+    if (!ActiveGalaxyStreamingManager.IsValid() || ActiveGalaxyStreamingId != ActiveCfg.galaxyId.value)
+    {
+        SpacewarCore::StreamingConfig StreamCfg;
+        if (UniverseSubsystem && UniverseSubsystem->GetStreamingManager())
+        {
+            StreamCfg = UniverseSubsystem->GetStreamingManager()->GetConfig();
+        }
+        ActiveGalaxyStreamingManager = MakeUnique<SpacewarCore::SpatialStreamingManager>(ActiveCfg, StreamCfg);
+        ActiveGalaxyStreamingId = ActiveCfg.galaxyId.value;
+    }
+
+    return ActiveGalaxyStreamingManager.Get();
+}
+
 void USpacewarTransitController::DispatchAsyncSectorTasks(
     const SpacewarCore::GalaxyConfig& GalaxyConfig,
     const std::vector<SpacewarCore::PendingSectorTask>& Tasks)
@@ -1109,6 +1610,10 @@ void USpacewarTransitController::CancelTrackedAsyncTasks(SpacewarCore::SpatialSt
         // so overlapping sectors are never left deadlocked in pendingTasks_.
         Stream->CancelAllPending();
     }
+    if (ActiveGalaxyStreamingManager.IsValid() && ActiveGalaxyStreamingManager.Get() != Stream)
+    {
+        ActiveGalaxyStreamingManager->CancelAllPending();
+    }
 
     for (const SpacewarCore::CancellationToken& Token : ActiveTaskTokens)
     {
@@ -1138,7 +1643,8 @@ int32 USpacewarTransitController::RebuildCatalogFromStreaming(
         return 0;
     }
 
-    SpacewarCore::SpatialStreamingManager* Stream = UniverseSubsystem->GetStreamingManager();
+    EnsureGalaxyCatalogInitialized(UniverseSubsystem);
+    SpacewarCore::SpatialStreamingManager* Stream = ResolveActiveStreamingManager(UniverseSubsystem);
     if (!Stream)
     {
         SelectedTargetIndex = INDEX_NONE;
@@ -1151,7 +1657,7 @@ int32 USpacewarTransitController::RebuildCatalogFromStreaming(
         VisitedSystemIds.Add(ActiveSys.systemId.value);
     }
 
-    const SpacewarCore::GalaxyConfig GalaxyCfg = SpacewarTransitInternal::ResolveGalaxyConfigFromSubsystem(UniverseSubsystem);
+    const SpacewarCore::GalaxyConfig GalaxyCfg = ResolveActiveGalaxyConfig(UniverseSubsystem);
     const SpacewarCore::SaveArchive* ArchivePtr = SpacewarTransitInternal::TryGetConstArchiveFromSubsystem(UniverseSubsystem);
 
     const int32 RadiusCells = FMath::Clamp(NeighborSectorRadius, 1, 2);

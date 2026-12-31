@@ -252,11 +252,24 @@ void DrawHeaderBar(UCanvas* Canvas, UFont* Font, const FSpacewarGalaxyMapLayout&
     DrawPanelFrame(Canvas, Layout.HeaderRect, kPanelHeaderFill, kTealBorder);
 
     const float LeftX = static_cast<float>(Layout.HeaderRect.Min.X + 14.0);
-    const float TopY = static_cast<float>(Layout.HeaderRect.Min.Y + 8.0);
-    const float MidY = static_cast<float>(Layout.HeaderRect.Min.Y + 26.0);
+    const float TopY = static_cast<float>(Layout.HeaderRect.Min.Y + 6.0);
+    const float MidY = static_cast<float>(Layout.HeaderRect.Min.Y + 23.0);
     const float RightEdgeX = static_cast<float>(Layout.HeaderRect.Max.X - 14.0);
 
-    DrawVectorText(Canvas, Font, TEXT("GALACTIC CARTOGRAPHY  //  TIDAL LATTICE TRANSIT"), FVector2D(LeftX, TopY), kAmberPrimary, 1.10f);
+    const FString ActiveGalTitle = FString::Printf(
+        TEXT("GALACTIC CARTOGRAPHY  //  GALAXY %d/%d: %s [%s] (%.2f MLY)"),
+        Snapshot.ActiveGalaxyIndex + 1,
+        FMath::Max(1, Snapshot.GalaxyCatalog.Num()),
+        *Snapshot.ActiveGalaxyName.ToUpper(),
+        *Snapshot.ActiveGalaxyMorphology.ToUpper(),
+        Snapshot.ActiveGalaxyDistanceMly);
+    DrawVectorText(
+        Canvas,
+        Font,
+        TruncateTextToWidth(Canvas, Font, ActiveGalTitle, static_cast<float>(Layout.HeaderRect.GetSize().X - 315.0), 1.02f),
+        FVector2D(LeftX, TopY),
+        kAmberPrimary,
+        1.02f);
 
     const FString OriginLine = FString::Printf(
         TEXT("ORIGIN: %s [%s]  |  SECTOR [%d, %d, %d]  |  GALACTIC (%.1f, %.1f, %.1f) LY  |  JUMPS: %d"),
@@ -272,17 +285,62 @@ void DrawHeaderBar(UCanvas* Canvas, UFont* Font, const FSpacewarGalaxyMapLayout&
     DrawVectorText(
         Canvas,
         Font,
-        TruncateTextToWidth(Canvas, Font, OriginLine, static_cast<float>(Layout.HeaderRect.GetSize().X - 310.0), 0.92f),
+        TruncateTextToWidth(Canvas, Font, OriginLine, static_cast<float>(Layout.HeaderRect.GetSize().X - 315.0), 0.88f),
         FVector2D(LeftX, MidY),
         kPhosphorTeal,
-        0.92f);
+        0.88f);
 
     const FString StreamStr = FString::Printf(
         TEXT("50-LY SECTORS  LOADED:%d  CACHE:%d  ASYNC:%d"),
         Snapshot.LoadedSectorCount,
         Snapshot.CachedSectorCount,
         Snapshot.PendingAsyncSectorCount);
-    DrawVectorText(Canvas, Font, StreamStr, FVector2D(RightEdgeX - 285.0f, TopY + 3.0f), kChalkText, 0.88f);
+    DrawVectorText(Canvas, Font, StreamStr, FVector2D(RightEdgeX - 285.0f, TopY + 2.0f), kChalkText, 0.85f);
+
+    // Multi-Galaxy Selector Bar (1-5 / PgUp / PgDn)
+    const int32 GalCount = Snapshot.GalaxyCatalog.Num();
+    if (GalCount > 0 && Layout.GalaxyBarRect.GetSize().X > 120.0 && Layout.GalaxyBarRect.GetSize().Y >= 16.0)
+    {
+        const double BarX0 = Layout.GalaxyBarRect.Min.X;
+        const double BarY0 = Layout.GalaxyBarRect.Min.Y;
+        const double BarH = Layout.GalaxyBarRect.GetSize().Y;
+        const double HintW = 128.0;
+        const double TabsW = FMath::Max(100.0, Layout.GalaxyBarRect.GetSize().X - HintW - 8.0);
+        const double TabGap = 6.0;
+        const double TabW = (TabsW - TabGap * static_cast<double>(GalCount - 1)) / static_cast<double>(GalCount);
+
+        for (int32 i = 0; i < GalCount; ++i)
+        {
+            const FSpacewarGalaxyCatalogItem& Gal = Snapshot.GalaxyCatalog[i];
+            const FVector2D TabPos(BarX0 + static_cast<double>(i) * (TabW + TabGap), BarY0);
+            const FVector2D TabSize(TabW, BarH);
+            const bool bActive = Gal.bIsActive || (i == Snapshot.ActiveGalaxyIndex);
+
+            DrawFilledRect(Canvas, TabPos, TabSize, bActive ? kAmberSelectionFill : FLinearColor(0.014f, 0.028f, 0.044f, 0.78f));
+            DrawBoxOutline(Canvas, TabPos, TabSize, bActive ? 1.4f : 0.9f, bActive ? kAmberPrimary : kTealGridDim);
+
+            const FString TabLabel = FString::Printf(
+                TEXT("[%d] %s (%s)"),
+                i + 1,
+                *Gal.Name,
+                *Gal.MorphologyLabel);
+            DrawVectorText(
+                Canvas,
+                Font,
+                TruncateTextToWidth(Canvas, Font, TabLabel, static_cast<float>(TabW - 10.0), 0.78f),
+                TabPos + FVector2D(5.0, 4.0),
+                bActive ? kAmberPrimary : kPhosphorTeal,
+                0.78f);
+        }
+
+        DrawVectorText(
+            Canvas,
+            Font,
+            TEXT("[PgUp/PgDn] GALAXY"),
+            FVector2D(BarX0 + TabsW + 8.0, BarY0 + 4.0),
+            kAmberDim,
+            0.78f);
+    }
 }
 
 void DrawStarChart(UCanvas* Canvas, UFont* Font, const FSpacewarGalaxyMapLayout& Layout, const FSpacewarGalaxyHudSnapshot& Snapshot)
@@ -515,7 +573,7 @@ void DrawStarChart(UCanvas* Canvas, UFont* Font, const FSpacewarGalaxyMapLayout&
         TruncateTextToWidth(
             Canvas,
             Font,
-            TEXT("<*> LATTICE BEACON  |  [#] DISCOVERED  |  [ ] UNCHARTED  |  [G] CLOSE  |  [ / ] TARGET  |  [J] JUMP"),
+            TEXT("<*> LATTICE BEACON  |  [#] DISCOVERED  |  [G] CLOSE  |  [ / ] TARGET  |  [J] JUMP  |  [PgUp/PgDn] GALAXY"),
             static_cast<float>(Layout.StarChartRect.GetSize().X - 24.0),
             0.82f),
         LegendPos,
@@ -725,6 +783,37 @@ void DrawDiscoveryAndMissionPanel(UCanvas* Canvas, UFont* Font, const FSpacewarG
         Y += 15.0f;
     }
 
+    // Act II: The Meridian Rift & Planetary Biome Survey status rows
+    if (Y + 32.0f < BottomLimit - 34.0f)
+    {
+        Y += 2.0f;
+        const FString Act2Line = FString::Printf(
+            TEXT("ACT II [%d/%d]: %s"),
+            Snapshot.ActTwoCompletedStages,
+            FMath::Max(1, Snapshot.ActTwoTotalStages),
+            Snapshot.ActTwoStageTitle.IsEmpty() ? TEXT("The Meridian Rift") : *Snapshot.ActTwoStageTitle);
+        DrawVectorText(
+            Canvas,
+            Font,
+            TruncateTextToWidth(Canvas, Font, Act2Line, W, 0.82f),
+            FVector2D(X, Y),
+            Snapshot.bActTwoCompleted ? kPhosphorTeal : kAmberPrimary,
+            0.82f);
+        Y += 15.0f;
+
+        const FString BiomeLine = Snapshot.LastBiomeSurveySummary.IsEmpty()
+            ? TEXT("BIOME SURVEY: Press [B] in low orbit to chart surface biomes")
+            : FString::Printf(TEXT("BIOME SURVEY: %s"), *Snapshot.LastBiomeSurveySummary);
+        DrawVectorText(
+            Canvas,
+            Font,
+            TruncateTextToWidth(Canvas, Font, BiomeLine, W, 0.80f),
+            FVector2D(X, Y),
+            Snapshot.LastBiomeSurveySummary.IsEmpty() ? kMutedSlate : kPhosphorTeal,
+            0.80f);
+        Y += 15.0f;
+    }
+
     // Divider line between Mission Log and Discovery Log
     Y += 4.0f;
     DrawVectorLine(Canvas, FVector2D(X, Y), FVector2D(X + W, Y), 1.0f, kTealBorder);
@@ -868,10 +957,13 @@ FSpacewarGalaxyMapLayout FSpacewarGalaxyMapRenderer::ComputeLayout(
         Layout.ViewportBounds.Max - FVector2D(MarginX, MarginY));
 
     const double Pad = 12.0;
-    const double HeaderH = 48.0;
+    const double HeaderH = 74.0;
     Layout.HeaderRect = FBox2D(
         Layout.OverlayFrame.Min + FVector2D(Pad, Pad),
         FVector2D(Layout.OverlayFrame.Max.X - Pad, Layout.OverlayFrame.Min.Y + Pad + HeaderH));
+    Layout.GalaxyBarRect = FBox2D(
+        Layout.HeaderRect.Min + FVector2D(12.0, 44.0),
+        FVector2D(Layout.HeaderRect.Max.X - 12.0, Layout.HeaderRect.Max.Y - 6.0));
 
     const double BodyTop = Layout.HeaderRect.Max.Y + Pad;
     const double BodyBottom = Layout.OverlayFrame.Max.Y - Pad;

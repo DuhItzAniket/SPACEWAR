@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "SpacewarCore/ExpansionSystems.h"
 #include "SpacewarCore/FlightSimulation.h"
 #include "SpacewarFlightComponent.generated.h"
 
@@ -72,6 +73,12 @@ public:
     SpacewarCore::FlightState& GetMutableFlightState() { return FlightState; }
     const SpacewarCore::FlightState& GetFlightState() const { return FlightState; }
 
+    void SetFlightConfig(const SpacewarCore::FlightConfig& InConfig) { FlightConfig = InConfig; }
+    const SpacewarCore::FlightConfig& GetFlightConfig() const { return FlightConfig; }
+
+    const SpacewarCore::HazardExposure& GetLastHazardExposure() const { return LastHazardExposure; }
+    double GetEffectiveSensorMultiplier(double BaseSensorMultiplier) const;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Scale")
     double OrbitalDistanceCompression = 1.0e-5;
 
@@ -81,7 +88,9 @@ private:
     SpacewarCore::FlightConfig FlightConfig{};
     SpacewarCore::FlightState FlightState{};
     SpacewarCore::FlightInput CurrentInput{};
+    SpacewarCore::HazardExposure LastHazardExposure{};
 
+    double SimTimeSec = 0.0;
     int32 OriginShiftCount = 0;
     FVector LastOriginShiftCm = FVector::ZeroVector;
 };

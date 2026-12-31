@@ -6,6 +6,7 @@
 #include "GameFramework/Pawn.h"
 #include "InputActionValue.h"
 #include "SpacewarCore/CoreTypes.h"
+#include "SpacewarCore/ExpansionSystems.h"
 #include "SpacewarHullAssembler.h"
 #include "SpacewarMenuOverlayRenderer.h"
 #include "SpacewarTacticalHudRenderer.h"
@@ -14,6 +15,7 @@
 class ASpacewarCrewCharacter;
 class ASpacewarInteriorActor;
 class ASpacewarProjectileActor;
+class ASpacewarStarSystemActor;
 class UCameraComponent;
 class UInputAction;
 class UInputMappingContext;
@@ -119,6 +121,32 @@ public:
 
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Airlock")
     bool TriggerAirlockPressurizationCycle();
+
+    // Phase 8 Expansion: Spacecraft Class swapping [H], Waystation docking [K], Low-orbit biome survey [B], Multi-Galaxy relay [PgUp/PgDn]
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Expansion")
+    FString CycleSpacecraftClass(int32 Delta = 1);
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Expansion")
+    FString GetActiveShipClassName() const;
+
+    SpacewarCore::ShipClassId GetActiveShipClassId() const { return ActiveShipClass; }
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Expansion")
+    bool TriggerWaystationDockAndResupply(USpacewarUniverseSubsystem* ExplicitUniv = nullptr);
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Expansion")
+    bool TriggerLowOrbitBiomeSurvey(USpacewarUniverseSubsystem* ExplicitUniv = nullptr);
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Expansion")
+    bool SwitchActiveGalaxyByIndex(int32 GalaxyIndex, USpacewarUniverseSubsystem* ExplicitUniv = nullptr, ASpacewarStarSystemActor* ExplicitSysActor = nullptr);
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Expansion")
+    bool CycleActiveGalaxy(int32 Delta = 1, USpacewarUniverseSubsystem* ExplicitUniv = nullptr, ASpacewarStarSystemActor* ExplicitSysActor = nullptr);
+
+    const SpacewarCore::ActTwoCampaignEngine& GetActTwoCampaign() const { return ActTwoCampaign; }
+    SpacewarCore::ActTwoCampaignEngine& GetMutableActTwoCampaign() { return ActTwoCampaign; }
+    const SpacewarCore::PlanetaryBiomeSurvey& GetLastBiomeSurvey() const { return LastBiomeSurvey; }
+    bool HasBiomeSurvey() const { return bHasBiomeSurvey; }
 
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Transit")
     void ToggleGalaxyMap();
@@ -292,6 +320,9 @@ private:
     void HandleScrollUp();
     void HandleScrollDown();
     void HandleCycleAirlock();
+    void HandleCycleShipClass();
+    void HandleDockWaystation();
+    void HandleBiomeSurvey();
     void HandleActOneChoiceTransmit();
     void HandleActOneChoiceEncrypt();
 
@@ -317,6 +348,10 @@ private:
 
     FSpacewarMenuState MenuState{};
     FSpacewarSystemMapViewState SystemMapViewState{};
+    SpacewarCore::ShipClassId ActiveShipClass = SpacewarCore::ShipClassId::ClassIV_KestrelSurveyCutter;
+    SpacewarCore::ActTwoCampaignEngine ActTwoCampaign{};
+    SpacewarCore::PlanetaryBiomeSurvey LastBiomeSurvey{};
+    bool bHasBiomeSurvey = false;
 
     UPROPERTY(VisibleAnywhere, Category="SPACEWAR|HUD")
     bool bShowStarSystemMap = false;

@@ -17,6 +17,8 @@
 #include "SpacewarGalaxyMapRenderer.h"
 #include "SpacewarInteriorComponent.h"
 #include "SpacewarMenuOverlayRenderer.h"
+#include "SpacewarNpcShipActor.h"
+#include "SpacewarOrbitalStationActor.h"
 #include "SpacewarScalabilityManager.h"
 #include "SpacewarShipPawn.h"
 #include "SpacewarShipSystemsComponent.h"
@@ -76,7 +78,7 @@ void ASpacewarHUD::DrawHUD()
         if (Ship->ShipSystemsComponent)
         {
             const auto& T = Ship->ShipSystemsComponent->GetMutableManager().GetTelemetry();
-            DrawText(TEXT("MV KESTREL-7  //  SHIP SYSTEMS"), Amber, 30.0f, Sy, Font, 1.05f); Sy += 20.0f;
+            DrawText(FString::Printf(TEXT("%s  //  SHIP SYSTEMS"), *Ship->GetActiveShipClassName().ToUpper()), Amber, 30.0f, Sy, Font, 1.02f); Sy += 20.0f;
             DrawText(FString::Printf(TEXT("HULL: %.0f%%  |  DRIVE EFF: %.0f%%"), T.hullIntegrity * 100.0, Ship->ShipSystemsComponent->GetMainDriveEfficiency() * 100.0), Teal, 30.0f, Sy, Font, 1.0f); Sy += 18.0f;
             DrawText(FString::Printf(TEXT("TEMP: %.0f K  |  O2: %.0f%%"), T.hullTemperatureK, T.oxygenLevel * 100.0), Teal, 30.0f, Sy, Font, 1.0f); Sy += 18.0f;
             const double ShieldPct = Ship->CombatComponent ? (Ship->CombatComponent->GetAverageShieldCharge() * 100.0) : (T.shieldCharge * 100.0);
@@ -112,8 +114,8 @@ void ASpacewarHUD::DrawHUD()
         }
         else
         {
-            DrawText(TEXT("WASD/Space/Ctrl: Thrust | Q/E: Roll | 1-3: Wpns | LMB: Fire | V/Z | Scroll"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.88f); Ry += 16.0f;
-            DrawText(TEXT("F: Seat | Tab: Scan | M: 2.5D Map | G: Galaxy | J: Jump | Esc: Menu"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.88f);
+            DrawText(TEXT("WASD/Space/Ctrl: Thrust | Q/E/Mouse: Att | 1-3: Wpns | V/Z | H: Ship"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.86f); Ry += 16.0f;
+            DrawText(TEXT("F: Seat | Tab: Scan | M: Map | G: Galaxy | K: Dock | B: Biome | Esc"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.86f);
         }
 
         // On-foot reticle & diegetic station/bulkhead interaction prompt + live status bar
@@ -233,6 +235,90 @@ void ASpacewarHUD::DrawHUD()
                 Ship,
                 Univ,
                 TacticalState);
+
+            // Phase 8 Expansion Telemetry Strip: Environmental Hazards, Waystation Docking, Friendly NPC Hail & Biome Survey
+            if (!TacticalState.bOnFootInInterior)
+            {
+                TArray<TPair<FString, FLinearColor>> StatusLines;
+
+                if (Ship->FlightComponent)
+                {
+                    const SpacewarCore::HazardExposure& Haz = Ship->FlightComponent->GetLastHazardExposure();
+                    if (Haz.overallSeverity > 0.01)
+                    {
+                        StatusLines.Emplace(
+                            FString::Printf(TEXT("HAZARD // %s (%s)"),
+                                UTF8_TO_TCHAR(Haz.primaryHazardName.c_str()),
+                                UTF8_TO_TCHAR(Haz.warningSummary.c_str())),
+                            AlertRed);
+                    }
+                }
+
+                if (UWorld* World = GetWorld())
+                {
+                    ASpacewarOrbitalStationActor* NearestStation = nullptr;
+                    double BestStDist = TNumericLimits<double>::Max();
+                    for (TActorIterator<ASpacewarOrbitalStationActor> It(World); It; ++It)
+                    {
+                        const double D = FVector::Dist(Ship->GetActorLocation(), It->GetActorLocation());
+                        if (D < BestStDist) { BestStDist = D; NearestStation = *It; }
+                    }
+                    if (NearestStation)
+                    {
+                        const bool bInRange = NearestStation->IsLocationInDockingRange(Ship->GetActorLocation());
+                        StatusLines.Emplace(
+                            bInRange
+                                ? FString::Printf(TEXT("WAYSTATION // %s (%.0f m) — [K] DOCK & RESUPPLY READY"),
+                                    *NearestStation->GetStationName().ToUpper(), BestStDist / 100.0)
+                                : FString::Printf(TEXT("WAYSTATION // %s — RANGE %.0f m"),
+                                    *NearestStation->GetStationName().ToUpper(), BestStDist / 100.0),
+                            bInRange ? Amber : Teal);
+                    }
+
+                    ASpacewarNpcShipActor* NearestNpc = nullptr;
+                    double BestNpcDist = TNumericLimits<double>::Max();
+                    for (TActorIterator<ASpacewarNpcShipActor> It(World); It; ++It)
+                    {
+                        const double D = FVector::Dist(Ship->GetActorLocation(), It->GetActorLocation());
+                        if (D < BestNpcDist) { BestNpcDist = D; NearestNpc = *It; }
+                    }
+                    if (NearestNpc && BestNpcDist < 1.5e6)
+                    {
+                        StatusLines.Emplace(
+                            FString::Printf(TEXT("COMM // %s"), *NearestNpc->GetRadioHailText()),
+                            Teal);
+                    }
+                }
+
+                if (Ship->HasBiomeSurvey())
+                {
+                    const auto& Surv = Ship->GetLastBiomeSurvey();
+                    StatusLines.Emplace(
+                        FString::Printf(TEXT("BIOME // %s: %d REGIONS | SAFE %.0f KM | %.0f SCI"),
+                            UTF8_TO_TCHAR(Surv.planetName.c_str()),
+                            static_cast<int32>(Surv.regions.size()),
+                            Surv.lowOrbitAltitudeKm,
+                            Surv.totalScienceYield),
+                        Amber);
+                }
+
+                if (StatusLines.Num() > 0)
+                {
+                    // Dock cleanly below the top-left Navigation panel (Y=18..168) so top-center
+                    // Discovery Toasts (Y=18..48) and Act I Decision Banners (Y=56..130) stay unobstructed.
+                    const float BoxW = 460.0f;
+                    const float BoxH = 14.0f + StatusLines.Num() * 18.0f;
+                    const float BoxX = 18.0f;
+                    const float BoxY = 180.0f;
+                    DrawRect(PanelBg, BoxX, BoxY, BoxW, BoxH);
+                    float LineY = BoxY + 8.0f;
+                    for (const auto& Entry : StatusLines)
+                    {
+                        DrawText(Entry.Key, Entry.Value, BoxX + 12.0f, LineY, Font, 0.88f);
+                        LineY += 18.0f;
+                    }
+                }
+            }
         }
 
         // Topmost modal Pause / Scalability Settings Overlay (Esc key)

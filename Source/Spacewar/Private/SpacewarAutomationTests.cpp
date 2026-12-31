@@ -18,6 +18,7 @@
 #include "SpacewarAudioComponent.h"
 #include "SpacewarCombatComponent.h"
 #include "SpacewarCore/Coordinates.h"
+#include "SpacewarCore/ExpansionSystems.h"
 #include "SpacewarCore/StreamingSystem.h"
 #include "SpacewarCore/UniverseGenerator.h"
 #include "SpacewarCrewCharacter.h"
@@ -30,6 +31,8 @@
 #include "SpacewarInteriorComponent.h"
 #include "SpacewarMaterialLibrary.h"
 #include "SpacewarMenuOverlayRenderer.h"
+#include "SpacewarNpcShipActor.h"
+#include "SpacewarOrbitalStationActor.h"
 #include "SpacewarProjectileActor.h"
 #include "SpacewarScalabilityManager.h"
 #include "SpacewarShipPawn.h"
@@ -1185,6 +1188,266 @@ bool FSpacewarOrbitalTelemetryAndPhenomenaMapTest::RunTest(const FString& Parame
     TestTrue(TEXT("Dorvi-293 Comet phenomenon present in 2.5D map waypoints"), bHasComet);
     TestTrue(TEXT("Resonance Shear Dorvi-293 anomaly present in 2.5D map waypoints"), bHasShear);
     TestTrue(TEXT("Dorvi-293 Tidal Lattice Beacon present in 2.5D map waypoints"), bHasBeacon);
+
+    TempWorld->DestroyWorld(false);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarMultiGalaxyAndIntergalacticJumpTest,
+    "Spacewar.Expansion.MultiGalaxyAndIntergalacticJump",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarMultiGalaxyAndIntergalacticJumpTest::RunTest(const FString& Parameters)
+{
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_MultiGal"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (!TempWorld) return false;
+
+    UGameInstance* TempGI = NewObject<UGameInstance>(GetTransientPackage());
+    USpacewarUniverseSubsystem* Univ = NewObject<USpacewarUniverseSubsystem>(TempGI);
+    Univ->GenerateDebugStarSystem();
+
+    ASpacewarStarSystemActor* SysActor = TempWorld->SpawnActor<ASpacewarStarSystemActor>();
+    ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>();
+    TestNotNull(TEXT("Spawned ASpacewarStarSystemActor"), SysActor);
+    TestNotNull(TEXT("Spawned ASpacewarShipPawn"), Pawn);
+    if (!SysActor || !Pawn || !Pawn->TransitController)
+    {
+        TempWorld->DestroyWorld(false);
+        return false;
+    }
+
+    // 1. Verify deterministic 5-galaxy catalog covering all 5 morphologies
+    const std::vector<SpacewarCore::GalaxyCatalogEntry> CoreCatalog = SpacewarCore::MultiGalaxyCatalog::BuildCatalog();
+    TestEqual(TEXT("MultiGalaxyCatalog builds 5 galaxies"), static_cast<int32>(CoreCatalog.size()), 5);
+    TestTrue(TEXT("Catalog digest non-zero"), SpacewarCore::MultiGalaxyCatalog::ComputeCatalogDigest(CoreCatalog) != 0ULL);
+
+    Pawn->TransitController->RefreshGalaxyCatalogSync(Univ);
+    const TArray<FSpacewarGalaxyCatalogItem>& UiGalaxies = Pawn->TransitController->GetGalaxyCatalog();
+    TestEqual(TEXT("TransitController exposes 5 galaxies"), UiGalaxies.Num(), 5);
+    TestEqual(TEXT("Starts in Galaxy index 0 (Heliospheric Arm)"), Pawn->TransitController->GetActiveGalaxyIndex(), 0);
+
+    // 1b. Selecting the already-active Galaxy 1 must NOT falsely trigger Act II intergalactic stage or arrival toast
+    Pawn->SwitchActiveGalaxyByIndex(0, Univ, SysActor);
+    TestFalse(TEXT("Re-selecting active Galaxy 1 does not complete Act II intergalactic stage"),
+        Pawn->GetActTwoCampaign().IsStageCompleted(SpacewarCore::ActTwoCampaignEngine::kStageIntergalacticRelay));
+
+    // 2. Execute intergalactic relay jump from Galaxy 1 -> Galaxy 2 (Meridian Bar, BarredSpiral)
+    const double PropBefore = Pawn->FlightComponent->GetRemainingPropellantKg();
+    Pawn->TransitController->TransitSaveSlotName = TEXT("SpacewarExpansionTestSlot");
+    const bool bSwitched = Pawn->CycleActiveGalaxy(1, Univ, SysActor);
+    TestTrue(TEXT("Intergalactic relay jump to Galaxy 2 succeeded"), bSwitched);
+    TestEqual(TEXT("ActiveGalaxyIndex advanced to 1"), Pawn->TransitController->GetActiveGalaxyIndex(), 1);
+    TestEqual(TEXT("UniverseSubsystem active system galaxyId is 2"),
+        static_cast<uint64>(Univ->GetActiveSystem().galaxyId.value), static_cast<uint64>(2ULL));
+    TestTrue(TEXT("Intergalactic relay jump consumed propellant"),
+        Pawn->FlightComponent->GetRemainingPropellantKg() < PropBefore);
+    TestTrue(TEXT("Rebuilt StarSystemActor for Galaxy 2 entry system"), SysActor->GetBuiltStarCount() >= 1);
+    TestTrue(TEXT("Act II intergalactic relay stage marked completed"),
+        Pawn->GetActTwoCampaign().IsStageCompleted(SpacewarCore::ActTwoCampaignEngine::kStageIntergalacticRelay));
+
+    const FSpacewarGalaxyHudSnapshot Snap = Pawn->TransitController->BuildHudSnapshot(
+        Univ, Pawn->ShipSystemsComponent, Pawn->FlightComponent, Pawn->ExplorationComponent);
+    TestEqual(TEXT("HUD snapshot exposes 5 galaxies"), Snap.GalaxyCatalog.Num(), 5);
+    TestEqual(TEXT("HUD snapshot active galaxy index is 1"), Snap.ActiveGalaxyIndex, 1);
+    TestTrue(TEXT("HUD snapshot reports Meridian Bar"), Snap.ActiveGalaxyName.Contains(TEXT("Meridian")));
+
+    TempWorld->DestroyWorld(false);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarShipClassesWaystationAndNpcConvoyTest,
+    "Spacewar.Expansion.ShipClassesWaystationAndNpcConvoy",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarShipClassesWaystationAndNpcConvoyTest::RunTest(const FString& Parameters)
+{
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_FleetStation"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (!TempWorld) return false;
+
+    UGameInstance* TempGI = NewObject<UGameInstance>(GetTransientPackage());
+    USpacewarUniverseSubsystem* Univ = NewObject<USpacewarUniverseSubsystem>(TempGI);
+    Univ->GenerateDebugStarSystem();
+
+    ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>(FVector::ZeroVector, FRotator::ZeroRotator);
+    ASpacewarOrbitalStationActor* Station = TempWorld->SpawnActor<ASpacewarOrbitalStationActor>(FVector(12000.0, 0.0, 0.0), FRotator::ZeroRotator);
+    ASpacewarNpcShipActor* Convoy = TempWorld->SpawnActor<ASpacewarNpcShipActor>(FVector(42000.0, 0.0, 0.0), FRotator::ZeroRotator);
+    ASpacewarNpcShipActor* Patrol = TempWorld->SpawnActor<ASpacewarNpcShipActor>(FVector(-28000.0, 0.0, 0.0), FRotator::ZeroRotator);
+    TestNotNull(TEXT("Spawned ASpacewarShipPawn"), Pawn);
+    TestNotNull(TEXT("Spawned ASpacewarOrbitalStationActor"), Station);
+    TestNotNull(TEXT("Spawned Survey Convoy NPC"), Convoy);
+    TestNotNull(TEXT("Spawned Relay Patrol NPC"), Patrol);
+    if (!Pawn || !Station || !Convoy || !Patrol)
+    {
+        TempWorld->DestroyWorld(false);
+        return false;
+    }
+
+    // 1. Cycle all 3 spacecraft classes (Kestrel-7 -> Bulwark -> Dart -> Kestrel-7)
+    const FString ClassBulwark = Pawn->CycleSpacecraftClass(1);
+    TestTrue(TEXT("Cycled to Class-VI Bulwark"), ClassBulwark.Contains(TEXT("Bulwark")));
+    TestTrue(TEXT("Bulwark hull assembled >= 32 PBR meshes"), Pawn->ExteriorHullRefs.TotalMeshCount >= 32);
+    TestTrue(TEXT("Bulwark jump range multiplier > 1.0"),
+        SpacewarCore::ShipClassRegistry::GetSpec(Pawn->GetActiveShipClassId()).jumpRangeMultiplier > 1.0);
+
+    const FString ClassDart = Pawn->CycleSpacecraftClass(1);
+    TestTrue(TEXT("Cycled to Class-II Dart"), ClassDart.Contains(TEXT("Dart")));
+    TestTrue(TEXT("Dart hull assembled >= 20 PBR meshes"), Pawn->ExteriorHullRefs.TotalMeshCount >= 20);
+
+    const FString ClassKestrel = Pawn->CycleSpacecraftClass(1);
+    TestTrue(TEXT("Cycled back to Class-IV Kestrel-7"), ClassKestrel.Contains(TEXT("Kestrel")));
+    TestTrue(TEXT("Kestrel-7 hull assembled >= 35 PBR meshes"), Pawn->ExteriorHullRefs.TotalMeshCount >= 35);
+
+    // 2. Verify Heliosphere Relay Waystation geometry, counter-rotating rings, docking overhaul & origin shift
+    Station->BuildStationGeometry();
+    TestTrue(TEXT("Waystation built >= 50 PBR meshes"), Station->GetBuiltMeshCount() >= 50);
+    TestTrue(TEXT("Waystation uses authored PBR materials"), Station->IsUsingAuthoredMaterials());
+    const float OuterBefore = Station->GetOuterRingYawDeg();
+    const float InnerBefore = Station->GetCounterRingYawDeg();
+    Station->StepStationAnimation(1.0f);
+    TestTrue(TEXT("Outer habitation ring spun positive"), Station->GetOuterRingYawDeg() > OuterBefore);
+    TestTrue(TEXT("Inner centrifuge ring counter-rotated negative"), Station->GetCounterRingYawDeg() < InnerBefore);
+
+    // Damage MainDrive, overheat hull, drain fuel & spend parts -> dock & resupply at Waystation
+    const SpacewarCore::ShipComponent* DriveComp = Pawn->ShipSystemsComponent->GetMutableManager().FindByType(SpacewarCore::ShipComponentType::MainDrive);
+    if (DriveComp)
+    {
+        Pawn->ShipSystemsComponent->GetMutableManager().ApplyDamage(DriveComp->id, 0.55);
+    }
+    Pawn->ShipSystemsComponent->GetMutableManager().SetHullTemperatureK(760.0);
+    Pawn->FlightComponent->GetMutableFlightState().propellantKg = 1200.0;
+    Pawn->ShipSystemsComponent->SpareParts = 10;
+
+    TestTrue(TEXT("Ship within Waystation docking envelope"), Station->IsLocationInDockingRange(Pawn->GetActorLocation()));
+    TestTrue(TEXT("Waystation docking & resupply succeeded"), Pawn->TriggerWaystationDockAndResupply(Univ));
+    TestEqual(TEXT("MainDrive repaired to 100%"), Pawn->ShipSystemsComponent->GetMainDriveEfficiency(), 1.0);
+    TestEqual(TEXT("Hull cooled to 295 K"), Pawn->ShipSystemsComponent->GetHullTemperatureK(), 295.0);
+    TestTrue(TEXT("Propellant refueled > 6000 kg"), Pawn->FlightComponent->GetRemainingPropellantKg() >= 6000.0);
+    TestEqual(TEXT("Spare parts restored to 48"), Pawn->ShipSystemsComponent->SpareParts, 48);
+    TestTrue(TEXT("Act II Waystation docking stage completed"),
+        Pawn->GetActTwoCampaign().IsStageCompleted(SpacewarCore::ActTwoCampaignEngine::kStageDockWaystation));
+
+    // 3. Configure & step friendly NPC Convoy and Patrol vessels + verify zero-pop origin shift
+    Convoy->ConfigureNpcVessel(ENpcShipRole::SurveyConvoy, TEXT("Survey Convoy-1"), Station->GetActorLocation(), 52000.0, 0.0);
+    Patrol->ConfigureNpcVessel(ENpcShipRole::RelayPatrol, TEXT("Relay Patrol-2"), Station->GetActorLocation(), 38000.0, UE_DOUBLE_PI);
+    TestTrue(TEXT("Survey Convoy-1 built >= 32 PBR meshes"), Convoy->GetBuiltMeshCount() >= 32);
+    TestTrue(TEXT("Relay Patrol-2 built >= 20 PBR meshes"), Patrol->GetBuiltMeshCount() >= 20);
+    TestFalse(TEXT("Survey Convoy-1 radio hail non-empty"), Convoy->GetRadioHailText().IsEmpty());
+
+    const FVector ConvoyPosBefore = Convoy->GetActorLocation();
+    Convoy->StepPatrol(1.0f);
+    Patrol->StepPatrol(1.0f);
+    TestTrue(TEXT("Friendly NPC advanced along orbital patrol circuit"),
+        FVector::Dist(Convoy->GetActorLocation(), ConvoyPosBefore) > 50.0);
+
+    const FVector ShiftDelta(-5000.0, 2500.0, -1000.0);
+    const FVector StBeforeShift = Station->GetActorLocation();
+    const FVector NpcBeforeShift = Convoy->GetActorLocation();
+    Station->ApplyOriginShiftCm(ShiftDelta);
+    Convoy->ApplyOriginShiftCm(ShiftDelta);
+    TestTrue(TEXT("Waystation shifted cleanly by exact ShiftDelta"),
+        FVector::Dist(Station->GetActorLocation(), StBeforeShift + ShiftDelta) < 0.01);
+    TestTrue(TEXT("Friendly NPC shifted cleanly by exact ShiftDelta"),
+        FVector::Dist(Convoy->GetActorLocation(), NpcBeforeShift + ShiftDelta) < 0.01);
+
+    TempWorld->DestroyWorld(false);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarHazardsBiomesAndActTwoTest,
+    "Spacewar.Expansion.HazardsBiomesAndActTwo",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarHazardsBiomesAndActTwoTest::RunTest(const FString& Parameters)
+{
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_HazBioAct2"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (!TempWorld) return false;
+
+    UGameInstance* TempGI = NewObject<UGameInstance>(GetTransientPackage());
+    USpacewarUniverseSubsystem* Univ = NewObject<USpacewarUniverseSubsystem>(TempGI);
+    Univ->GenerateDebugStarSystem();
+
+    ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>();
+    TestNotNull(TEXT("Spawned ASpacewarShipPawn"), Pawn);
+    if (!Pawn)
+    {
+        TempWorld->DestroyWorld(false);
+        return false;
+    }
+
+    const SpacewarCore::StarSystemData& Sys = Univ->GetActiveSystem();
+    TestTrue(TEXT("Dorvi-293 has companion pulsar"), Sys.stars.size() >= 2);
+
+    // 1. Evaluate & step Pulsar radiation cone hazard on FlightComponent
+    if (Sys.stars.size() >= 2)
+    {
+        const SpacewarCore::Vec3d PulsarPos = Sys.stars[1].localPositionMeters;
+        // Position along the pulsar jet cone axis at simTimeSec=0 -> (0.25 AU along +Z/cone axis)
+        Pawn->FlightComponent->GetMutableFlightState().position = {{PulsarPos.x, PulsarPos.y, PulsarPos.z + SpacewarCore::AUToMeters(0.08)}};
+        Pawn->FlightComponent->GetMutableFlightState().velocityMps = {0.0, 0.0, 0.0};
+        const double ShieldBefore = Pawn->CombatComponent->GetAverageShieldCharge();
+        const double TempBefore = Pawn->ShipSystemsComponent->GetHullTemperatureK();
+
+        Pawn->FlightComponent->StepFlight(0.50f, Univ);
+        const SpacewarCore::HazardExposure& Haz = Pawn->FlightComponent->GetLastHazardExposure();
+        TestTrue(TEXT("Detected Pulsar radiation cone exposure"), Haz.bInPulsarRadiationCone);
+        TestTrue(TEXT("Pulsar thermal load > 0 W"), Haz.thermalLoadWatts > 0.0);
+        TestTrue(TEXT("Pulsar shield drain > 0 /s"), Haz.shieldDrainPerSec > 0.0);
+        TestTrue(TEXT("Live shields drained by pulsar exposure"), Pawn->CombatComponent->GetAverageShieldCharge() < ShieldBefore);
+        TestTrue(TEXT("Live hull heated by pulsar exposure"), Pawn->ShipSystemsComponent->GetHullTemperatureK() > TempBefore);
+    }
+
+    // 2. Verify Resonance Shear sensor interference & Asteroid Belt high-speed hazard
+    for (const SpacewarCore::PhenomenonData& Ph : Sys.phenomena)
+    {
+        if (Ph.type == SpacewarCore::PhenomenonType::GravitationalAnomaly)
+        {
+            const SpacewarCore::Vec3d Anchor = SpacewarCore::EnvironmentalHazardSimulator::ComputePhenomenonAnchorMeters(Ph);
+            const SpacewarCore::HazardExposure ShearHaz = SpacewarCore::EnvironmentalHazardSimulator::Evaluate(
+                Sys, {Anchor}, {100.0, 0.0, 0.0}, 0.0);
+            TestTrue(TEXT("Detected Resonance Shear hazard"), ShearHaz.bInResonanceShear);
+            TestTrue(TEXT("Resonance Shear causes sensor interference"), ShearHaz.sensorInterferenceFactor > 0.05);
+            TestTrue(TEXT("Effective sensor multiplier reduced by shear"),
+                SpacewarCore::EnvironmentalHazardSimulator::ComputeEffectiveSensorMultiplier(1.0, ShearHaz) < 0.95);
+        }
+        else if (Ph.type == SpacewarCore::PhenomenonType::AsteroidBelt)
+        {
+            const double MidM = SpacewarCore::AUToMeters(0.5 * (Ph.innerRadiusAU + Ph.outerRadiusAU));
+            const SpacewarCore::HazardExposure BeltHaz = SpacewarCore::EnvironmentalHazardSimulator::Evaluate(
+                Sys, {{MidM, 0.0, 0.0}}, {12000.0, 0.0, 0.0}, 0.0);
+            TestTrue(TEXT("Detected high-speed Asteroid Belt hazard"), BeltHaz.bInAsteroidBelt);
+            TestTrue(TEXT("High-speed belt traversal carries debris risk > 0"), BeltHaz.debrisImpactRisk > 0.0);
+        }
+    }
+
+    // 3. Low-Orbit Planetary Biome Survey ([B] action) + Act II stage progression + procedural encounters
+    TestTrue(TEXT("Low-orbit planetary biome survey succeeded"), Pawn->TriggerLowOrbitBiomeSurvey(Univ));
+    TestTrue(TEXT("ShipPawn stores valid biome survey"), Pawn->HasBiomeSurvey());
+    const SpacewarCore::PlanetaryBiomeSurvey& Surv = Pawn->GetLastBiomeSurvey();
+    TestTrue(TEXT("Biome survey generated 4-6 surface regions"),
+        Surv.regions.size() >= 4 && Surv.regions.size() <= 6);
+    TestTrue(TEXT("Safe low-orbit altitude exceeds entry hazard boundary"),
+        Surv.lowOrbitAltitudeKm > Surv.entryHazardAltitudeKm && Surv.entryHazardAltitudeKm > 0.0);
+    TestTrue(TEXT("Total science yield positive"), Surv.totalScienceYield > 0.0);
+    TestFalse(TEXT("TransitController updated with biome survey summary"),
+        Pawn->TransitController->GetLastBiomeSurveySummary().IsEmpty());
+    TestTrue(TEXT("Act II biome survey stage completed"),
+        Pawn->GetActTwoCampaign().IsStageCompleted(SpacewarCore::ActTwoCampaignEngine::kStageSurveyBiomes));
+
+    // Complete all 4 Act II stages and verify deterministic procedural encounters
+    Pawn->GetMutableActTwoCampaign().RecordWaystationDocked(Univ->GetMutableArchive());
+    Pawn->GetMutableActTwoCampaign().RecordConvoyEscorted(Univ->GetMutableArchive());
+    Pawn->GetMutableActTwoCampaign().RecordIntergalacticRelayJump(SpacewarCore::GalaxyID(2), Univ->GetMutableArchive());
+    TestEqual(TEXT("All 4 Act II stages completed"), Pawn->GetActTwoCampaign().GetCompletedStageCount(), 4);
+
+    const std::vector<SpacewarCore::ProceduralEncounterRecord> Encounters =
+        SpacewarCore::ActTwoCampaignEngine::GenerateSystemEncounters(Sys, SpacewarCore::kDebugUniverseSeed);
+    TestTrue(TEXT("Generated >= 2 deterministic procedural encounters in Dorvi-293"), Encounters.size() >= 2);
 
     TempWorld->DestroyWorld(false);
     return true;

@@ -5,8 +5,11 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Actor.h"
+#include "SpacewarCombatComponent.h"
 #include "SpacewarCore/UniverseGenerator.h"
 #include "SpacewarEnemyShipActor.h"
+#include "SpacewarNpcShipActor.h"
+#include "SpacewarOrbitalStationActor.h"
 #include "SpacewarProjectileActor.h"
 #include "SpacewarShipPawn.h"
 #include "SpacewarShipSystemsComponent.h"
@@ -88,7 +91,8 @@ void USpacewarFlightComponent::StepFlight(float DeltaTime, USpacewarUniverseSubs
 
     double EngineEff = 1.0;
     double RcsEff = 1.0;
-    if (USpacewarShipSystemsComponent* ShipSys = Owner->FindComponentByClass<USpacewarShipSystemsComponent>())
+    USpacewarShipSystemsComponent* ShipSys = Owner->FindComponentByClass<USpacewarShipSystemsComponent>();
+    if (ShipSys)
     {
         EngineEff = ShipSys->GetMainDriveEfficiency();
         RcsEff = ShipSys->GetRCSEfficiency();
@@ -108,6 +112,61 @@ void USpacewarFlightComponent::StepFlight(float DeltaTime, USpacewarUniverseSubs
         EngineEff,
         RcsEff,
         static_cast<double>(DeltaTime));
+
+    SimTimeSec += static_cast<double>(FMath::Max(0.0f, DeltaTime));
+    if (Univ)
+    {
+        LastHazardExposure = SpacewarCore::EnvironmentalHazardSimulator::Evaluate(
+            Univ->GetActiveSystem(),
+            FlightState.position,
+            FlightState.velocityMps,
+            SimTimeSec);
+
+        // Apply environmental tidal acceleration, pulsar thermal/shield drain, and belt micro-damage.
+        if (DeltaTime > 0.0f && LastHazardExposure.overallSeverity > 0.0)
+        {
+            const double Dt = static_cast<double>(DeltaTime);
+            FlightState.velocityMps.x += LastHazardExposure.tidalPerturbationVecMps2.x * Dt;
+            FlightState.velocityMps.y += LastHazardExposure.tidalPerturbationVecMps2.y * Dt;
+            FlightState.velocityMps.z += LastHazardExposure.tidalPerturbationVecMps2.z * Dt;
+
+            if (ShipSys && LastHazardExposure.thermalLoadWatts > 1.0)
+            {
+                ShipSys->GetMutableManager().Update(Dt, LastHazardExposure.thermalLoadWatts);
+            }
+            if (ShipSys && LastHazardExposure.hullMicroDamagePerSec > 0.0)
+            {
+                if (const SpacewarCore::ShipComponent* HullComp = ShipSys->GetMutableManager().FindByType(SpacewarCore::ShipComponentType::HullPlating))
+                {
+                    ShipSys->GetMutableManager().ApplyDamage(HullComp->id, LastHazardExposure.hullMicroDamagePerSec * Dt);
+                }
+            }
+            if (LastHazardExposure.shieldDrainPerSec > 0.0)
+            {
+                if (USpacewarCombatComponent* CombatComp = Owner->FindComponentByClass<USpacewarCombatComponent>())
+                {
+                    auto& Shields = CombatComp->GetMutableVessel().shields;
+                    for (int32 q = 0; q < 4; ++q)
+                    {
+                        Shields.quadrantCharge[q] = FMath::Max(0.0, Shields.quadrantCharge[q] - LastHazardExposure.shieldDrainPerSec * Dt);
+                    }
+                    if (ShipSys)
+                    {
+                        ShipSys->GetMutableManager().SetShieldCharge(CombatComp->GetAverageShieldCharge());
+                    }
+                }
+                else if (ShipSys)
+                {
+                    const double CurShd = ShipSys->GetMutableManager().GetTelemetry().shieldCharge;
+                    ShipSys->GetMutableManager().SetShieldCharge(FMath::Max(0.0, CurShd - LastHazardExposure.shieldDrainPerSec * Dt));
+                }
+            }
+        }
+    }
+    else
+    {
+        LastHazardExposure = SpacewarCore::HazardExposure{};
+    }
 
     if (Univ)
     {
@@ -151,6 +210,14 @@ void USpacewarFlightComponent::PropagateOriginShift(USpacewarUniverseSubsystem* 
         {
             It->ApplyOriginShiftCm(ShiftCm);
         }
+        for (TActorIterator<ASpacewarOrbitalStationActor> It(World); It; ++It)
+        {
+            It->ApplyOriginShiftCm(ShiftCm);
+        }
+        for (TActorIterator<ASpacewarNpcShipActor> It(World); It; ++It)
+        {
+            It->ApplyOriginShiftCm(ShiftCm);
+        }
     }
 
     // Shift the chase-camera lag history BEFORE the owner is relocated so the lagged camera
@@ -159,6 +226,12 @@ void USpacewarFlightComponent::PropagateOriginShift(USpacewarUniverseSubsystem* 
     {
         ShipPawn->HandleOriginShifted(ShiftCm);
     }
+}
+
+double USpacewarFlightComponent::GetEffectiveSensorMultiplier(double BaseSensorMultiplier) const
+{
+    return SpacewarCore::EnvironmentalHazardSimulator::ComputeEffectiveSensorMultiplier(
+        BaseSensorMultiplier, LastHazardExposure);
 }
 
 SpacewarCore::OrbitalTelemetry USpacewarFlightComponent::ComputeCurrentOrbitalTelemetry(const USpacewarUniverseSubsystem* Univ) const

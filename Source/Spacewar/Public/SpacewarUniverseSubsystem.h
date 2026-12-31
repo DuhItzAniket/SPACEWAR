@@ -45,6 +45,9 @@ public:
     // Swaps the active star system cleanly (used by Lattice Transit jump & tests).
     void SetActiveSystem(const SpacewarCore::StarSystemData& NewSystem);
 
+    // Switches active galaxy configuration and recreates SpatialStreamingManager for intergalactic relay transit.
+    void SetActiveGalaxyConfig(const SpacewarCore::GalaxyConfig& NewConfig);
+
     const SpacewarCore::GalaxyConfig& GetGalaxyConfig() const { return ActiveGalaxyConfig; }
     const SpacewarCore::StarSystemData& GetActiveSystem() const { return ActiveSystem; }
     SpacewarCore::SaveArchive& GetMutableArchive() { return ActiveArchive; }

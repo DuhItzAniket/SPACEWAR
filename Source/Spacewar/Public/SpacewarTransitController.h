@@ -5,10 +5,12 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "HAL/CriticalSection.h"
+#include "SpacewarCore/ExpansionSystems.h"
 #include "SpacewarCore/StreamingSystem.h"
 #include "SpacewarCore/UniverseTypes.h"
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
+#include "Templates/UniquePtr.h"
 #include <atomic>
 #include "SpacewarTransitController.generated.h"
 
@@ -17,6 +19,39 @@ class USpacewarExplorationComponent;
 class USpacewarFlightComponent;
 class USpacewarShipSystemsComponent;
 class USpacewarUniverseSubsystem;
+
+/**
+ * Playable galaxy entry in the Multi-Galaxy Universe Catalog (Issue #13).
+ */
+USTRUCT(BlueprintType)
+struct SPACEWAR_API FSpacewarGalaxyCatalogItem
+{
+    GENERATED_BODY()
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|GalaxyMap")
+    int32 GalaxyIndex = 0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|GalaxyMap")
+    int64 GalaxyId = 1;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|GalaxyMap")
+    FString Name;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|GalaxyMap")
+    FString MorphologyLabel;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|GalaxyMap")
+    FString Description;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|GalaxyMap")
+    double IntergalacticDistanceMly = 0.0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|GalaxyMap")
+    FIntVector RelayEntrySector = FIntVector::ZeroValue;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|GalaxyMap")
+    bool bIsActive = false;
+};
 
 /**
  * Navigable star-system entry in the Level-1 Galaxy Map catalog.
@@ -167,6 +202,25 @@ struct SPACEWAR_API FSpacewarGalaxyHudSnapshot
 {
     GENERATED_BODY()
 
+    // Multi-Galaxy active state & catalog (Issue #13)
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    int32 ActiveGalaxyIndex = 0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    int64 ActiveGalaxyId = 1;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    FString ActiveGalaxyName = TEXT("Heliospheric Arm");
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    FString ActiveGalaxyMorphology = TEXT("SPIRAL");
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    double ActiveGalaxyDistanceMly = 0.0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    TArray<FSpacewarGalaxyCatalogItem> GalaxyCatalog;
+
     // Active star system origin metadata
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
     FString ActiveSystemName;
@@ -274,6 +328,25 @@ struct SPACEWAR_API FSpacewarGalaxyHudSnapshot
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
     TArray<FSpacewarMissionStageEntry> MissionStages;
+
+    // Act II: The Meridian Rift & Planetary Biome Survey telemetry (Issues #15, #16)
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    FString ActTwoStageTitle;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    FString ActTwoObjectiveText;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    int32 ActTwoCompletedStages = 0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    int32 ActTwoTotalStages = 4;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    bool bActTwoCompleted = false;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|HUD")
+    FString LastBiomeSurveySummary;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSpacewarTransitCompleted, const FSpacewarTransitJumpResult&, JumpResult);
@@ -351,6 +424,33 @@ public:
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Transit")
     bool GetSelectedTargetEntry(FSpacewarGalaxyMapEntry& OutEntry) const;
 
+    // Multi-Galaxy Universe Catalog & Intergalactic Relay Transit (Issue #13)
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Transit")
+    bool SwitchActiveGalaxy(
+        int32 GalaxyIndex,
+        USpacewarUniverseSubsystem* UniverseSubsystem,
+        ASpacewarStarSystemActor* StarSystemActor,
+        USpacewarShipSystemsComponent* ShipSystems,
+        USpacewarFlightComponent* FlightComponent);
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Transit")
+    int32 CycleGalaxy(int32 Delta = 1);
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Transit")
+    const TArray<FSpacewarGalaxyCatalogItem>& GetGalaxyCatalog() const { return CachedGalaxyCatalog; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Transit")
+    int32 GetActiveGalaxyIndex() const { return ActiveGalaxyIndex; }
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Transit")
+    void SetLastBiomeSurveySummary(const FString& InSummary);
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Transit")
+    const FString& GetLastBiomeSurveySummary() const { return LastBiomeSurveySummary; }
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Transit")
+    void SetJumpRangeMultiplier(double InMultiplier);
+
     /**
      * Validates MainDrive efficiency, effective jump range, and propellant reserves;
      * generates the deterministic destination SpacewarCore::StarSystemData; swaps the
@@ -410,6 +510,12 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Transit", meta=(ClampMin="10.0"))
     double BaseJumpRangeLy = 75.0;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Transit", meta=(ClampMin="0.25", ClampMax="3.0"))
+    double JumpRangeMultiplier = 1.0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Transit", meta=(ClampMin="0.0"))
+    double BaseIntergalacticRelayPropellantKg = 220.0;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Transit", meta=(ClampMin="0.05", ClampMax="1.0"))
     double MinDriveEfficiencyForJump = 0.35;
 
@@ -454,6 +560,10 @@ private:
     USpacewarFlightComponent* ResolveFlightComponent(USpacewarFlightComponent* Explicit) const;
     USpacewarExplorationComponent* ResolveExplorationComponent(USpacewarExplorationComponent* Explicit) const;
 
+    void EnsureGalaxyCatalogInitialized(const USpacewarUniverseSubsystem* UniverseSubsystem = nullptr);
+    SpacewarCore::GalaxyConfig ResolveActiveGalaxyConfig(const USpacewarUniverseSubsystem* UniverseSubsystem) const;
+    SpacewarCore::SpatialStreamingManager* ResolveActiveStreamingManager(USpacewarUniverseSubsystem* UniverseSubsystem) const;
+
     void DispatchAsyncSectorTasks(
         const SpacewarCore::GalaxyConfig& GalaxyConfig,
         const std::vector<SpacewarCore::PendingSectorTask>& Tasks);
@@ -478,6 +588,15 @@ private:
     bool bGalaxyMapVisible = false;
 
     UPROPERTY(VisibleAnywhere, Category="SPACEWAR|Transit")
+    int32 ActiveGalaxyIndex = 0;
+
+    UPROPERTY(VisibleAnywhere, Category="SPACEWAR|Transit")
+    TArray<FSpacewarGalaxyCatalogItem> CachedGalaxyCatalog;
+
+    UPROPERTY(VisibleAnywhere, Category="SPACEWAR|Transit")
+    FString LastBiomeSurveySummary;
+
+    UPROPERTY(VisibleAnywhere, Category="SPACEWAR|Transit")
     int32 SelectedTargetIndex = INDEX_NONE;
 
     UPROPERTY(VisibleAnywhere, Category="SPACEWAR|Transit")
@@ -491,6 +610,12 @@ private:
 
     UPROPERTY(VisibleAnywhere, Category="SPACEWAR|Transit")
     FString LastStatusBanner;
+
+    std::vector<SpacewarCore::GalaxyCatalogEntry> CoreGalaxyCatalog;
+    uint64 GalaxyCatalogSeed = 0;
+    uint32 GalaxyCatalogGenVersion = 0;
+    mutable TUniquePtr<SpacewarCore::SpatialStreamingManager> ActiveGalaxyStreamingManager;
+    mutable uint64 ActiveGalaxyStreamingId = 0;
 
     TArray<SpacewarCore::StarSystemStub> CachedStubs;
     TSet<uint64> VisitedSystemIds;
