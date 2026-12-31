@@ -7,6 +7,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
@@ -21,10 +22,13 @@
 #include "SpacewarExplorationComponent.h"
 #include "SpacewarFlightComponent.h"
 #include "SpacewarGalaxyMapRenderer.h"
+#include "SpacewarHullAssembler.h"
 #include "SpacewarInteriorActor.h"
 #include "SpacewarInteriorComponent.h"
 #include "SpacewarMaterialLibrary.h"
+#include "SpacewarMenuOverlayRenderer.h"
 #include "SpacewarProjectileActor.h"
+#include "SpacewarScalabilityManager.h"
 #include "SpacewarShipPawn.h"
 #include "SpacewarShipSystemsComponent.h"
 #include "SpacewarStarfieldComponent.h"
@@ -679,6 +683,262 @@ bool FSpacewarVolumetricNebulaAndPBRInteriorTest::RunTest(const FString& Paramet
         SysActor->BuildFromData(Sys, OriginFrame, Scale);
         TestEqual(TEXT("StarSystemActor built 1 volumetric M_SpacewarNebula pocket"), SysActor->GetBuiltNebulaCount(), 1);
     }
+
+    TempWorld->DestroyWorld(false);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarBrunetonLutAndScalabilityTest,
+    "Spacewar.Rendering.BrunetonLUTAndScalability",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarBrunetonLutAndScalabilityTest::RunTest(const FString& Parameters)
+{
+    // 1. Verify precomputed 256x64 Bruneton-Neyret atmospheric transmittance LUT asset
+    TestTrue(TEXT("Bruneton-Neyret Transmittance LUT asset exists"),
+        USpacewarMaterialLibrary::DoesAtmoTransmittanceLutExist());
+    UTexture2D* LutTex = USpacewarMaterialLibrary::LoadAtmoTransmittanceLut();
+    TestNotNull(TEXT("Loaded T_SpacewarAtmoTransmittanceLUT UTexture2D"), LutTex);
+    if (LutTex)
+    {
+        TestEqual(TEXT("Transmittance LUT width is 256"), LutTex->GetSizeX(), 256);
+        TestEqual(TEXT("Transmittance LUT height is 64"), LutTex->GetSizeY(), 64);
+    }
+
+    // 2. Verify Part 17 Scalability Manager applies Low/Medium/High/Ultra presets & CVars cleanly
+    const ESpacewarQualityPreset InitialPreset = USpacewarScalabilityManager::GetActiveQualityPreset();
+    const ESpacewarQualityPreset Presets[] = {
+        ESpacewarQualityPreset::Low,
+        ESpacewarQualityPreset::Medium,
+        ESpacewarQualityPreset::High,
+        ESpacewarQualityPreset::Ultra
+    };
+    int32 PrevVolSteps = 0;
+    for (ESpacewarQualityPreset Preset : Presets)
+    {
+        const FSpacewarScalabilitySettings Applied = USpacewarScalabilityManager::ApplyQualityPreset(Preset, true);
+        TestEqual(TEXT("Active preset matches requested"), USpacewarScalabilityManager::GetActiveQualityPreset(), Preset);
+        TestTrue(TEXT("Volumetric steps increase monotonically with preset"), Applied.VolumetricSteps > PrevVolSteps);
+        TestTrue(TEXT("Applied >= 4 UE 5.9 console variables"), USpacewarScalabilityManager::GetAppliedConsoleVariableCount() >= 4);
+        PrevVolSteps = Applied.VolumetricSteps;
+    }
+    USpacewarScalabilityManager::ApplyQualityPreset(InitialPreset, true);
+
+    // 3. Verify optional MetaSound asset probe runs safely & never breaks Part 15 vacuum silence
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_LutScale"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (TempWorld)
+    {
+        ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>();
+        TestNotNull(TEXT("Spawned ASpacewarShipPawn"), Pawn);
+        if (Pawn && Pawn->AudioComponent)
+        {
+            const bool bLoaded = Pawn->AudioComponent->EnsureMetaSoundAssetLoaded();
+            const FSpacewarAudioTelemetrySnapshot Snap = Pawn->AudioComponent->GetAudioTelemetrySnapshot();
+            TestEqual(TEXT("Telemetry reports consistent MetaSound load state"), Snap.bMetaSoundAssetLoaded, bLoaded);
+            Pawn->SetCameraMode(ESpacewarCameraMode::ThirdPersonExternal);
+            TestEqual(TEXT("External vacuum remains exact 0.0 RMS silence"),
+                Pawn->AudioComponent->SynthesizeTestBlockRms(512, 48000.0f), 0.0f);
+        }
+        TempWorld->DestroyWorld(false);
+    }
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarSculptedHullsAndAirlockCycleTest,
+    "Spacewar.Gameplay.SculptedHullsAndAirlockCycle",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarSculptedHullsAndAirlockCycleTest::RunTest(const FString& Parameters)
+{
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_HullsAirlock"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (!TempWorld) return false;
+
+    ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>();
+    ASpacewarEnemyShipActor* Raider = TempWorld->SpawnActor<ASpacewarEnemyShipActor>(FVector(15000.0, 0.0, 0.0), FRotator::ZeroRotator);
+    TestNotNull(TEXT("Spawned ASpacewarShipPawn"), Pawn);
+    TestNotNull(TEXT("Spawned ASpacewarEnemyShipActor"), Raider);
+    if (!Pawn || !Raider)
+    {
+        TempWorld->DestroyWorld(false);
+        return false;
+    }
+
+    // 1. Verify procedural multi-part MV Kestrel-7 & Vespera Raider-4 hulls assembled automatically
+    TestTrue(TEXT("MV Kestrel-7 exterior hull valid"), Pawn->ExteriorHullRefs.IsValidAssembly());
+    TestTrue(TEXT("MV Kestrel-7 built >= 30 sculpted mesh parts"), Pawn->ExteriorHullRefs.TotalMeshCount >= 30);
+    TestFalse(TEXT("MV Kestrel-7 placeholder HullMesh cone hidden"), Pawn->HullMesh->IsVisible());
+    TestTrue(TEXT("Vespera Raider-4 exterior hull valid"), Raider->RaiderHullRefs.IsValidAssembly());
+    TestTrue(TEXT("Vespera Raider-4 built >= 20 sculpted mesh parts"), Raider->RaiderHullRefs.TotalMeshCount >= 20);
+    TestTrue(TEXT("Vespera Raider-4 adopted custom hull visuals"), Raider->IsUsingCustomHullVisuals());
+
+    // 2. Verify dynamic thruster plume scaling & shutdown on zero drive efficiency
+    USpacewarHullAssembler::UpdateKestrel7Thrusters(Pawn->ExteriorHullRefs, 1.0f, 1.0f, false);
+    TestTrue(TEXT("Left plume visible under full thrust"), Pawn->ExteriorHullRefs.LeftPlumeMesh && Pawn->ExteriorHullRefs.LeftPlumeMesh->IsVisible());
+    const float FullThrustScaleZ = Pawn->ExteriorHullRefs.LeftPlumeMesh ? static_cast<float>(Pawn->ExteriorHullRefs.LeftPlumeMesh->GetRelativeScale3D().Z) : 0.0f;
+    USpacewarHullAssembler::UpdateKestrel7Thrusters(Pawn->ExteriorHullRefs, 0.0f, 0.0f, false);
+    TestFalse(TEXT("Left plume hidden when drive efficiency is 0"), Pawn->ExteriorHullRefs.LeftPlumeMesh && Pawn->ExteriorHullRefs.LeftPlumeMesh->IsVisible());
+    TestTrue(TEXT("Full thrust plume Z scale was positive"), FullThrustScaleZ > 0.5f);
+
+    // 3. Verify 1P Cockpit hides exterior, shows interior with 9 ribbed arches + 3 live 3D MFDs
+    Pawn->SetCameraMode(ESpacewarCameraMode::FirstPersonCockpit);
+    TestNotNull(TEXT("1P Cockpit ensured InteriorActor spawned"), Pawn->InteriorActor.Get());
+    if (Pawn->InteriorActor)
+    {
+        TestEqual(TEXT("Interior built 9 ribbed structural bulkhead arches"), Pawn->InteriorActor->GetRibbedArchCount(), 9);
+        TestEqual(TEXT("Interior built 3 live 3D Cockpit MFD displays"), Pawn->InteriorActor->GetCockpitMfdCount(), 3);
+        Pawn->InteriorActor->RefreshCockpitMFDsFromAttachedShip();
+        TestFalse(TEXT("Cockpit MFD 0 (Flight) text populated"), Pawn->InteriorActor->GetCockpitMfdText(0).IsEmpty());
+        TestFalse(TEXT("Cockpit MFD 1 (Systems) text populated"), Pawn->InteriorActor->GetCockpitMfdText(1).IsEmpty());
+        TestFalse(TEXT("Cockpit MFD 2 (Tactical) text populated"), Pawn->InteriorActor->GetCockpitMfdText(2).IsEmpty());
+    }
+
+    // 4. Enter interior, walk to Cargo Bay, and execute [C] Airlock depressurization + re-pressurization cycle
+    Pawn->TogglePilotSeat();
+    ASpacewarInteriorActor* Interior = Pawn->InteriorActor;
+    ASpacewarCrewCharacter* Crew = Pawn->CrewCharacter;
+    TestNotNull(TEXT("Crew character spawned"), Crew);
+    if (Interior && Crew)
+    {
+        TestTrue(TEXT("Move crew to Cargo Bay"), Crew->TeleportToCompartment(ESpacewarCompartment::CargoBay));
+        TestTrue(TEXT("Airlock starts pressurized"), Interior->IsAirlockPressurized());
+
+        // Cycle 1: seal Door 3, depressurize Airlock, activate pressure warning & enforce interlock
+        TestTrue(TEXT("Airlock cycle #1 depressurizes airlock"), Crew->TriggerAirlockCycle());
+        Interior->SyncDoorsFromSimulation(1.0f, true);
+        Interior->UpdateLightingFromShipSystems(0.25f);
+        TestFalse(TEXT("Airlock is now depressurized"), Interior->IsAirlockPressurized());
+        TestFalse(TEXT("Inner airlock bulkhead Door 3 sealed"), Interior->IsDoorOpen(3));
+        TestTrue(TEXT("Airlock pressure warning beacon active"), Interior->IsAirlockPressureWarningActive());
+        TestFalse(TEXT("Pressure interlock blocks un-overridden Door 3 open"), Interior->ToggleDoor(3, false));
+        TestEqual(TEXT("Airlock cycle count incremented to 1"), Interior->GetAirlockCycleCount(), 1);
+
+        // Cycle 2: re-pressurize Airlock and restore safe Door 3 opening
+        TestTrue(TEXT("Airlock cycle #2 re-pressurizes airlock"), Crew->TriggerAirlockCycle());
+        Interior->SyncDoorsFromSimulation(1.0f, true);
+        Interior->UpdateLightingFromShipSystems(0.25f);
+        TestTrue(TEXT("Airlock re-pressurized"), Interior->IsAirlockPressurized());
+        TestFalse(TEXT("Airlock pressure warning cleared"), Interior->IsAirlockPressureWarningActive());
+        TestTrue(TEXT("Door 3 opens cleanly after re-pressurization"), Interior->ToggleDoor(3, false));
+        TestEqual(TEXT("Airlock cycle count incremented to 2"), Interior->GetAirlockCycleCount(), 2);
+    }
+
+    TempWorld->DestroyWorld(false);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarMenuWaypointsAndCockpitHudTest,
+    "Spacewar.UI.MenuWaypointsAndCockpitHUD",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarMenuWaypointsAndCockpitHudTest::RunTest(const FString& Parameters)
+{
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_MenuUI"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (!TempWorld) return false;
+
+    UGameInstance* TempGI = NewObject<UGameInstance>(GetTransientPackage());
+    USpacewarUniverseSubsystem* Univ = NewObject<USpacewarUniverseSubsystem>(TempGI);
+    Univ->GenerateDebugStarSystem();
+
+    ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>();
+    TestNotNull(TEXT("Spawned ASpacewarShipPawn"), Pawn);
+    if (!Pawn)
+    {
+        TempWorld->DestroyWorld(false);
+        return false;
+    }
+
+    // 1. Verify Esc Pause / Scalability Settings Overlay navigation & live callback execution
+    const ESpacewarQualityPreset InitialPreset = USpacewarScalabilityManager::GetActiveQualityPreset();
+    Pawn->TogglePauseMenu();
+    TestTrue(TEXT("Pause menu opened via TogglePauseMenu"), Pawn->IsPauseMenuOpen());
+
+    FSpacewarMenuCallbacks Callbacks = Pawn->BuildMenuCallbacks();
+    bool bSaveCallbackInvoked = false;
+    Callbacks.OnSaveProgress = [&bSaveCallbackInvoked](FString& OutStatus) -> bool
+    {
+        bSaveCallbackInvoked = true;
+        OutStatus = TEXT("SAVED DORVI-293 (TEST)");
+        return true;
+    };
+
+    // Row 2 = Save Progress
+    TestTrue(TEXT("Shortcut 2 triggers Save Progress"),
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(Pawn->GetMutableMenuState(), 2, Callbacks, true));
+    TestTrue(TEXT("Save Progress callback invoked"), bSaveCallbackInvoked);
+
+    // Row 3 = Graphics Preset (cycles High -> Ultra and updates USpacewarScalabilityManager)
+    const int32 PresetBefore = Pawn->GetMenuState().GraphicsPresetIndex;
+    TestTrue(TEXT("Shortcut 3 cycles Graphics Preset"),
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(Pawn->GetMutableMenuState(), 3, Callbacks, true));
+    TestTrue(TEXT("Graphics preset index changed"), Pawn->GetMenuState().GraphicsPresetIndex != PresetBefore);
+    TestEqual(TEXT("ScalabilityManager active preset synced"),
+        static_cast<int32>(USpacewarScalabilityManager::GetActiveQualityPreset()),
+        Pawn->GetMenuState().GraphicsPresetIndex);
+
+    // Row 4 = Chase Distance (1400 -> 2200 cm)
+    TestTrue(TEXT("Shortcut 4 cycles Chase Distance"),
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(Pawn->GetMutableMenuState(), 4, Callbacks, true));
+    TestEqual(TEXT("Chase camera arm updated to 2200 cm"), Pawn->GetChaseCameraDistanceCm(), 2200.0f);
+
+    // Row 5 = 1P FOV (90 -> 105 deg)
+    TestTrue(TEXT("Shortcut 5 cycles 1P FOV"),
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(Pawn->GetMutableMenuState(), 5, Callbacks, true));
+    TestEqual(TEXT("1P cockpit FOV updated to 105 deg"), Pawn->GetFirstPersonFovDeg(), 105.0f);
+
+    // Row 6 = Flight Assist toggle
+    const bool bAssistBefore = Pawn->FlightComponent->IsFlightAssistEnabled();
+    TestTrue(TEXT("Shortcut 6 toggles Flight Assist"),
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(Pawn->GetMutableMenuState(), 6, Callbacks, true));
+    TestTrue(TEXT("Flight Assist toggled on FlightComponent"),
+        Pawn->FlightComponent->IsFlightAssistEnabled() != bAssistBefore);
+
+    // Live perf telemetry & menu hit-test
+    const FSpacewarMenuPerfTelemetry Telemetry = FSpacewarMenuOverlayRenderer::GatherPerfTelemetry(TempWorld, Univ, 1.0f / 60.0f);
+    TestTrue(TEXT("Perf telemetry reports ~60 FPS"), Telemetry.Fps > 55.0f && Telemetry.Fps < 65.0f);
+    TestEqual(TEXT("Perf telemetry reports 8 planets in Dorvi-293"), Telemetry.ActivePlanets, 8);
+    const FBox2D Viewport(FVector2D::ZeroVector, FVector2D(1920.0, 1080.0));
+    TestEqual(TEXT("HitTest outside modal returns INDEX_NONE"),
+        FSpacewarMenuOverlayRenderer::HitTestMenuRow(Viewport, FVector2D(10.0, 10.0)), INDEX_NONE);
+
+    // Row 1 = Resume Flight closes modal
+    TestTrue(TEXT("Shortcut 1 resumes flight"),
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(Pawn->GetMutableMenuState(), 1, Callbacks, true));
+    TestFalse(TEXT("Pause menu closed on Resume"), Pawn->IsPauseMenuOpen());
+
+    USpacewarScalabilityManager::ApplyQualityPreset(InitialPreset, true);
+
+    // 2. Verify Star-System 2.5D Map waypoint catalog, cycling, ETA formatting & zoom/tilt clamping
+    const TArray<FSpacewarSystemWaypointInfo> Waypoints =
+        FSpacewarTacticalHudRenderer::BuildSystemWaypointCatalog(Univ, Pawn, 0.0f);
+    // Dorvi-293 has 8 planets + 1 companion pulsar + 1 Lattice Beacon + 1 primary star = 11 waypoints
+    TestEqual(TEXT("Dorvi-293 waypoint catalog contains 11 navigable targets"), Waypoints.Num(), 11);
+
+    const int32 FirstWp = FSpacewarTacticalHudRenderer::CycleSystemWaypoint(Univ, INDEX_NONE, 1);
+    TestEqual(TEXT("First cycled waypoint index is 0"), FirstWp, 0);
+    FSpacewarSystemWaypointInfo Resolved;
+    TestTrue(TEXT("Resolved waypoint 0"),
+        FSpacewarTacticalHudRenderer::ResolveSelectedWaypoint(Univ, Pawn, FirstWp, Resolved, 0.0f));
+    TestFalse(TEXT("Resolved waypoint name non-empty"), Resolved.Name.IsEmpty());
+    TestEqual(TEXT("FormatEtaSeconds formats 42s cleanly"),
+        FSpacewarTacticalHudRenderer::FormatEtaSeconds(42.0), FString(TEXT("42s")));
+    TestEqual(TEXT("FormatEtaSeconds handles negative ETA"),
+        FSpacewarTacticalHudRenderer::FormatEtaSeconds(-1.0), FString(TEXT("--:--")));
+
+    Pawn->AdjustStarSystemMapZoom(10.0f);
+    TestEqual(TEXT("Star-System Map zoom clamps at 3.0"), Pawn->GetSystemMapViewState().Zoom, 3.0f);
+    Pawn->AdjustStarSystemMapZoom(-10.0f);
+    TestEqual(TEXT("Star-System Map zoom clamps at 0.5"), Pawn->GetSystemMapViewState().Zoom, 0.5f);
+    Pawn->AdjustStarSystemMapTilt(100.0f);
+    TestEqual(TEXT("Star-System Map tilt clamps at 75 deg"), Pawn->GetSystemMapViewState().TiltDeg, 75.0f);
+    Pawn->AdjustStarSystemMapTilt(-100.0f);
+    TestEqual(TEXT("Star-System Map tilt clamps at 25 deg"), Pawn->GetSystemMapViewState().TiltDeg, 25.0f);
 
     TempWorld->DestroyWorld(false);
     return true;

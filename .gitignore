@@ -32,6 +32,7 @@ compile_commands.json
 # CMake / native C++20 builds
 build/
 build-*/
+build_*/
 out/
 CMakeUserPresets.json
 Testing/

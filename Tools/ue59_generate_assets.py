@@ -28,15 +28,25 @@ or via SPACEWAR_* environment variables):
 """
 
 import argparse
+import json
 import math
 import os
+import struct
 import sys
+import time
+import zlib
 
 import unreal
 
 MATERIALS_DIR = "/Game/Spacewar/Materials"
+TEXTURES_DIR = "/Game/Spacewar/Textures"
+AUDIO_DIR = "/Game/Spacewar/Audio"
 MAPS_DIR = "/Game/Spacewar/Maps"
 DORVI293_MAP_PATH = f"{MAPS_DIR}/L_Dorvi293"
+ATMO_LUT_ASSET_NAME = "T_SpacewarAtmoTransmittanceLUT"
+ATMO_LUT_ASSET_PATH = f"{TEXTURES_DIR}/{ATMO_LUT_ASSET_NAME}"
+METASOUND_HUM_ASSET_NAME = "MS_Kestrel7_HullHum"
+METASOUND_HUM_ASSET_PATH = f"{AUDIO_DIR}/{METASOUND_HUM_ASSET_NAME}"
 
 SHADER_STARFIELD = "/Project/SPACEWAR/Private/ProceduralStarfield.usf"
 SHADER_PLANET = "/Project/SPACEWAR/Private/ProceduralPlanetSurface.usf"
@@ -290,7 +300,270 @@ def _finalize_material_with_fallback(mat, fallback_builder) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Material Definitions (6 Canonical SPACEWAR Materials)
+# Precomputed Bruneton-Neyret Transmittance LUT (256x64 Linear RGBA8)
+# ---------------------------------------------------------------------------
+
+def _write_rgba_png(filepath: str, width: int, height: int, rgba_bytes: bytes) -> None:
+    """Writes a standard uncompressed-filtered RGBA8 PNG using only Python stdlib."""
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    raw_rows = bytearray()
+    stride = width * 4
+    for y in range(height):
+        raw_rows.append(0)  # Filter type 0 (None)
+        raw_rows.extend(rgba_bytes[y * stride : (y + 1) * stride])
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    idat = zlib.compress(bytes(raw_rows), level=6)
+    png_data = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", idat)
+        + _chunk(b"IEND", b"")
+    )
+    os.makedirs(os.path.dirname(os.path.abspath(filepath)), exist_ok=True)
+    with open(filepath, "wb") as fh:
+        fh.write(png_data)
+
+
+def _compute_bruneton_transmittance_lut_bytes(width: int = 256, height: int = 64) -> bytes:
+    """
+    Numerically integrates Bruneton-Neyret atmospheric optical depth along rays from
+    altitude r at solar zenith cosine mu_s to the top of atmosphere:
+      - Rayleigh scattering: beta_R = (5.802e-3, 13.558e-3, 33.1e-3) km^-1, H_R = 8.0 km
+      - Mie extinction:      beta_M = 4.44e-3 km^-1, H_M = 1.2 km
+      - Ozone absorption:    beta_O = (0.65e-3, 1.881e-3, 0.085e-3) km^-1, tent around 25 km
+    UV mapping matches SW_ComputeTransmittanceLutUV in Shaders/Private/AtmosphericScattering.usf:
+      - u in [0, 1] -> mu_s = -0.25 + 1.25 * u^2
+      - v in [0, 1] -> h_norm = v^2, r = R_bottom + h_norm * (R_top - R_bottom)
+    """
+    r_bottom = 6360.0
+    r_top = 6420.0
+    atmo_h = r_top - r_bottom
+    h_r = 8.0
+    h_m = 1.2
+    beta_r = (5.802e-3, 13.558e-3, 33.1e-3)
+    beta_m = 4.44e-3
+    beta_o = (0.65e-3, 1.881e-3, 0.085e-3)
+    steps = 48
+
+    out = bytearray(width * height * 4)
+    idx = 0
+    for y in range(height):
+        v = (y + 0.5) / float(height)
+        h_norm = v * v
+        r = r_bottom + h_norm * atmo_h
+
+        for x in range(width):
+            u = (x + 0.5) / float(width)
+            mu = -0.25 + 1.25 * (u * u)
+
+            # Distance to top of atmosphere along ray (r, mu)
+            disc_top = max(0.0, r * r * (mu * mu - 1.0) + r_top * r_top)
+            d_top = max(0.0, -r * mu + math.sqrt(disc_top))
+
+            # Check planet limb occlusion for rays pointing below horizon
+            disc_ground = r * r * (mu * mu - 1.0) + r_bottom * r_bottom
+            hits_ground = (mu < 0.0) and (disc_ground > 0.0)
+
+            if hits_ground or d_top <= 1e-4:
+                # Smooth horizon twilight attenuation rather than hard binary step
+                penumbra = max(0.0, min(1.0, (mu + 0.25) / 0.20))
+                tr = math.exp(-6.0 * (1.0 - penumbra)) * 0.14 * penumbra
+                tg = math.exp(-9.0 * (1.0 - penumbra)) * 0.05 * penumbra
+                tb = math.exp(-14.0 * (1.0 - penumbra)) * 0.015 * penumbra
+                alpha = 0.0
+            else:
+                ds = d_top / float(steps)
+                tau_r = 0.0
+                tau_m = 0.0
+                tau_o = 0.0
+                for s_i in range(steps):
+                    d = (s_i + 0.5) * ds
+                    r_sample = math.sqrt(max(r_bottom * r_bottom, r * r + d * d + 2.0 * r * mu * d))
+                    alt = max(0.0, r_sample - r_bottom)
+                    tau_r += math.exp(-alt / h_r) * ds
+                    tau_m += math.exp(-alt / h_m) * ds
+                    ozone_dens = max(0.0, 1.0 - abs(alt - 25.0) / 15.0)
+                    tau_o += ozone_dens * ds
+
+                ext_r = beta_r[0] * tau_r + beta_m * tau_m + beta_o[0] * tau_o
+                ext_g = beta_r[1] * tau_r + beta_m * tau_m + beta_o[1] * tau_o
+                ext_b = beta_r[2] * tau_r + beta_m * tau_m + beta_o[2] * tau_o
+
+                tr = math.exp(-ext_r)
+                tg = math.exp(-ext_g)
+                tb = math.exp(-ext_b)
+                alpha = max(0.0, min(1.0, 1.0 - math.exp(-(tau_r / 80.0))))
+
+            out[idx] = max(0, min(255, int(round(tr * 255.0))))
+            out[idx + 1] = max(0, min(255, int(round(tg * 255.0))))
+            out[idx + 2] = max(0, min(255, int(round(tb * 255.0))))
+            out[idx + 3] = max(0, min(255, int(round(alpha * 255.0))))
+            idx += 4
+
+    return bytes(out)
+
+
+def generate_bruneton_transmittance_lut():
+    """
+    Generates and imports the 256x64 precomputed Bruneton-Neyret Transmittance LUT
+    as /Game/Spacewar/Textures/T_SpacewarAtmoTransmittanceLUT (linear, clamped, no mips).
+    """
+    if not EAL.does_directory_exist(TEXTURES_DIR):
+        EAL.make_directory(TEXTURES_DIR)
+
+    _log(f"Integrating 256x64 Bruneton-Neyret Transmittance LUT -> {ATMO_LUT_ASSET_PATH}...")
+    rgba_bytes = _compute_bruneton_transmittance_lut_bytes(256, 64)
+
+    project_saved_dir = unreal.Paths.project_saved_dir()
+    temp_png = os.path.abspath(os.path.join(project_saved_dir, "Temp", f"{ATMO_LUT_ASSET_NAME}.png"))
+    _write_rgba_png(temp_png, 256, 64, rgba_bytes)
+
+    import_task = unreal.AssetImportTask()
+    import_task.set_editor_property("filename", temp_png)
+    import_task.set_editor_property("destination_path", TEXTURES_DIR)
+    import_task.set_editor_property("destination_name", ATMO_LUT_ASSET_NAME)
+    import_task.set_editor_property("replace_existing", True)
+    import_task.set_editor_property("replace_existing_settings", True)
+    import_task.set_editor_property("automated", True)
+    import_task.set_editor_property("save", False)
+
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([import_task])
+
+    tex = EAL.load_asset(ATMO_LUT_ASSET_PATH)
+    if tex is None:
+        raise RuntimeError(f"Failed to import Bruneton Transmittance LUT texture at {ATMO_LUT_ASSET_PATH}")
+
+    tex.set_editor_property("srgb", False)
+    tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
+    tex.set_editor_property("address_x", unreal.TextureAddress.TA_CLAMP)
+    tex.set_editor_property("address_y", unreal.TextureAddress.TA_CLAMP)
+    tex.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+    tex.set_editor_property("filter", unreal.TextureFilter.TF_BILINEAR)
+    if hasattr(tex, "post_edit_change"):
+        tex.post_edit_change()
+    EAL.save_loaded_asset(tex, False)
+
+    try:
+        os.remove(temp_png)
+    except OSError:
+        pass
+
+    _log(f"Authored linear 256x64 Bruneton-Neyret Transmittance LUT: {tex.get_path_name()}")
+    return tex
+
+
+# ---------------------------------------------------------------------------
+# MetaSounds Asset Generation (/Game/Spacewar/Audio/MS_Kestrel7_HullHum)
+# ---------------------------------------------------------------------------
+
+def generate_metasound_assets():
+    """
+    Authors /Game/Spacewar/Audio/MS_Kestrel7_HullHum using UE 5.9's native
+    MetaSoundBuilderSubsystem + MetaSoundEditorSubsystem Python bindings when present.
+    Logs clearly if Python MetaSound builder bindings are unavailable (never crashes).
+    """
+    if not (hasattr(unreal, "MetaSoundBuilderSubsystem") and hasattr(unreal, "MetaSoundEditorSubsystem")):
+        _warn("UE 5.9 Python MetaSoundBuilderSubsystem/MetaSoundEditorSubsystem not exposed; skipping MS_Kestrel7_HullHum.")
+        return None
+
+    try:
+        builder_sub = unreal.get_engine_subsystem(unreal.MetaSoundBuilderSubsystem)
+        editor_sub = unreal.get_editor_subsystem(unreal.MetaSoundEditorSubsystem)
+        if builder_sub is None or editor_sub is None:
+            _warn("MetaSound subsystems returned None; skipping MS_Kestrel7_HullHum.")
+            return None
+
+        if not EAL.does_directory_exist(AUDIO_DIR):
+            EAL.make_directory(AUDIO_DIR)
+
+        if EAL.does_asset_exist(METASOUND_HUM_ASSET_PATH):
+            EAL.delete_asset(METASOUND_HUM_ASSET_PATH)
+
+        builder, _on_play_out, _on_finished_in, audio_out_inputs, res = builder_sub.create_source_builder(
+            "MS_Kestrel7_HullHum_Builder",
+            unreal.MetaSoundOutputAudioFormat.MONO,
+            False,
+        )
+        if builder is None or res != unreal.MetaSoundBuilderResult.SUCCEEDED or not audio_out_inputs:
+            _warn(f"MetaSound CreateSourceBuilder did not succeed (res={res}); skipping MS_Kestrel7_HullHum.")
+            return None
+
+        # Expose live float parameters driven by USpacewarAudioComponent::UpdateMetaSoundParameters()
+        lit_f1, float_type = builder_sub.create_float_meta_sound_literal(52.0)
+        lit_f2, _ = builder_sub.create_float_meta_sound_literal(104.0)
+        lit_g1, _ = builder_sub.create_float_meta_sound_literal(0.32)
+        lit_g2, _ = builder_sub.create_float_meta_sound_literal(0.14)
+
+        in_freq1, _ = builder.add_graph_input_node("HullHumFrequency", float_type, lit_f1, False)
+        in_freq2, _ = builder.add_graph_input_node("HarmonicFrequency", float_type, lit_f2, False)
+        in_gain1, _ = builder.add_graph_input_node("HullHumGain", float_type, lit_g1, False)
+        in_gain2, _ = builder.add_graph_input_node("HarmonicGain", float_type, lit_g2, False)
+
+        sine_class = unreal.MetasoundFrontendClassName(namespace="UE", name="Sine", variant="Audio")
+        sine1, res_s1 = builder.add_node_by_class_name(sine_class, 1)
+        sine2, res_s2 = builder.add_node_by_class_name(sine_class, 1)
+
+        if res_s1 == unreal.MetaSoundBuilderResult.SUCCEEDED:
+            sine1_freq_in, _ = builder.find_node_input_by_name(sine1, "Frequency")
+            sine1_audio_out, _ = builder.find_node_output_by_name(sine1, "Audio")
+            builder.connect_nodes(in_freq1, sine1_freq_in)
+
+            mixer_class = unreal.MetasoundFrontendClassName(
+                namespace="AudioMixer", name="Audio Mixer (Mono, 2)", variant=""
+            )
+            mixer, res_mix = builder.add_node_by_class_name(mixer_class, 1)
+
+            if res_mix == unreal.MetaSoundBuilderResult.SUCCEEDED and res_s2 == unreal.MetaSoundBuilderResult.SUCCEEDED:
+                sine2_freq_in, _ = builder.find_node_input_by_name(sine2, "Frequency")
+                sine2_audio_out, _ = builder.find_node_output_by_name(sine2, "Audio")
+                builder.connect_nodes(in_freq2, sine2_freq_in)
+
+                mix_in0, _ = builder.find_node_input_by_name(mixer, "In 0")
+                mix_in1, _ = builder.find_node_input_by_name(mixer, "In 1")
+                mix_g0, res_g0 = builder.find_node_input_by_name(mixer, "Gain 0")
+                mix_g1, res_g1 = builder.find_node_input_by_name(mixer, "Gain 1")
+                mix_out, _ = builder.find_node_output_by_name(mixer, "Out")
+
+                builder.connect_nodes(sine1_audio_out, mix_in0)
+                builder.connect_nodes(sine2_audio_out, mix_in1)
+                if res_g0 == unreal.MetaSoundBuilderResult.SUCCEEDED:
+                    builder.connect_nodes(in_gain1, mix_g0)
+                if res_g1 == unreal.MetaSoundBuilderResult.SUCCEEDED:
+                    builder.connect_nodes(in_gain2, mix_g1)
+                builder.connect_nodes(mix_out, audio_out_inputs[0])
+            else:
+                builder.connect_nodes(sine1_audio_out, audio_out_inputs[0])
+
+        ms_asset, build_res = editor_sub.build_to_asset(
+            builder,
+            "SPACEWAR",
+            METASOUND_HUM_ASSET_NAME,
+            AUDIO_DIR,
+            None,
+        )
+        if build_res != unreal.MetaSoundBuilderResult.SUCCEEDED or ms_asset is None:
+            _warn(f"MetaSoundEditorSubsystem.build_to_asset returned {build_res}; skipping MS_Kestrel7_HullHum.")
+            return None
+
+        loaded_ms = EAL.load_asset(METASOUND_HUM_ASSET_PATH)
+        if loaded_ms is not None:
+            EAL.save_loaded_asset(loaded_ms, False)
+            _log(f"Authored MetaSound Source asset: {loaded_ms.get_path_name()}")
+            return loaded_ms
+
+        _log(f"Authored MetaSound Source asset at {METASOUND_HUM_ASSET_PATH}")
+        return ms_asset
+    except Exception as exc:
+        _warn(f"MetaSound asset generation skipped cleanly ({exc}). USpacewarAudioComponent USynthComponent remains active.")
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Material Definitions (11 Canonical SPACEWAR Materials)
 # ---------------------------------------------------------------------------
 
 def build_m_spacewar_star():
@@ -435,22 +708,77 @@ return surf.Albedo;
     return mat
 
 
-def build_m_spacewar_atmosphere():
+def build_m_spacewar_atmosphere(transmittance_lut=None):
     mat = _get_or_create_material("M_SpacewarAtmosphere")
     mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
     mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
     mat.set_editor_property("two_sided", False)
 
-    wn = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -560, -240)
-    cam_vec = MEL.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS, -560, -130)
-    p_sun = _make_vector_param(mat, "SunDir", (1.0, 0.0, 0.0, 1.0), -560, -20)
-    p_rayleigh = _make_vector_param(mat, "RayleighColor", (0.25, 0.56, 1.0, 1.0), -560, 160)
-    p_optical = _make_scalar_param(mat, "OpticalDepth", 1.45, -560, 340)
-    p_mie = _make_scalar_param(mat, "MieFactor", 0.45, -560, 430)
-    p_intensity = _make_scalar_param(mat, "Intensity", 2.2, -560, 520)
-    c_one = _make_constant(mat, 1.0, -180, 220)
+    if transmittance_lut is None and EAL.does_asset_exist(ATMO_LUT_ASSET_PATH):
+        transmittance_lut = EAL.load_asset(ATMO_LUT_ASSET_PATH)
 
-    hlsl_code = """
+    wn = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -580, -280)
+    cam_vec = MEL.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS, -580, -170)
+    p_sun = _make_vector_param(mat, "SunDir", (1.0, 0.0, 0.0, 1.0), -580, -60)
+    p_rayleigh = _make_vector_param(mat, "RayleighColor", (0.25, 0.56, 1.0, 1.0), -580, 120)
+    p_optical = _make_scalar_param(mat, "OpticalDepth", 1.45, -580, 300)
+    p_mie = _make_scalar_param(mat, "MieFactor", 0.45, -580, 390)
+    p_intensity = _make_scalar_param(mat, "Intensity", 2.2, -580, 480)
+    p_altitude = _make_scalar_param(mat, "NormalizedAltitude", 0.16, -580, 570)
+    c_one = _make_constant(mat, 1.0, -180, 240)
+
+    if transmittance_lut is not None:
+        p_lut = MEL.create_material_expression(
+            mat, unreal.MaterialExpressionTextureObjectParameter, -580, 680
+        )
+        p_lut.set_editor_property("parameter_name", "TransmittanceLUT")
+        p_lut.set_editor_property("group", "Spacewar")
+        p_lut.set_editor_property("texture", transmittance_lut)
+        p_lut.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+
+        hlsl_code = """
+float3 nWorld = normalize(SurfaceNormal + float3(1e-5, 0.0, 0.0));
+float3 vDir = normalize(ViewDir + float3(1e-5, 0.0, 0.0));
+float3 sDir = normalize(SunDir + float3(1e-5, 0.0, 0.0));
+float ndotl = dot(nWorld, sDir);
+float ndotv = saturate(dot(nWorld, vDir));
+float altNorm = saturate(NormalizedAltitude);
+float2 sunUV = SW_ComputeTransmittanceLutUV(ndotl, altNorm);
+float2 viewUV = SW_ComputeTransmittanceLutUV(ndotv, altNorm);
+float3 sunTrans = TransmittanceLUT.SampleLevel(TransmittanceLUTSampler, sunUV, 0.0).rgb;
+float3 viewTrans = TransmittanceLUT.SampleLevel(TransmittanceLUTSampler, viewUV, 0.0).rgb;
+float3 scatter = SW_EvaluateAtmosphereRimWithLUT(
+    nWorld,
+    vDir,
+    sDir,
+    RayleighColor,
+    max(OpticalDepth, 0.0),
+    max(MieFactor, 0.0),
+    sunTrans,
+    viewTrans);
+return scatter * max(Intensity, 0.0);
+""".strip()
+
+        custom = _make_custom_node(
+            mat,
+            description="SW_AtmosphereRimBrunetonLUT",
+            code=hlsl_code,
+            output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+            include_paths=[SHADER_ATMOSPHERE],
+            input_specs=[
+                ("SurfaceNormal", wn, ""),
+                ("ViewDir", cam_vec, ""),
+                ("SunDir", p_sun, "RGB"),
+                ("RayleighColor", p_rayleigh, "RGB"),
+                ("OpticalDepth", p_optical, ""),
+                ("MieFactor", p_mie, ""),
+                ("Intensity", p_intensity, ""),
+                ("NormalizedAltitude", p_altitude, ""),
+                ("TransmittanceLUT", p_lut, ""),
+            ],
+        )
+    else:
+        hlsl_code = """
 float3 nWorld = normalize(SurfaceNormal + float3(1e-5, 0.0, 0.0));
 float3 vDir = normalize(ViewDir + float3(1e-5, 0.0, 0.0));
 float3 sDir = normalize(SunDir + float3(1e-5, 0.0, 0.0));
@@ -464,22 +792,23 @@ float3 scatter = SW_EvaluateAtmosphereRim(
 return scatter * max(Intensity, 0.0);
 """.strip()
 
-    custom = _make_custom_node(
-        mat,
-        description="SW_AtmosphereRim",
-        code=hlsl_code,
-        output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3,
-        include_paths=[SHADER_ATMOSPHERE],
-        input_specs=[
-            ("SurfaceNormal", wn, ""),
-            ("ViewDir", cam_vec, ""),
-            ("SunDir", p_sun, "RGB"),
-            ("RayleighColor", p_rayleigh, "RGB"),
-            ("OpticalDepth", p_optical, ""),
-            ("MieFactor", p_mie, ""),
-            ("Intensity", p_intensity, ""),
-        ],
-    )
+        custom = _make_custom_node(
+            mat,
+            description="SW_AtmosphereRim",
+            code=hlsl_code,
+            output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+            include_paths=[SHADER_ATMOSPHERE],
+            input_specs=[
+                ("SurfaceNormal", wn, ""),
+                ("ViewDir", cam_vec, ""),
+                ("SunDir", p_sun, "RGB"),
+                ("RayleighColor", p_rayleigh, "RGB"),
+                ("OpticalDepth", p_optical, ""),
+                ("MieFactor", p_mie, ""),
+                ("Intensity", p_intensity, ""),
+            ],
+        )
+
     _connect_prop(custom, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     _connect_prop(c_one, "", unreal.MaterialProperty.MP_OPACITY)
 
@@ -1092,13 +1421,13 @@ return canopyGlow;
     return mat
 
 
-def generate_all_materials():
+def generate_all_materials(transmittance_lut=None):
     """Creates and compiles all 11 SPACEWAR materials under /Game/Spacewar/Materials/."""
     _log(f"Authoring procedural DX12/SM6 celestial & PBR interior materials in {MATERIALS_DIR}...")
     materials = {
         "M_SpacewarStar": build_m_spacewar_star(),
         "M_SpacewarPlanet": build_m_spacewar_planet(),
-        "M_SpacewarAtmosphere": build_m_spacewar_atmosphere(),
+        "M_SpacewarAtmosphere": build_m_spacewar_atmosphere(transmittance_lut=transmittance_lut),
         "M_SpacewarBlackHole": build_m_spacewar_black_hole(),
         "M_SpacewarStarfield": build_m_spacewar_starfield(),
         "M_SpacewarRing": build_m_spacewar_ring(),
@@ -1295,7 +1624,8 @@ def capture_scene_to_png(
         comp.set_editor_property("capture_on_movement", False)
         comp.set_editor_property("always_persist_rendering_state", True)
 
-        # Warm-up capture so exposure/taa/lumen state converges cleanly before final frame.
+        # Warm-up captures so exposure/taa/lumen/SDF font textures converge cleanly before final frame.
+        comp.capture_scene()
         comp.capture_scene()
         comp.capture_scene()
         unreal.RenderingLibrary.export_render_target(world, rt, out_dir, out_name)
@@ -2112,25 +2442,773 @@ def capture_sprint2_screenshots(output_dir: str, width: int = 1920, height: int 
 
 
 # ---------------------------------------------------------------------------
+# Part 17 RTX 4050 GPU Frame-Time Benchmark & Sprint 3 Captures (v0.7.0-alpha)
+# ---------------------------------------------------------------------------
+
+SCALABILITY_PRESETS = (
+    {
+        "name": "Low",
+        "tier": 0,
+        "view_distance_scale": 0.55,
+        "starfield_density_scale": 0.45,
+        "volumetric_steps": 8,
+        "planet_detail_tier": 0,
+        "shadow_quality": 0,
+        "post_process_quality": 0,
+        "screen_percentage": 75.0,
+        "lumen_gi": 0,
+    },
+    {
+        "name": "Medium",
+        "tier": 1,
+        "view_distance_scale": 0.80,
+        "starfield_density_scale": 0.75,
+        "volumetric_steps": 14,
+        "planet_detail_tier": 1,
+        "shadow_quality": 1,
+        "post_process_quality": 1,
+        "screen_percentage": 85.0,
+        "lumen_gi": 1,
+    },
+    {
+        "name": "High",
+        "tier": 2,
+        "view_distance_scale": 1.00,
+        "starfield_density_scale": 1.00,
+        "volumetric_steps": 20,
+        "planet_detail_tier": 2,
+        "shadow_quality": 2,
+        "post_process_quality": 2,
+        "screen_percentage": 100.0,
+        "lumen_gi": 1,
+    },
+    {
+        "name": "Ultra",
+        "tier": 3,
+        "view_distance_scale": 1.35,
+        "starfield_density_scale": 1.25,
+        "volumetric_steps": 28,
+        "planet_detail_tier": 3,
+        "shadow_quality": 3,
+        "post_process_quality": 3,
+        "screen_percentage": 100.0,
+        "lumen_gi": 1,
+    },
+)
+
+
+def _apply_scalability_cvars(world, preset: dict) -> None:
+    cmds = (
+        f"sg.ViewDistanceQuality {preset['tier']}",
+        f"sg.ShadowQuality {preset['shadow_quality']}",
+        f"sg.PostProcessQuality {preset['post_process_quality']}",
+        f"sg.EffectsQuality {preset['tier']}",
+        f"sg.AntiAliasingQuality {preset['tier']}",
+        f"r.ViewDistanceScale {preset['view_distance_scale']}",
+        f"r.ScreenPercentage {preset['screen_percentage']}",
+        f"r.DynamicGlobalIlluminationMethod {preset['lumen_gi']}",
+    )
+    for cmd in cmds:
+        unreal.SystemLibrary.execute_console_command(world, cmd)
+
+
+def _spawn_dorvi293_showcase_backdrop(world, mats: dict, meshes: dict, prefix: str = "S3"):
+    """
+    Spawns the shared transient Dorvi-293 orbital backdrop (binary star, Bruneton-LUT
+    ringed ocean planet, volcanic world, layered volumetric nebulae, black hole, and
+    360-star instanced spectral starfield). Returns (spawned_actors, nebula_mids).
+    """
+    sphere = meshes["sphere"]
+    plane = meshes["plane"]
+    m_star = mats.get("M_SpacewarStar")
+    m_planet = mats.get("M_SpacewarPlanet")
+    m_atmo = mats.get("M_SpacewarAtmosphere")
+    m_bh = mats.get("M_SpacewarBlackHole")
+    m_starfield = mats.get("M_SpacewarStarfield")
+    m_ring = mats.get("M_SpacewarRing")
+    m_nebula = mats.get("M_SpacewarNebula")
+
+    spawned = []
+    nebula_mids = []
+
+    # 1. Primary Star Dorvi-293 A + orbital point light
+    star_loc = unreal.Vector(4600.0, -2400.0, 950.0)
+    star_mid = _create_mid(world, m_star)
+    if star_mid:
+        star_mid.set_vector_parameter_value("Color", unreal.LinearColor(1.0, 0.84, 0.56, 1.0))
+        star_mid.set_scalar_parameter_value("EmissiveIntensity", 5.2)
+    spawned.append(
+        _spawn_transient_mesh(
+            sphere, star_mid or m_star, star_loc, unreal.Rotator(0, 0, 0), unreal.Vector(14.5, 14.5, 14.5), f"{prefix}_Dorvi293A"
+        )
+    )
+
+    star_light = _spawn_actor(unreal.PointLight, star_loc, transient=True)
+    if star_light is not None:
+        plc = star_light.point_light_component
+        plc.set_mobility(unreal.ComponentMobility.MOVABLE)
+        plc.set_editor_property("use_inverse_squared_falloff", False)
+        plc.set_editor_property("light_falloff_exponent", 1.15)
+        plc.set_intensity(10.5)
+        plc.set_attenuation_radius(65000.0)
+        plc.set_light_color(unreal.LinearColor(1.0, 0.91, 0.76, 1.0))
+        spawned.append(star_light)
+
+    # 2. Companion Pulsar Dorvi-293 B
+    pulsar_loc = unreal.Vector(6600.0, 3100.0, 1650.0)
+    pulsar_mid = _create_mid(world, m_star)
+    if pulsar_mid:
+        pulsar_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.35, 0.82, 1.0, 1.0))
+        pulsar_mid.set_scalar_parameter_value("EmissiveIntensity", 6.5)
+        pulsar_mid.set_scalar_parameter_value("GranulationScale", 11.0)
+    spawned.append(
+        _spawn_transient_mesh(
+            sphere, pulsar_mid or m_star, pulsar_loc, unreal.Rotator(0, 0, 0), unreal.Vector(4.5, 4.5, 4.5), f"{prefix}_Dorvi293B_Pulsar"
+        )
+    )
+
+    # 3. Layered Volumetric Nebula Pockets
+    neb_configs = (
+        (
+            unreal.Vector(5400.0, 1800.0, 1200.0),
+            unreal.Rotator(14.0, 22.0, -18.0),
+            unreal.Vector(64.0, 48.0, 38.0),
+            (0.10, 0.42, 0.84, 1.0),
+            (0.68, 0.18, 0.36, 1.0),
+            (1.0, 0.64, 0.28, 1.0),
+            (-0.25, -0.88, -0.10, 1.0),
+            1.75,
+            1.85,
+            0.58,
+            7.3,
+            2.15,
+            f"{prefix}_VolumetricNebula_Main",
+        ),
+        (
+            unreal.Vector(3400.0, -3900.0, -850.0),
+            unreal.Rotator(-10.0, 15.0, 32.0),
+            unreal.Vector(44.0, 34.0, 28.0),
+            (0.14, 0.56, 0.68, 1.0),
+            (0.38, 0.18, 0.66, 1.0),
+            (0.45, 0.92, 1.0, 1.0),
+            (0.45, 0.62, 0.64, 1.0),
+            1.45,
+            1.65,
+            0.50,
+            19.8,
+            1.85,
+            f"{prefix}_VolumetricNebula_Secondary",
+        ),
+    )
+    for loc, rot, scl, c1, c2, cf, ld, dens, abs_c, aniso, seed, inten, lbl in neb_configs:
+        n_mid = _create_mid(world, m_nebula)
+        if n_mid:
+            n_mid.set_vector_parameter_value("PrimaryColor", unreal.LinearColor(*c1))
+            n_mid.set_vector_parameter_value("SecondaryColor", unreal.LinearColor(*c2))
+            n_mid.set_vector_parameter_value("FilamentColor", unreal.LinearColor(*cf))
+            n_mid.set_vector_parameter_value("LightDir", unreal.LinearColor(*ld))
+            n_mid.set_scalar_parameter_value("DensityScale", dens)
+            n_mid.set_scalar_parameter_value("AbsorptionCoeff", abs_c)
+            n_mid.set_scalar_parameter_value("AnisotropyG", aniso)
+            n_mid.set_scalar_parameter_value("SeedOffset", seed)
+            n_mid.set_scalar_parameter_value("MaxSteps", 20.0)
+            n_mid.set_scalar_parameter_value("Intensity", inten)
+            nebula_mids.append(n_mid)
+        spawned.append(_spawn_transient_mesh(sphere, n_mid or m_nebula, loc, rot, scl, lbl))
+
+    # 4. Hero Ringed Terrestrial/Ocean Planet + Precomputed Bruneton-LUT Atmosphere + Banded Ring
+    planet_loc = unreal.Vector(0.0, 0.0, 0.0)
+    planet_mid = _create_mid(world, m_planet)
+    if planet_mid:
+        planet_mid.set_vector_parameter_value("PrimaryColor", unreal.LinearColor(0.06, 0.19, 0.44, 1.0))
+        planet_mid.set_vector_parameter_value("SecondaryColor", unreal.LinearColor(0.42, 0.36, 0.24, 1.0))
+        planet_mid.set_scalar_parameter_value("SeedOffset", 14.2)
+        planet_mid.set_scalar_parameter_value("CraterStrength", 0.18)
+        planet_mid.set_scalar_parameter_value("OceanLevel", 0.49)
+        planet_mid.set_scalar_parameter_value("VolcanicEmission", 0.0)
+    spawned.append(
+        _spawn_transient_mesh(
+            sphere, planet_mid or m_planet, planet_loc, unreal.Rotator(12.0, 0.0, 20.0), unreal.Vector(10.5, 10.5, 10.5), f"{prefix}_HeroPlanet"
+        )
+    )
+
+    sd_vec = unreal.Vector(star_loc.x - planet_loc.x, star_loc.y - planet_loc.y, star_loc.z - planet_loc.z)
+    sd_len = max(math.sqrt(sd_vec.x ** 2 + sd_vec.y ** 2 + sd_vec.z ** 2), 1e-4)
+    atmo_mid = _create_mid(world, m_atmo)
+    if atmo_mid:
+        atmo_mid.set_vector_parameter_value(
+            "SunDir", unreal.LinearColor(sd_vec.x / sd_len, sd_vec.y / sd_len, sd_vec.z / sd_len, 1.0)
+        )
+        atmo_mid.set_vector_parameter_value("RayleighColor", unreal.LinearColor(0.24, 0.58, 1.0, 1.0))
+        atmo_mid.set_scalar_parameter_value("OpticalDepth", 2.05)
+        atmo_mid.set_scalar_parameter_value("MieFactor", 0.65)
+        atmo_mid.set_scalar_parameter_value("NormalizedAltitude", 0.15)
+        atmo_mid.set_scalar_parameter_value("Intensity", 2.15)
+    spawned.append(
+        _spawn_transient_mesh(
+            sphere, atmo_mid or m_atmo, planet_loc, unreal.Rotator(0, 0, 0), unreal.Vector(11.15, 11.15, 11.15), f"{prefix}_HeroAtmosphere"
+        )
+    )
+
+    ring_mid = _create_mid(world, m_ring)
+    if ring_mid:
+        ring_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.86, 0.79, 0.68, 1.0))
+        ring_mid.set_scalar_parameter_value("InnerRadiusRatio", 0.46)
+        ring_mid.set_scalar_parameter_value("OuterRadiusRatio", 0.98)
+        ring_mid.set_scalar_parameter_value("OpticalDepth", 0.85)
+        ring_mid.set_scalar_parameter_value("SeedOffset", 4.7)
+    spawned.append(
+        _spawn_transient_mesh(
+            plane, ring_mid or m_ring, planet_loc, unreal.Rotator(22.0, -14.0, 0.0), unreal.Vector(25.5, 25.5, 1.0), f"{prefix}_HeroRing"
+        )
+    )
+
+    # 5. Black Hole Gravitational Anomaly
+    bh_loc = unreal.Vector(2400.0, 2250.0, 960.0)
+    cam_ref = unreal.Vector(-2650.0, -950.0, 720.0)
+    to_cam = unreal.Vector(cam_ref.x - bh_loc.x, cam_ref.y - bh_loc.y, cam_ref.z - bh_loc.z)
+    bh_rot = unreal.MathLibrary.make_rot_from_zy(to_cam, unreal.Vector(0.0, 0.22, 0.975))
+    bh_mid = _create_mid(world, m_bh)
+    if bh_mid:
+        bh_mid.set_scalar_parameter_value("SchwarzschildRadiusUV", 0.085)
+        bh_mid.set_scalar_parameter_value("DiskTiltY", 0.28)
+        bh_mid.set_scalar_parameter_value("Intensity", 2.4)
+    spawned.append(
+        _spawn_transient_mesh(
+            plane, bh_mid or m_bh, bh_loc, bh_rot, unreal.Vector(20.0, 20.0, 20.0), f"{prefix}_BlackHoleAnomaly"
+        )
+    )
+
+    # 6. Multi-Spectral Instanced Starfield Backdrop
+    temps = [32000.0, 18000.0, 9200.0, 6800.0, 5778.0, 4400.0, 3200.0]
+    star_shell_r = 28000.0
+    golden_angle = math.pi * (3.0 - math.sqrt(5.0))
+    num_stars = 360
+    star_sys_cls = getattr(unreal, "SpacewarStarSystemActor", None)
+    if star_sys_cls is not None:
+        starfield_actor = _spawn_actor(star_sys_cls, unreal.Vector(0.0, 0.0, 0.0), transient=True)
+        starfield_actor.set_actor_label(f"{prefix}_InstancedStarfield")
+        starfield_actor.primary_star_mesh.set_visibility(False)
+        starfield_actor.primary_star_light.set_intensity(0.0)
+        ism = starfield_actor.starfield_component
+        ism.set_static_mesh(sphere)
+        ism.set_cast_shadow(False)
+        if m_starfield is not None:
+            ism.set_material(0, m_starfield)
+        for i in range(num_stars):
+            y_n = 1.0 - (2.0 * (i + 0.5) / num_stars)
+            rad_xz = math.sqrt(max(0.0, 1.0 - y_n * y_n))
+            theta = golden_angle * i
+            sx = math.cos(theta) * rad_xz * star_shell_r
+            sy = math.sin(theta) * rad_xz * star_shell_r
+            sz = y_n * star_shell_r
+            scale_s = 0.55 + ((i * 37) % 100) / 100.0 * 1.45
+            idx = ism.add_instance(
+                unreal.Transform(
+                    unreal.Vector(sx, sy, sz),
+                    unreal.Rotator(0.0, 0.0, 0.0),
+                    unreal.Vector(scale_s, scale_s, scale_s),
+                ),
+                True,
+            )
+            r_c, g_c, b_c = _kelvin_to_linear_rgb_py(temps[(i * 5) % len(temps)])
+            rel_mag = 0.55 + ((i * 19) % 100) / 100.0 * 1.75
+            ism.set_custom_data_value(idx, 0, float(r_c), False)
+            ism.set_custom_data_value(idx, 1, float(g_c), False)
+            ism.set_custom_data_value(idx, 2, float(b_c), False)
+            ism.set_custom_data_value(idx, 3, float(rel_mag), i == num_stars - 1)
+        spawned.append(starfield_actor)
+
+    return spawned, nebula_mids
+
+
+def _load_all_showcase_assets():
+    meshes = {
+        "sphere": EAL.load_asset("/Engine/BasicShapes/Sphere"),
+        "cube": EAL.load_asset("/Engine/BasicShapes/Cube"),
+        "cone": EAL.load_asset("/Engine/BasicShapes/Cone"),
+        "cylinder": EAL.load_asset("/Engine/BasicShapes/Cylinder"),
+        "plane": EAL.load_asset("/Engine/BasicShapes/Plane"),
+    }
+    mat_names = (
+        "M_SpacewarStar",
+        "M_SpacewarPlanet",
+        "M_SpacewarAtmosphere",
+        "M_SpacewarBlackHole",
+        "M_SpacewarStarfield",
+        "M_SpacewarRing",
+        "M_SpacewarNebula",
+        "M_SpacewarInteriorHull",
+        "M_SpacewarInteriorDeck",
+        "M_SpacewarInteriorEmissive",
+        "M_SpacewarInteriorGlass",
+    )
+    mats = {}
+    for name in mat_names:
+        asset = EAL.load_asset(f"{MATERIALS_DIR}/{name}")
+        mats[name] = asset
+        if asset is not None:
+            _recompile_material_safe(asset)
+    # Also ensure UE's built-in SDF text render material finishes compiling before GPU capture
+    try:
+        text_mat = EAL.load_asset("/Engine/EngineMaterials/DefaultTextMaterialOpaque")
+        if text_mat is not None:
+            _recompile_material_safe(text_mat)
+    except Exception:
+        pass
+    return mats, meshes
+
+
+def run_rtx4050_scalability_benchmark(
+    output_json_path: str,
+    width: int = 1920,
+    height: int = 1080,
+    frames_per_preset: int = 12,
+    warmup_frames: int = 3,
+):
+    """
+    Executes a real multi-frame DX12 GPU frame-time benchmark across Part 17 scalability
+    presets (Low, Medium, High, Ultra) rendering the live Dorvi-293 orbital scene (stars,
+    Bruneton-LUT ringed planet, layered volumetric nebulae with preset-scaled MaxSteps,
+    black hole, and 360-star instanced starfield) at width x height, exporting JSON telemetry.
+    """
+    world = _get_editor_world()
+    if world is None:
+        raise RuntimeError("No active editor UWorld available for RTX 4050 GPU benchmark.")
+
+    mats, meshes = _load_all_showcase_assets()
+    spawned = []
+    capture_actor = None
+
+    try:
+        spawned, nebula_mids = _spawn_dorvi293_showcase_backdrop(world, mats, meshes, prefix="Bench")
+
+        rt = unreal.RenderingLibrary.create_render_target2d(
+            world,
+            int(width),
+            int(height),
+            unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB,
+            unreal.LinearColor(0.0, 0.0, 0.0, 1.0),
+            False,
+            False,
+        )
+        if rt is None:
+            raise RuntimeError("Failed to allocate RenderTarget2D for RTX 4050 benchmark.")
+
+        base_cam_loc = unreal.Vector(-2400.0, -880.0, 660.0)
+        base_target = unreal.Vector(1100.0, 260.0, 260.0)
+        capture_actor = _spawn_actor(
+            unreal.SceneCapture2D,
+            base_cam_loc,
+            _look_at_rotator(base_cam_loc, base_target),
+            transient=True,
+        )
+        comp = capture_actor.capture_component2d
+        comp.set_editor_property("texture_target", rt)
+        comp.set_editor_property("capture_source", unreal.SceneCaptureSource.SCS_FINAL_COLOR_LDR)
+        comp.set_editor_property("fov_angle", 60.0)
+        comp.set_editor_property("capture_every_frame", False)
+        comp.set_editor_property("capture_on_movement", False)
+        comp.set_editor_property("always_persist_rendering_state", True)
+
+        results = {}
+        for preset in SCALABILITY_PRESETS:
+            _apply_scalability_cvars(world, preset)
+            for n_mid in nebula_mids:
+                n_mid.set_scalar_parameter_value("MaxSteps", float(preset["volumetric_steps"]))
+
+            # Warm-up passes (with GPU fence readback) to stabilize shader caches & exposure state
+            for _ in range(max(1, int(warmup_frames))):
+                comp.capture_scene()
+                if hasattr(unreal.RenderingLibrary, "read_render_target_pixel"):
+                    unreal.RenderingLibrary.read_render_target_pixel(world, rt, 0, 0)
+                elif hasattr(unreal.RenderingLibrary, "read_render_target_raw_pixel"):
+                    unreal.RenderingLibrary.read_render_target_raw_pixel(world, rt, 0, 0)
+
+            frame_times_ms = []
+            for f_idx in range(max(1, int(frames_per_preset))):
+                angle = (f_idx / float(max(1, frames_per_preset))) * 0.22
+                cam_loc = unreal.Vector(
+                    base_cam_loc.x + math.sin(angle) * 180.0,
+                    base_cam_loc.y + math.cos(angle) * 120.0,
+                    base_cam_loc.z + math.sin(angle * 2.0) * 45.0,
+                )
+                capture_actor.set_actor_location_and_rotation(
+                    cam_loc,
+                    _look_at_rotator(cam_loc, base_target),
+                    False,
+                    False,
+                )
+                t0 = time.perf_counter()
+                comp.capture_scene()
+                # Force synchronous DX12 render-thread + GPU command-queue completion via 1x1 pixel readback
+                if hasattr(unreal.RenderingLibrary, "read_render_target_pixel"):
+                    unreal.RenderingLibrary.read_render_target_pixel(world, rt, 0, 0)
+                elif hasattr(unreal.RenderingLibrary, "read_render_target_raw_pixel"):
+                    unreal.RenderingLibrary.read_render_target_raw_pixel(world, rt, 0, 0)
+                t1 = time.perf_counter()
+                frame_times_ms.append((t1 - t0) * 1000.0)
+
+            sorted_ms = sorted(frame_times_ms)
+            avg_ms = sum(frame_times_ms) / float(len(frame_times_ms))
+            min_ms = sorted_ms[0]
+            max_ms = sorted_ms[-1]
+            p95_idx = min(len(sorted_ms) - 1, int(math.ceil(0.95 * len(sorted_ms)) - 1))
+            p95_ms = sorted_ms[p95_idx]
+            avg_fps = 1000.0 / max(avg_ms, 1e-3)
+
+            results[preset["name"]] = {
+                "settings": dict(preset),
+                "frames_measured": len(frame_times_ms),
+                "avg_frame_ms": round(avg_ms, 3),
+                "min_frame_ms": round(min_ms, 3),
+                "max_frame_ms": round(max_ms, 3),
+                "p95_frame_ms": round(p95_ms, 3),
+                "avg_fps": round(avg_fps, 2),
+                "samples_ms": [round(x, 3) for x in frame_times_ms],
+            }
+            _log(
+                f"RTX4050 Benchmark [{preset['name']}]: avg={avg_ms:.2f} ms ({avg_fps:.1f} FPS), "
+                f"min={min_ms:.2f} ms, p95={p95_ms:.2f} ms, max={max_ms:.2f} ms "
+                f"(VolSteps={preset['volumetric_steps']}, ScreenPct={preset['screen_percentage']}%)"
+            )
+
+        # Restore default High preset after benchmark
+        _apply_scalability_cvars(world, SCALABILITY_PRESETS[2])
+
+        payload = {
+            "benchmark": "SPACEWAR_DX12_SceneCapture_ScalabilityProfile",
+            "engine_version": unreal.SystemLibrary.get_engine_version(),
+            "resolution": f"{width}x{height}",
+            "capture_method": "ASceneCapture2D::CaptureScene + GPU-synchronized DX12 ReadRenderTargetPixel fence (SCS_FINAL_COLOR_LDR, RTF_RGBA8_SRGB)",
+            "scene_contents": [
+                "Dorvi-293 A Primary Star (M_SpacewarStar)",
+                "Dorvi-293 B Pulsar (M_SpacewarStar)",
+                "Hero Ringed Ocean Planet (M_SpacewarPlanet + M_SpacewarRing)",
+                "Precomputed 256x64 Bruneton-Neyret Transmittance LUT Atmosphere (M_SpacewarAtmosphere)",
+                "2x Layered Volumetric Nebulae (M_SpacewarNebula, MaxSteps scaled per preset)",
+                "Gravitational Anomaly Black Hole (M_SpacewarBlackHole)",
+                "360-star Multi-Spectral Instanced Starfield (M_SpacewarStarfield)",
+            ],
+            "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "presets": results,
+        }
+
+        out_abs = os.path.abspath(output_json_path)
+        os.makedirs(os.path.dirname(out_abs), exist_ok=True)
+        with open(out_abs, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)
+        _log(f"Exported RTX 4050 GPU benchmark telemetry -> {out_abs}")
+        return out_abs
+    finally:
+        if capture_actor is not None:
+            _destroy_actor(capture_actor)
+        for actor in spawned:
+            _destroy_actor(actor)
+
+
+def _spawn_sculpted_kestrel7_fallback(world, origin: unreal.Vector, yaw_deg: float, mats: dict, meshes: dict):
+    """Fallback multi-part ceramic-titanium sculpted MV Kestrel-7 exterior if C++ hull assembler is absent."""
+    cube = meshes["cube"]
+    cone = meshes["cone"]
+    cylinder = meshes["cylinder"]
+    sphere = meshes["sphere"]
+    m_hull = mats.get("M_SpacewarInteriorHull")
+    m_deck = mats.get("M_SpacewarInteriorDeck")
+    m_emissive = mats.get("M_SpacewarInteriorEmissive")
+    m_glass = mats.get("M_SpacewarInteriorGlass")
+
+    hull_mid = _create_mid(world, m_hull)
+    if hull_mid:
+        hull_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.34, 0.38, 0.44, 1.0))
+        hull_mid.set_scalar_parameter_value("Metallic", 0.38)
+        hull_mid.set_scalar_parameter_value("Roughness", 0.44)
+    dark_mid = _create_mid(world, m_deck)
+    if dark_mid:
+        dark_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.14, 0.17, 0.21, 1.0))
+    plume_mid = _create_mid(world, m_emissive)
+    if plume_mid:
+        plume_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.18, 0.92, 1.0, 1.0))
+        plume_mid.set_scalar_parameter_value("EmissiveIntensity", 14.0)
+    rad_mid = _create_mid(world, m_emissive)
+    if rad_mid:
+        rad_mid.set_vector_parameter_value("Color", unreal.LinearColor(1.0, 0.48, 0.12, 1.0))
+        rad_mid.set_scalar_parameter_value("EmissiveIntensity", 4.5)
+    glass_mid = _create_mid(world, m_glass)
+    if glass_mid:
+        glass_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.08, 0.22, 0.32, 1.0))
+        glass_mid.set_scalar_parameter_value("Opacity", 0.32)
+
+    rad = math.radians(yaw_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+
+    def _local(lx, ly, lz):
+        return unreal.Vector(origin.x + lx * ca - ly * sa, origin.y + lx * sa + ly * ca, origin.z + lz)
+
+    rot_base = unreal.Rotator(0.0, 0.0, yaw_deg)
+    rot_nose = unreal.Rotator(0.0, -90.0, yaw_deg)
+    rot_nacelle = unreal.Rotator(0.0, 90.0, yaw_deg)
+
+    parts = [
+        _spawn_transient_mesh(cube, hull_mid or m_hull, _local(0, 0, 0), rot_base, unreal.Vector(4.6, 1.8, 1.05), "S3_Kestrel_Fuselage"),
+        _spawn_transient_mesh(cone, hull_mid or m_hull, _local(360, 0, -6), rot_nose, unreal.Vector(1.55, 1.0, 2.8), "S3_Kestrel_Nose"),
+        _spawn_transient_mesh(cube, glass_mid or m_glass, _local(220, 0, 56), unreal.Rotator(0, -14, yaw_deg), unreal.Vector(1.45, 0.95, 0.42), "S3_Kestrel_Canopy"),
+        _spawn_transient_mesh(cube, hull_mid or m_hull, _local(-40, -210, -12), unreal.Rotator(-6, 0, yaw_deg - 18), unreal.Vector(2.3, 2.6, 0.16), "S3_Kestrel_WingPort"),
+        _spawn_transient_mesh(cube, hull_mid or m_hull, _local(-40, 210, -12), unreal.Rotator(6, 0, yaw_deg + 18), unreal.Vector(2.3, 2.6, 0.16), "S3_Kestrel_WingStbd"),
+        _spawn_transient_mesh(cube, rad_mid or m_emissive, _local(-85, 0, 88), rot_base, unreal.Vector(2.2, 0.08, 0.72), "S3_Kestrel_DorsalRadiator"),
+        _spawn_transient_mesh(cylinder, dark_mid or m_deck, _local(-255, -130, -6), rot_nacelle, unreal.Vector(0.72, 0.72, 2.1), "S3_Kestrel_NacellePort"),
+        _spawn_transient_mesh(cylinder, dark_mid or m_deck, _local(-255, 130, -6), rot_nacelle, unreal.Vector(0.72, 0.72, 2.1), "S3_Kestrel_NacelleStbd"),
+        _spawn_transient_mesh(cone, plume_mid or m_emissive, _local(-430, -130, -6), unreal.Rotator(0, 90, yaw_deg), unreal.Vector(0.62, 0.62, 2.4), "S3_Kestrel_PlumePort"),
+        _spawn_transient_mesh(cone, plume_mid or m_emissive, _local(-430, 130, -6), unreal.Rotator(0, 90, yaw_deg), unreal.Vector(0.62, 0.62, 2.4), "S3_Kestrel_PlumeStbd"),
+        _spawn_transient_mesh(sphere, plume_mid or m_emissive, _local(-365, -130, -6), rot_base, unreal.Vector(0.55, 0.55, 0.55), "S3_Kestrel_NozzlePort"),
+        _spawn_transient_mesh(sphere, plume_mid or m_emissive, _local(-365, 130, -6), rot_base, unreal.Vector(0.55, 0.55, 0.55), "S3_Kestrel_NozzleStbd"),
+    ]
+    return parts
+
+
+def capture_sprint3_screenshots(output_dir: str, width: int = 1920, height: int = 1080):
+    """
+    Captures live GPU-rendered 1920x1080 RTX 4050 showcase frames for Sprint 3 (v0.7.0-alpha):
+      1. kestrel7_sculpted_orbit.png          — Sculpted MV Kestrel-7 exterior in Dorvi-293 orbit with glowing plumes
+      2. kestrel7_cockpit_1p_mfd.png          — 1P Cockpit view with 3D MFD panels looking out into Dorvi-293
+      3. kestrel7_ribbed_interior_airlock.png — Upgraded ribbed PBR Engineering/Cargo/Airlock interior
+      4. dorvi293_bruneton_planet_horizon.png — Precomputed Bruneton-LUT sunlit planet horizon & twilight limb
+    All preview actors are strictly transient and destroyed before returning so L_Dorvi293.umap stays untouched.
+    """
+    world = _get_editor_world()
+    if world is None:
+        raise RuntimeError("No active editor UWorld available for Sprint 3 screenshot capture.")
+
+    mats, meshes = _load_all_showcase_assets()
+    spawned = []
+    captured_paths = []
+    os.makedirs(os.path.abspath(output_dir), exist_ok=True)
+
+    try:
+        # Force full-resolution textures & SDF text glyphs in headless commandlet captures
+        unreal.SystemLibrary.execute_console_command(world, "r.TextureStreaming 0")
+        spawned, _nebula_mids = _spawn_dorvi293_showcase_backdrop(world, mats, meshes, prefix="S3")
+
+        # -------------------------------------------------------------------
+        # Frame 1: Sculpted MV Kestrel-7 Exterior in Dorvi-293 Orbit
+        # -------------------------------------------------------------------
+        orbit_spawned = []
+        try:
+            ship_origin = unreal.Vector(-1850.0, -620.0, 380.0)
+            ship_yaw = 18.0
+            ship_cls = getattr(unreal, "SpacewarShipPawn", None)
+            used_cpp_sculpt = False
+            if ship_cls is not None:
+                ship_actor = _spawn_actor(ship_cls, ship_origin, unreal.Rotator(0.0, 0.0, ship_yaw), transient=True)
+                if ship_actor is not None:
+                    # Check if C++ sculpted hull assembler built multi-part exterior components
+                    smc_list = ship_actor.get_components_by_class(unreal.StaticMeshComponent)
+                    if len(smc_list) >= 5:
+                        used_cpp_sculpt = True
+                        orbit_spawned.append(ship_actor)
+                    else:
+                        _destroy_actor(ship_actor)
+
+            if not used_cpp_sculpt:
+                orbit_spawned.extend(_spawn_sculpted_kestrel7_fallback(world, ship_origin, ship_yaw, mats, meshes))
+
+            # Subtle warm stellar rim fill so faceted hull ceramic panels read cleanly against space
+            rim_light = _spawn_actor(unreal.PointLight, unreal.Vector(-1220.0, -1180.0, 740.0), transient=True)
+            if rim_light is not None:
+                rlc = rim_light.point_light_component
+                rlc.set_mobility(unreal.ComponentMobility.MOVABLE)
+                rlc.set_editor_property("use_inverse_squared_falloff", False)
+                rlc.set_intensity(3.8)
+                rlc.set_attenuation_radius(4200.0)
+                rlc.set_light_color(unreal.LinearColor(1.0, 0.88, 0.72, 1.0))
+                orbit_spawned.append(rim_light)
+
+            cam_orbit = unreal.Vector(-3180.0, -1480.0, 740.0)
+            cam_orbit_rot = _look_at_rotator(cam_orbit, unreal.Vector(-1460.0, -460.0, 340.0))
+            captured_paths.append(
+                capture_scene_to_png(
+                    world,
+                    cam_orbit,
+                    cam_orbit_rot,
+                    os.path.join(output_dir, "kestrel7_sculpted_orbit.png"),
+                    width=width,
+                    height=height,
+                    fov_deg=50.0,
+                )
+            )
+        finally:
+            for a in orbit_spawned:
+                _destroy_actor(a)
+
+        # -------------------------------------------------------------------
+        # Frame 2: 1P Cockpit View with 3D MFD Panels Looking Out Into Dorvi-293
+        # -------------------------------------------------------------------
+        interior_cls = getattr(unreal, "SpacewarInteriorActor", None)
+        if interior_cls is not None:
+            cockpit_spawned = []
+            try:
+                # Place MV Kestrel-7 interior in live orbital space aimed directly at Dorvi-293 & ringed planet
+                int_orbit_origin = unreal.Vector(-2550.0, -640.0, 410.0)
+                int_orbit_rot = _look_at_rotator(int_orbit_origin, unreal.Vector(450.0, 120.0, 180.0))
+                int_orbit_rot = unreal.Rotator(0.0, 0.0, int_orbit_rot.yaw)
+                interior_orbit = _spawn_actor(interior_cls, int_orbit_origin, int_orbit_rot, transient=True)
+                interior_orbit.set_actor_label("S3_Kestrel7_CockpitOrbit")
+
+                ship_cls = getattr(unreal, "SpacewarShipPawn", None)
+                if ship_cls is not None:
+                    ship_ref = _spawn_actor(ship_cls, unreal.Vector(0.0, 0.0, -32000.0), transient=True)
+                    if ship_ref is not None:
+                        cockpit_spawned.append(ship_ref)
+                        if hasattr(interior_orbit, "bind_ship_components"):
+                            interior_orbit.bind_ship_components(
+                                ship_ref.interior_component,
+                                ship_ref.ship_systems_component,
+                            )
+
+                interior_orbit.build_interior_geometry()
+                if hasattr(interior_orbit, "update_lighting_from_ship_systems"):
+                    interior_orbit.update_lighting_from_ship_systems(0.016)
+                if hasattr(interior_orbit, "update_station_status_visuals"):
+                    interior_orbit.update_station_status_visuals()
+                if hasattr(interior_orbit, "refresh_cockpit_mfds_from_attached_ship"):
+                    interior_orbit.refresh_cockpit_mfds_from_attached_ship()
+                cockpit_spawned.append(interior_orbit)
+
+                # Pilot eye position inside Flight Deck behind the 3 live 3D MFDs looking out the canopy
+                yaw_rad = math.radians(int_orbit_rot.yaw)
+                ca, sa = math.cos(yaw_rad), math.sin(yaw_rad)
+                if hasattr(interior_orbit, "get_pilot_seat_eye_local_location"):
+                    eye_vec = interior_orbit.get_pilot_seat_eye_local_location()
+                    eye_local = (float(eye_vec.x) - 42.0, float(eye_vec.y), float(eye_vec.z) + 12.0)
+                else:
+                    eye_local = (482.0, 0.0, 146.0)
+                look_local = (1180.0, 0.0, 48.0)
+                cam_cockpit = unreal.Vector(
+                    int_orbit_origin.x + eye_local[0] * ca - eye_local[1] * sa,
+                    int_orbit_origin.y + eye_local[0] * sa + eye_local[1] * ca,
+                    int_orbit_origin.z + eye_local[2],
+                )
+                look_cockpit = unreal.Vector(
+                    int_orbit_origin.x + look_local[0] * ca - look_local[1] * sa,
+                    int_orbit_origin.y + look_local[0] * sa + look_local[1] * ca,
+                    int_orbit_origin.z + look_local[2],
+                )
+                captured_paths.append(
+                    capture_scene_to_png(
+                        world,
+                        cam_cockpit,
+                        _look_at_rotator(cam_cockpit, look_cockpit),
+                        os.path.join(output_dir, "kestrel7_cockpit_1p_mfd.png"),
+                        width=width,
+                        height=height,
+                        fov_deg=82.0,
+                    )
+                )
+            finally:
+                for a in cockpit_spawned:
+                    _destroy_actor(a)
+
+            # ---------------------------------------------------------------
+            # Frame 3: Upgraded Ribbed PBR Engineering / Cargo / Airlock Interior
+            # ---------------------------------------------------------------
+            int_iso_spawned = []
+            try:
+                int_origin = unreal.Vector(0.0, 0.0, -25000.0)
+                interior_iso = _spawn_actor(interior_cls, int_origin, transient=True)
+                interior_iso.set_actor_label("S3_Kestrel7_RibbedInterior")
+
+                ship_cls = getattr(unreal, "SpacewarShipPawn", None)
+                if ship_cls is not None:
+                    ship_ref2 = _spawn_actor(ship_cls, unreal.Vector(0.0, 0.0, -32000.0), transient=True)
+                    if ship_ref2 is not None:
+                        int_iso_spawned.append(ship_ref2)
+                        if hasattr(interior_iso, "bind_ship_components"):
+                            interior_iso.bind_ship_components(
+                                ship_ref2.interior_component,
+                                ship_ref2.ship_systems_component,
+                            )
+
+                interior_iso.build_interior_geometry()
+                if hasattr(interior_iso, "update_lighting_from_ship_systems"):
+                    interior_iso.update_lighting_from_ship_systems(0.016)
+                if hasattr(interior_iso, "update_station_status_visuals"):
+                    interior_iso.update_station_status_visuals()
+                int_iso_spawned.append(interior_iso)
+
+                # View from starboard Engineering walkway looking aft past Fusion Core, ribbed arches, Cargo Bay & Airlock hatch
+                cam_int_aft = unreal.Vector(int_origin.x + 215.0, int_origin.y + 124.0, int_origin.z + 156.0)
+                look_int_aft = unreal.Vector(int_origin.x - 720.0, int_origin.y - 10.0, int_origin.z + 122.0)
+                captured_paths.append(
+                    capture_scene_to_png(
+                        world,
+                        cam_int_aft,
+                        _look_at_rotator(cam_int_aft, look_int_aft),
+                        os.path.join(output_dir, "kestrel7_ribbed_interior_airlock.png"),
+                        width=width,
+                        height=height,
+                        fov_deg=72.0,
+                    )
+                )
+            finally:
+                for a in int_iso_spawned:
+                    _destroy_actor(a)
+
+        # -------------------------------------------------------------------
+        # Frame 4: Precomputed Bruneton-LUT Crescent Planet Horizon & Twilight Limb
+        # -------------------------------------------------------------------
+        cam_horizon = unreal.Vector(320.0, 1480.0, 360.0)
+        look_horizon = unreal.Vector(-40.0, 0.0, 15.0)
+        captured_paths.append(
+            capture_scene_to_png(
+                world,
+                cam_horizon,
+                _look_at_rotator(cam_horizon, look_horizon),
+                os.path.join(output_dir, "dorvi293_bruneton_planet_horizon.png"),
+                width=width,
+                height=height,
+                fov_deg=48.0,
+            )
+        )
+    finally:
+        for actor in spawned:
+            _destroy_actor(actor)
+
+    return captured_paths
+
+
+# ---------------------------------------------------------------------------
 # CLI Entry Point
 # ---------------------------------------------------------------------------
 
 def _parse_args(argv):
-    parser = argparse.ArgumentParser(description="Generate SPACEWAR UE 5.9 materials, L_Dorvi293 map, and screenshots.")
+    parser = argparse.ArgumentParser(description="Generate SPACEWAR UE 5.9 materials, LUT, MetaSound, L_Dorvi293 map, benchmark & captures.")
     parser.add_argument("--skip-materials", action="store_true", help="Do not generate/rebuild materials.")
+    parser.add_argument("--skip-lut", action="store_true", help="Do not regenerate T_SpacewarAtmoTransmittanceLUT.")
+    parser.add_argument("--skip-metasound", action="store_true", help="Do not regenerate MS_Kestrel7_HullHum.")
     parser.add_argument("--skip-map", action="store_true", help="Do not regenerate /Game/Spacewar/Maps/L_Dorvi293.")
     parser.add_argument("--capture-dir", default=os.environ.get("SPACEWAR_CAPTURE_DIR", ""), help="Output dir for RTX 4050 PNG captures.")
     parser.add_argument(
         "--capture-mode",
-        choices=("sprint2", "sprint1", "all"),
-        default=os.environ.get("SPACEWAR_CAPTURE_MODE", "sprint2"),
-        help="Which RTX 4050 showcase capture suite to execute when --capture-dir is set (default: sprint2).",
+        choices=("sprint3", "sprint2", "sprint1", "all"),
+        default=os.environ.get("SPACEWAR_CAPTURE_MODE", "sprint3"),
+        help="Which RTX 4050 showcase capture suite to execute when --capture-dir is set (default: sprint3).",
+    )
+    parser.add_argument(
+        "--benchmark-out",
+        default=os.environ.get("SPACEWAR_BENCHMARK_OUT", ""),
+        help="Optional output JSON path for RTX 4050 multi-preset GPU frame-time benchmark (e.g. rtx4050_profile.json).",
+    )
+    parser.add_argument(
+        "--benchmark-frames",
+        type=int,
+        default=int(os.environ.get("SPACEWAR_BENCHMARK_FRAMES", "12")),
+        help="Measured GPU frames per scalability preset (default: 12).",
     )
     parser.add_argument(
         "--capture-only",
         action="store_true",
         default=os.environ.get("SPACEWAR_CAPTURE_ONLY", "0") in ("1", "true", "True"),
-        help="Skip authoring and only capture rendered frames.",
+        help="Skip authoring and only capture rendered frames / run benchmark.",
     )
     parser.add_argument("--res", default=os.environ.get("SPACEWAR_CAPTURE_RES", "1920x1080"), help="Capture resolution WxH.")
     # Ignore any Unreal Engine command-line flags forwarded into sys.argv.
@@ -2142,29 +3220,47 @@ def main(argv=None) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv)
 
     if not args.capture_only:
+        atmo_lut = None
+        if not args.skip_lut:
+            atmo_lut = generate_bruneton_transmittance_lut()
         if not args.skip_materials:
-            generate_all_materials()
+            generate_all_materials(transmittance_lut=atmo_lut)
+        if not args.skip_metasound:
+            generate_metasound_assets()
         if not args.skip_map:
             generate_dorvi293_map()
         save_spacewar_assets()
 
+    try:
+        w_str, h_str = args.res.lower().split("x", 1)
+        width, height = int(w_str), int(h_str)
+    except Exception:
+        width, height = 1920, 1080
+
+    if (args.capture_dir or args.benchmark_out) and args.capture_only and EAL.does_asset_exist(DORVI293_MAP_PATH):
+        level_sub = _get_level_editor_subsystem()
+        if level_sub is not None:
+            level_sub.load_level(DORVI293_MAP_PATH)
+        else:
+            unreal.EditorLevelLibrary.load_level(DORVI293_MAP_PATH)
+
+    if args.benchmark_out:
+        bench_path = run_rtx4050_scalability_benchmark(
+            args.benchmark_out,
+            width=width,
+            height=height,
+            frames_per_preset=args.benchmark_frames,
+        )
+        _log(f"BENCHMARK_READY: {bench_path}")
+
     if args.capture_dir:
-        try:
-            w_str, h_str = args.res.lower().split("x", 1)
-            width, height = int(w_str), int(h_str)
-        except Exception:
-            width, height = 1920, 1080
-        if args.capture_only and EAL.does_asset_exist(DORVI293_MAP_PATH):
-            level_sub = _get_level_editor_subsystem()
-            if level_sub is not None:
-                level_sub.load_level(DORVI293_MAP_PATH)
-            else:
-                unreal.EditorLevelLibrary.load_level(DORVI293_MAP_PATH)
         paths = []
         if args.capture_mode in ("sprint1", "all"):
             paths.extend(capture_dorvi293_screenshots(args.capture_dir, width=width, height=height))
         if args.capture_mode in ("sprint2", "all"):
             paths.extend(capture_sprint2_screenshots(args.capture_dir, width=width, height=height))
+        if args.capture_mode in ("sprint3", "all"):
+            paths.extend(capture_sprint3_screenshots(args.capture_dir, width=width, height=height))
         for p in paths:
             _log(f"SCREENSHOT_READY: {p}")
 

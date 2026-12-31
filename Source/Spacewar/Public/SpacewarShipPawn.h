@@ -6,6 +6,9 @@
 #include "GameFramework/Pawn.h"
 #include "InputActionValue.h"
 #include "SpacewarCore/CoreTypes.h"
+#include "SpacewarHullAssembler.h"
+#include "SpacewarMenuOverlayRenderer.h"
+#include "SpacewarTacticalHudRenderer.h"
 #include "SpacewarShipPawn.generated.h"
 
 class ASpacewarCrewCharacter;
@@ -61,11 +64,47 @@ public:
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Camera")
     ESpacewarCameraMode GetCameraMode() const { return ActiveCameraMode; }
 
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Camera")
+    void SetChaseCameraDistanceCm(float InDistanceCm);
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Camera")
+    float GetChaseCameraDistanceCm() const { return TargetChaseArmLength; }
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Camera")
+    void SetFirstPersonFovDeg(float InFovDeg);
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Camera")
+    float GetFirstPersonFovDeg() const { return FirstPersonFovDeg; }
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Hull")
+    bool EnsureExteriorHullBuilt();
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Hull")
+    void SyncExteriorHullVisibility();
+
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|HUD")
     void ToggleStarSystemMap();
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|HUD")
     bool IsStarSystemMapVisible() const { return bShowStarSystemMap; }
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|HUD")
+    int32 CycleStarSystemWaypoint(int32 Delta = 1);
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|HUD")
+    void AdjustStarSystemMapZoom(float DeltaZoom);
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|HUD")
+    void AdjustStarSystemMapTilt(float DeltaTiltDeg);
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Menu")
+    void TogglePauseMenu();
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Menu")
+    bool IsPauseMenuOpen() const { return MenuState.bMenuOpen; }
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Airlock")
+    bool TriggerAirlockPressurizationCycle();
 
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Transit")
     void ToggleGalaxyMap();
@@ -113,6 +152,15 @@ public:
     bool TriggerQuickRepair();
 
     FSpacewarTacticalHudState BuildTacticalHudState() const;
+    FSpacewarMenuCallbacks BuildMenuCallbacks();
+    const FSpacewarMenuState& GetMenuState() const { return MenuState; }
+    FSpacewarMenuState& GetMutableMenuState() { return MenuState; }
+    const FSpacewarSystemMapViewState& GetSystemMapViewState() const { return SystemMapViewState; }
+    FSpacewarSystemMapViewState& GetMutableSystemMapViewState() { return SystemMapViewState; }
+    float GetSmoothedDeltaTimeSec() const { return SmoothedDeltaTimeSec; }
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Hull")
+    FSpacewarHullVisualRefs ExteriorHullRefs;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Components")
     TObjectPtr<UStaticMeshComponent> HullMesh;
@@ -197,6 +245,7 @@ protected:
 
 private:
     void EnsureRuntimeInputAssets();
+    void SyncCockpitCameraPosition();
     void HandleMoveThrottle(const FInputActionValue& Value);
     void HandleLookTorque(const FInputActionValue& Value);
     void HandleToggleCamera();
@@ -214,14 +263,46 @@ private:
     void HandleSelectCompartment1();
     void HandleSelectCompartment2();
     void HandleSelectCompartment3();
+    void HandleMenuShortcut5();
+    void HandleMenuShortcut6();
+    void HandleTogglePauseMenu();
+    void HandleMenuUp();
+    void HandleMenuDown();
+    void HandleMenuLeft();
+    void HandleMenuRight();
+    void HandleMenuConfirm();
+    void HandleMapZoomIn();
+    void HandleMapZoomOut();
+    void HandleMapTiltUp();
+    void HandleMapTiltDown();
+    void HandleScrollUp();
+    void HandleScrollDown();
+    void HandleCycleAirlock();
     void HandleActOneChoiceTransmit();
     void HandleActOneChoiceEncrypt();
 
     UFUNCTION()
     void HandleCombatHit(const FString& QuadrantName, double Damage);
 
+    UFUNCTION()
+    void HandleCrewReturnedToPilotSeat(ASpacewarCrewCharacter* InCrew, ASpacewarShipPawn* InShip);
+
     UPROPERTY(VisibleAnywhere, Category="SPACEWAR|Camera")
     ESpacewarCameraMode ActiveCameraMode = ESpacewarCameraMode::ThirdPersonExternal;
+
+    UPROPERTY(EditAnywhere, Category="SPACEWAR|Camera", meta=(ClampMin="600.0", ClampMax="2600.0"))
+    float TargetChaseArmLength = 1400.0f;
+
+    float CurrentChaseArmLength = 1400.0f;
+
+    UPROPERTY(EditAnywhere, Category="SPACEWAR|Camera", meta=(ClampMin="65.0", ClampMax="120.0"))
+    float FirstPersonFovDeg = 90.0f;
+
+    FVector LastLinearThrottle = FVector::ZeroVector;
+    float SmoothedDeltaTimeSec = 1.0f / 60.0f;
+
+    FSpacewarMenuState MenuState{};
+    FSpacewarSystemMapViewState SystemMapViewState{};
 
     UPROPERTY(VisibleAnywhere, Category="SPACEWAR|HUD")
     bool bShowStarSystemMap = false;

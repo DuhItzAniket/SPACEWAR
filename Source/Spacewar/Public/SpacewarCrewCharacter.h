@@ -120,6 +120,10 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Crew")
     bool ToggleNearestBulkheadDoor(bool bOverridePressureSafety = false);
 
+    // [C] Cycles Ventral Airlock depressurization/re-pressurization when in CargoBay or Airlock.
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Airlock")
+    bool TriggerAirlockCycle();
+
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Crew")
     bool InteractWithDoor(int32 DoorId, bool bOverridePressureSafety = false);
 
@@ -205,6 +209,9 @@ public:
     TObjectPtr<UInputAction> ToggleDoorAction;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="SPACEWAR|Input")
+    TObjectPtr<UInputAction> CycleAirlockAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="SPACEWAR|Input")
     TObjectPtr<UInputAction> ReturnToSeatAction;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="SPACEWAR|Input")
@@ -253,6 +260,7 @@ private:
     void HandleIsolate();
     void HandleRepair();
     void HandleToggleNearestDoor();
+    void HandleCycleAirlock();
     void HandleReturnToSeat();
     void HandleToggleHelmetLight();
     void HandleSelectCompartment0();

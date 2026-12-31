@@ -9,6 +9,7 @@
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UObject;
+class UTexture2D;
 
 /**
  * Canonical procedural material slots generated under /Game/Spacewar/Materials/.
@@ -63,6 +64,8 @@ public:
         TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorEmissive.M_SpacewarInteriorEmissive");
     static constexpr const TCHAR* InteriorGlassMaterialPath =
         TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorGlass.M_SpacewarInteriorGlass");
+    static constexpr const TCHAR* AtmoTransmittanceLutPath =
+        TEXT("/Game/Spacewar/Textures/T_SpacewarAtmoTransmittanceLUT.T_SpacewarAtmoTransmittanceLUT");
     static constexpr const TCHAR* FallbackBasicMaterialPath =
         TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
 
@@ -113,4 +116,12 @@ public:
 
     UFUNCTION(BlueprintCallable, Category = "SPACEWAR|Rendering")
     static UMaterialInterface* LoadInteriorGlassMaterial(bool bAllowFallback = true);
+
+    /** Returns true if the precomputed 256x64 Bruneton-Neyret Transmittance LUT asset exists. */
+    UFUNCTION(BlueprintPure, Category = "SPACEWAR|Rendering")
+    static bool DoesAtmoTransmittanceLutExist();
+
+    /** Loads /Game/Spacewar/Textures/T_SpacewarAtmoTransmittanceLUT safely (returns nullptr if absent). */
+    UFUNCTION(BlueprintCallable, Category = "SPACEWAR|Rendering")
+    static UTexture2D* LoadAtmoTransmittanceLut();
 };

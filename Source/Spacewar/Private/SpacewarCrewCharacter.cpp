@@ -138,6 +138,11 @@ void ASpacewarCrewCharacter::EnsureRuntimeInputAssets()
         ToggleDoorAction = NewObject<UInputAction>(this, TEXT("IA_SpacewarCrewToggleDoor"));
         ToggleDoorAction->ValueType = EInputActionValueType::Boolean;
     }
+    if (!CycleAirlockAction)
+    {
+        CycleAirlockAction = NewObject<UInputAction>(this, TEXT("IA_SpacewarCrewCycleAirlock"));
+        CycleAirlockAction->ValueType = EInputActionValueType::Boolean;
+    }
     if (!ReturnToSeatAction)
     {
         ReturnToSeatAction = NewObject<UInputAction>(this, TEXT("IA_SpacewarCrewReturnToSeat"));
@@ -175,12 +180,13 @@ void ASpacewarCrewCharacter::EnsureRuntimeInputAssets()
         }
 
         // Mouse look & explicit physical maintenance controls:
-        // [E] Diagnose/Interact/Sit | [I] Toggle Isolation | [R] Repair | [T] Toggle Door | [F] Pilot Seat | [L] Helmet Light
+        // [E] Diagnose/Interact/Sit | [I] Toggle Isolation | [R] Repair | [T] Toggle Door | [C] Airlock Cycle | [F] Pilot Seat | [L] Helmet Light
         RuntimeCrewMappingContext->MapKey(LookAction, EKeys::Mouse2D);
         RuntimeCrewMappingContext->MapKey(InteractAction, EKeys::E);
         RuntimeCrewMappingContext->MapKey(IsolateAction, EKeys::I);
         RuntimeCrewMappingContext->MapKey(RepairAction, EKeys::R);
         RuntimeCrewMappingContext->MapKey(ToggleDoorAction, EKeys::T);
+        RuntimeCrewMappingContext->MapKey(CycleAirlockAction, EKeys::C);
         RuntimeCrewMappingContext->MapKey(ReturnToSeatAction, EKeys::F);
         RuntimeCrewMappingContext->MapKey(HelmetLightAction, EKeys::L);
     }
@@ -248,6 +254,10 @@ void ASpacewarCrewCharacter::SetupPlayerInputComponent(UInputComponent* PlayerIn
         if (ToggleDoorAction)
         {
             EIC->BindAction(ToggleDoorAction, ETriggerEvent::Started, this, &ASpacewarCrewCharacter::HandleToggleNearestDoor);
+        }
+        if (CycleAirlockAction)
+        {
+            EIC->BindAction(CycleAirlockAction, ETriggerEvent::Started, this, &ASpacewarCrewCharacter::HandleCycleAirlock);
         }
         if (ReturnToSeatAction)
         {
@@ -748,6 +758,15 @@ FString ASpacewarCrewCharacter::GetFocusedStationStatusText() const
         if (FocusedTarget.TargetType == ESpacewarInteractTargetType::BulkheadDoor)
         {
             const bool bOpen = Interior->IsDoorOpen(FocusedTarget.TargetId);
+            if (FocusedTarget.TargetId == 3)
+            {
+                return FString::Printf(
+                    TEXT("%s [%s | %s] | [E]/[T] %s DOOR  [C] CYCLE AIRLOCK"),
+                    *FocusedTarget.DisplayName.ToUpper(),
+                    bOpen ? TEXT("OPEN") : TEXT("SEALED"),
+                    Interior->IsAirlockPressurized() ? TEXT("101 kPa") : TEXT("VACUUM"),
+                    bOpen ? TEXT("CLOSE") : TEXT("OPEN"));
+            }
             return FString::Printf(
                 TEXT("%s [%s] | [E]/[T] %s DOOR"),
                 *FocusedTarget.DisplayName.ToUpper(),
@@ -923,6 +942,40 @@ bool ASpacewarCrewCharacter::ToggleNearestBulkheadDoor(bool bOverridePressureSaf
     }
 
     return InteractWithDoor(DoorId, bOverridePressureSafety);
+}
+
+bool ASpacewarCrewCharacter::TriggerAirlockCycle()
+{
+    ASpacewarShipPawn* Ship = OwningShip.Get();
+    ASpacewarInteriorActor* Interior = InteriorActor.Get();
+    if (!Ship || !Ship->InteriorComponent || !Interior)
+    {
+        return false;
+    }
+
+    SyncCompartmentWithSimulation();
+    const ESpacewarCompartment CurrentComp = GetCurrentCompartment();
+    if (CurrentComp != ESpacewarCompartment::CargoBay && CurrentComp != ESpacewarCompartment::Airlock)
+    {
+        LastInteractionStatus = TEXT("Move to Cargo Bay or Ventral Airlock to cycle airlock pressurization");
+        return false;
+    }
+
+    const bool bCycled = Interior->CycleAirlockPressurization(Ship->InteriorComponent);
+    if (bCycled)
+    {
+        LastInteractionStatus = Interior->IsAirlockPressurized()
+            ? TEXT("Airlock RE-PRESSURIZED (101 kPa) — inner hatch safety interlock cleared")
+            : TEXT("Airlock DEPRESSURIZED (VACUUM) — inner hatch sealed by pressure safety interlock");
+    }
+    else
+    {
+        LastInteractionStatus = TEXT("Unable to cycle Ventral Airlock pressurization");
+    }
+
+    RefreshFocusedInteractable();
+    OnInteractionExecuted.Broadcast(FocusedTarget, LastInteractionStatus);
+    return bCycled;
 }
 
 bool ASpacewarCrewCharacter::InteractWithDoor(int32 DoorId, bool bOverridePressureSafety)
@@ -1210,6 +1263,11 @@ void ASpacewarCrewCharacter::HandleRepair()
 void ASpacewarCrewCharacter::HandleToggleNearestDoor()
 {
     ToggleNearestBulkheadDoor(false);
+}
+
+void ASpacewarCrewCharacter::HandleCycleAirlock()
+{
+    TriggerAirlockCycle();
 }
 
 void ASpacewarCrewCharacter::HandleReturnToSeat()

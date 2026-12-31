@@ -3,6 +3,7 @@
 #include "SpacewarEnemyShipActor.h"
 
 #include "Components/PointLightComponent.h"
+#include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/StaticMesh.h"
@@ -23,28 +24,34 @@ ASpacewarEnemyShipActor::ASpacewarEnemyShipActor()
 {
     PrimaryActorTick.bCanEverTick = true;
 
+    // Unscaled root allows sculpted multi-part hulls (USpacewarHullAssembler::BuildVesperaRaiderExterior)
+    // to attach cleanly at 1:1 physical proportions without inheriting placeholder cone scaling.
+    HullRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HullRoot"));
+    SetRootComponent(HullRoot);
+
     HullMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("HullMesh"));
-    SetRootComponent(HullMesh);
+    HullMesh->SetupAttachment(HullRoot);
     HullMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 
     ShieldShellMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ShieldShellMesh"));
-    ShieldShellMesh->SetupAttachment(HullMesh);
+    ShieldShellMesh->SetupAttachment(HullRoot);
     ShieldShellMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     ShieldShellMesh->SetCastShadow(false);
     ShieldShellMesh->bReceivesDecals = false;
-    ShieldShellMesh->SetRelativeScale3D(FVector(1.55f, 2.2f, 2.6f));
+    ShieldShellMesh->SetRelativeScale3D(FVector(5.2f, 4.0f, 2.8f));
     ShieldShellMesh->SetVisibility(false);
+    ActiveShieldShellMesh = ShieldShellMesh;
 
     ThrusterGlowMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ThrusterGlowMesh"));
-    ThrusterGlowMesh->SetupAttachment(HullMesh);
+    ThrusterGlowMesh->SetupAttachment(HullRoot);
     ThrusterGlowMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     ThrusterGlowMesh->SetCastShadow(false);
     ThrusterGlowMesh->bReceivesDecals = false;
-    ThrusterGlowMesh->SetRelativeLocation(FVector(-62.0f, 0.0f, 0.0f));
-    ThrusterGlowMesh->SetRelativeScale3D(FVector(0.35f, 0.32f, 0.32f));
+    ThrusterGlowMesh->SetRelativeLocation(FVector(-160.0f, 0.0f, 0.0f));
+    ThrusterGlowMesh->SetRelativeScale3D(FVector(0.9f, 0.42f, 0.42f));
 
     ShieldHitLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("ShieldHitLight"));
-    ShieldHitLight->SetupAttachment(HullMesh);
+    ShieldHitLight->SetupAttachment(HullRoot);
     ShieldHitLight->SetCastShadows(false);
     ShieldHitLight->SetAttenuationRadius(3200.0f);
     ShieldHitLight->SetIntensity(0.0f);
@@ -75,19 +82,135 @@ ASpacewarEnemyShipActor::ASpacewarEnemyShipActor()
     SpacewarCore::CombatSimulator::EquipDefaultRaiderWeapons(Vessel);
 }
 
+void ASpacewarEnemyShipActor::OnConstruction(const FTransform& Transform)
+{
+    Super::OnConstruction(Transform);
+    EnsureSculptedRaiderHullBuilt();
+}
+
+void ASpacewarEnemyShipActor::PostInitializeComponents()
+{
+    Super::PostInitializeComponents();
+    EnsureSculptedRaiderHullBuilt();
+}
+
 void ASpacewarEnemyShipActor::BeginPlay()
 {
     Super::BeginPlay();
 
+    EnsureSculptedRaiderHullBuilt();
     EnsureVisualMaterials();
     SyncVesselTransformFromActorIfNeeded();
     UpdateVisualDamageAndPulse(0.0f);
+}
+
+bool ASpacewarEnemyShipActor::EnsureSculptedRaiderHullBuilt()
+{
+    if (HasAnyFlags(RF_ClassDefaultObject))
+    {
+        return false;
+    }
+    if (RaiderHullRefs.IsValidAssembly())
+    {
+        return true;
+    }
+    if (!HullRoot)
+    {
+        return false;
+    }
+
+    if (!USpacewarHullAssembler::BuildVesperaRaiderExterior(this, HullRoot, RaiderHullRefs))
+    {
+        return false;
+    }
+
+    TArray<UMaterialInstanceDynamic*> RawArmorMIDs;
+    RawArmorMIDs.Reserve(RaiderHullRefs.HullArmorMIDs.Num());
+    for (const TObjectPtr<UMaterialInstanceDynamic>& MID : RaiderHullRefs.HullArmorMIDs)
+    {
+        if (MID)
+        {
+            RawArmorMIDs.Add(MID.Get());
+        }
+    }
+
+    TArray<UStaticMeshComponent*> Plumes;
+    if (RaiderHullRefs.LeftPlumeMesh)
+    {
+        Plumes.Add(RaiderHullRefs.LeftPlumeMesh.Get());
+    }
+    if (RaiderHullRefs.RightPlumeMesh)
+    {
+        Plumes.Add(RaiderHullRefs.RightPlumeMesh.Get());
+    }
+
+    AdoptCustomHullVisuals(RawArmorMIDs, Plumes, RaiderHullRefs.ShieldShellMesh.Get());
+    return true;
 }
 
 void ASpacewarEnemyShipActor::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
     StepCombatAI(DeltaTime, nullptr);
+}
+
+void ASpacewarEnemyShipActor::AdoptCustomHullVisuals(
+    const TArray<UMaterialInstanceDynamic*>& InHullMaterials,
+    const TArray<UStaticMeshComponent*>& InThrusterPlumeMeshes,
+    UStaticMeshComponent* InOverrideShieldShell)
+{
+    bUsingCustomHullVisuals = true;
+
+    // Hide the placeholder cone and single fallback thruster sphere without destroying
+    // components (preserves reflection/property references and shield/light subobjects).
+    if (HullMesh)
+    {
+        HullMesh->SetVisibility(false, false);
+        HullMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    }
+    if (ThrusterGlowMesh)
+    {
+        ThrusterGlowMesh->SetVisibility(false, false);
+    }
+
+    CustomHullMIDs.Reset();
+    for (UMaterialInstanceDynamic* MID : InHullMaterials)
+    {
+        if (MID)
+        {
+            CustomHullMIDs.Add(MID);
+        }
+    }
+
+    CustomThrusterPlumeMeshes.Reset();
+    for (UStaticMeshComponent* Plume : InThrusterPlumeMeshes)
+    {
+        if (Plume)
+        {
+            CustomThrusterPlumeMeshes.Add(Plume);
+        }
+    }
+
+    if (InOverrideShieldShell)
+    {
+        if (ShieldShellMesh && ShieldShellMesh != InOverrideShieldShell)
+        {
+            ShieldShellMesh->SetVisibility(false, false);
+        }
+        ActiveShieldShellMesh = InOverrideShieldShell;
+        ActiveShieldShellMesh->SetVisibility(false, false);
+        EnsureVisualMaterials();
+        if (ShieldMID)
+        {
+            ActiveShieldShellMesh->SetMaterial(0, ShieldMID);
+        }
+    }
+    else
+    {
+        ActiveShieldShellMesh = ShieldShellMesh;
+    }
+
+    UpdateVisualDamageAndPulse(0.0f);
 }
 
 bool ASpacewarEnemyShipActor::StepCombatAI(float DeltaTime, ASpacewarShipPawn* TargetShip)
@@ -394,7 +517,7 @@ void ASpacewarEnemyShipActor::SyncVesselTransformFromActorIfNeeded()
 
 void ASpacewarEnemyShipActor::EnsureVisualMaterials()
 {
-    if (!HullMID && HullMesh)
+    if (!bUsingCustomHullVisuals && !HullMID && HullMesh)
     {
         if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
         {
@@ -407,7 +530,8 @@ void ASpacewarEnemyShipActor::EnsureVisualMaterials()
         }
     }
 
-    if (!ShieldMID && ShieldShellMesh)
+    UStaticMeshComponent* TargetShieldMesh = ActiveShieldShellMesh ? ActiveShieldShellMesh.Get() : ShieldShellMesh.Get();
+    if (!ShieldMID && TargetShieldMesh)
     {
         ShieldMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(
             this,
@@ -416,11 +540,11 @@ void ASpacewarEnemyShipActor::EnsureVisualMaterials()
             bShieldUsesFallbackMat);
         if (ShieldMID)
         {
-            ShieldShellMesh->SetMaterial(0, ShieldMID);
+            TargetShieldMesh->SetMaterial(0, ShieldMID);
         }
     }
 
-    if (!ThrusterMID && ThrusterGlowMesh)
+    if (!bUsingCustomHullVisuals && !ThrusterMID && ThrusterGlowMesh)
     {
         ThrusterMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(
             this,
@@ -456,40 +580,75 @@ void ASpacewarEnemyShipActor::UpdateVisualDamageAndPulse(float DeltaTime)
     const double HullPct = GetHullIntegrity();
     const double AvgShield = GetAverageShieldCharge();
 
-    // 1. Update hull tint based on operational status & hull integrity.
-    if (HullMID)
+    // 1. Update hull tint based on operational status & hull integrity (placeholder or custom sculpted MIDs).
+    FLinearColor HullColor(0.85f, 0.16f, 0.14f, 1.0f);
+    if (Vessel.status == SpacewarCore::VesselStatus::Destroyed)
     {
-        FLinearColor HullColor(0.85f, 0.16f, 0.14f, 1.0f);
-        if (Vessel.status == SpacewarCore::VesselStatus::Destroyed)
+        HullColor = FLinearColor(0.07f, 0.07f, 0.08f, 1.0f);
+    }
+    else if (Vessel.status == SpacewarCore::VesselStatus::Incapacitated)
+    {
+        const float Flicker = 0.75f + 0.25f * FMath::Sin(VisualElapsedSec * 14.0f);
+        HullColor = FLinearColor(0.32f * Flicker, 0.12f * Flicker, 0.08f, 1.0f);
+    }
+    else
+    {
+        const float DamageDarken = static_cast<float>(FMath::Clamp(0.45 + 0.55 * HullPct, 0.45, 1.0));
+        HullColor = FLinearColor(0.85f * DamageDarken, 0.16f * DamageDarken, 0.14f * DamageDarken, 1.0f);
+    }
+
+    if (bUsingCustomHullVisuals)
+    {
+        if (Vessel.status != SpacewarCore::VesselStatus::Active || HullPct < 0.99)
         {
-            HullColor = FLinearColor(0.07f, 0.07f, 0.08f, 1.0f);
+            for (UMaterialInstanceDynamic* CustomMID : CustomHullMIDs)
+            {
+                if (CustomMID)
+                {
+                    CustomMID->SetVectorParameterValue(TEXT("Color"), HullColor);
+                }
+            }
         }
-        else if (Vessel.status == SpacewarCore::VesselStatus::Incapacitated)
-        {
-            const float Flicker = 0.75f + 0.25f * FMath::Sin(VisualElapsedSec * 14.0f);
-            HullColor = FLinearColor(0.32f * Flicker, 0.12f * Flicker, 0.08f, 1.0f);
-        }
-        else
-        {
-            const float DamageDarken = static_cast<float>(FMath::Clamp(0.45 + 0.55 * HullPct, 0.45, 1.0));
-            HullColor = FLinearColor(0.85f * DamageDarken, 0.16f * DamageDarken, 0.14f * DamageDarken, 1.0f);
-        }
+    }
+    else if (HullMID)
+    {
         HullMID->SetVectorParameterValue(TEXT("Color"), HullColor);
     }
 
     // 2. Update thruster engine glow visibility (active only while operational).
-    if (ThrusterGlowMesh)
+    const bool bDriveOnline = (Vessel.status == SpacewarCore::VesselStatus::Active) &&
+                              (Vessel.systems.GetMainDriveEfficiency() > 0.05);
+    if (bUsingCustomHullVisuals)
     {
-        const bool bDriveOnline = (Vessel.status == SpacewarCore::VesselStatus::Active) &&
-                                  (Vessel.systems.GetMainDriveEfficiency() > 0.05);
+        for (UStaticMeshComponent* Plume : CustomThrusterPlumeMeshes)
+        {
+            if (Plume)
+            {
+                Plume->SetVisibility(bDriveOnline, false);
+            }
+        }
+        if (RaiderHullRefs.IsValidAssembly())
+        {
+            USpacewarHullAssembler::UpdateVesperaRaiderVisuals(
+                RaiderHullRefs,
+                static_cast<float>(Vessel.systems.GetMainDriveEfficiency()),
+                static_cast<float>(HullPct),
+                Vessel.status == SpacewarCore::VesselStatus::Incapacitated,
+                Vessel.status == SpacewarCore::VesselStatus::Destroyed,
+                VisualElapsedSec);
+        }
+    }
+    else if (ThrusterGlowMesh)
+    {
         ThrusterGlowMesh->SetVisibility(bDriveOnline);
     }
 
     // 3. Update shield-hit emissive bubble pulse & dynamic flash light.
-    if (ShieldShellMesh)
+    UStaticMeshComponent* TargetShieldMesh = ActiveShieldShellMesh ? ActiveShieldShellMesh.Get() : ShieldShellMesh.Get();
+    if (TargetShieldMesh)
     {
         const bool bShowShieldPulse = (PulseAlpha > 0.01f) && (Vessel.status != SpacewarCore::VesselStatus::Destroyed);
-        ShieldShellMesh->SetVisibility(bShowShieldPulse);
+        TargetShieldMesh->SetVisibility(bShowShieldPulse);
 
         if (bShowShieldPulse && ShieldMID)
         {
@@ -533,7 +692,6 @@ void ASpacewarEnemyShipActor::UpdateVisualDamageAndPulse(float DeltaTime)
         }
         else if (Vessel.status == SpacewarCore::VesselStatus::Incapacitated)
         {
-            // Amber distress / arc flicker on incapacitated hull
             const float Arc = (FMath::Sin(VisualElapsedSec * 19.0f) > 0.55f) ? 1.0f : 0.15f;
             ShieldHitLight->SetLightColor(FLinearColor(1.0f, 0.45f, 0.12f));
             ShieldHitLight->SetIntensity(Arc * 3500.0f);

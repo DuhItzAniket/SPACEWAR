@@ -6,6 +6,8 @@
 #include "Components/SynthComponent.h"
 #include "SpacewarAudioComponent.generated.h"
 
+class UAudioComponent;
+class USoundBase;
 class USpacewarFlightComponent;
 class USpacewarShipSystemsComponent;
 struct FSpacewarAudioSynthState;
@@ -60,6 +62,12 @@ struct SPACEWAR_API FSpacewarAudioTelemetrySnapshot
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "SPACEWAR|Audio")
     int32 ShieldImpactTriggerCount = 0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "SPACEWAR|Audio")
+    bool bMetaSoundAssetLoaded = false;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "SPACEWAR|Audio")
+    bool bMetaSoundLayerActive = false;
 };
 
 /**
@@ -86,10 +94,21 @@ class SPACEWAR_API USpacewarAudioComponent : public USynthComponent
     GENERATED_BODY()
 
 public:
+    static constexpr const TCHAR* MetaSoundHullHumPath =
+        TEXT("/Game/Spacewar/Audio/MS_Kestrel7_HullHum.MS_Kestrel7_HullHum");
+
     USpacewarAudioComponent(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+    // Safely checks & loads /Game/Spacewar/Audio/MS_Kestrel7_HullHum if authored (zero linker warnings if absent).
+    UFUNCTION(BlueprintCallable, Category = "SPACEWAR|Audio")
+    bool EnsureMetaSoundAssetLoaded();
+
+    UFUNCTION(BlueprintPure, Category = "SPACEWAR|Audio")
+    bool IsMetaSoundAssetLoaded() const { return bMetaSoundAssetLoaded; }
 
     // Updates all audio synthesis parameters from live flight & ship-systems components.
     UFUNCTION(BlueprintCallable, Category = "SPACEWAR|Audio")
@@ -158,14 +177,27 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SPACEWAR|Audio", meta = (ClampMin = "0.0", ClampMax = "1.0"))
     float VacuumHullConductionGain = 0.22f;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SPACEWAR|Audio")
+    bool bEnableMetaSoundHullLayer = true;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "SPACEWAR|Audio")
+    bool bMetaSoundAssetLoaded = false;
+
 protected:
     virtual bool Init(int32& SampleRate) override;
     virtual ISoundGeneratorPtr CreateSoundGenerator(const FSoundGeneratorInitParams& InParams) override;
 
 private:
     void PushStateToSynth();
+    void UpdateMetaSoundParameters();
 
     TSharedPtr<FSpacewarAudioSynthState, ESPMode::ThreadSafe> SynthState;
+
+    UPROPERTY(Transient)
+    TObjectPtr<USoundBase> LoadedMetaSoundHullHum = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UAudioComponent> MetaSoundAudioComponent = nullptr;
 
     bool bExternalVacuumView = false;
     float NormalizedThrust = 0.0f;

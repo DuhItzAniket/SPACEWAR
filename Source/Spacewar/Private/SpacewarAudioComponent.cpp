@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
 
 #include "SpacewarAudioComponent.h"
+#include "Components/AudioComponent.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "Misc/PackageName.h"
+#include "Sound/SoundBase.h"
+#include "Spacewar.h"
 #include "SpacewarFlightComponent.h"
 #include "SpacewarInteriorComponent.h"
 #include "SpacewarShipPawn.h"
@@ -372,6 +377,74 @@ void USpacewarAudioComponent::BeginPlay()
     {
         Start();
     }
+    if (bEnableMetaSoundHullLayer)
+    {
+        EnsureMetaSoundAssetLoaded();
+        if (MetaSoundAudioComponent && bAutoStartOnBeginPlay && !MetaSoundAudioComponent->IsPlaying())
+        {
+            MetaSoundAudioComponent->Play();
+        }
+    }
+}
+
+void USpacewarAudioComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    if (MetaSoundAudioComponent)
+    {
+        MetaSoundAudioComponent->Stop();
+    }
+    Super::EndPlay(EndPlayReason);
+}
+
+bool USpacewarAudioComponent::EnsureMetaSoundAssetLoaded()
+{
+    if (!LoadedMetaSoundHullHum)
+    {
+        if (USoundBase* Existing = FindObject<USoundBase>(nullptr, MetaSoundHullHumPath))
+        {
+            LoadedMetaSoundHullHum = Existing;
+        }
+        else
+        {
+            const FString PackageName = FPackageName::ObjectPathToPackageName(FString(MetaSoundHullHumPath));
+            if (!PackageName.IsEmpty() && FPackageName::DoesPackageExist(PackageName))
+            {
+                LoadedMetaSoundHullHum = LoadObject<USoundBase>(nullptr, MetaSoundHullHumPath);
+            }
+        }
+    }
+
+    bMetaSoundAssetLoaded = (LoadedMetaSoundHullHum != nullptr);
+    if (!bMetaSoundAssetLoaded)
+    {
+        return false;
+    }
+
+    if (!MetaSoundAudioComponent)
+    {
+        if (AActor* Owner = GetOwner())
+        {
+            MetaSoundAudioComponent = NewObject<UAudioComponent>(Owner, TEXT("SpacewarMetaSoundHullHumAudio"));
+            if (MetaSoundAudioComponent)
+            {
+                MetaSoundAudioComponent->bAutoActivate = false;
+                MetaSoundAudioComponent->bAllowSpatialization = false;
+                MetaSoundAudioComponent->SetupAttachment(this);
+                MetaSoundAudioComponent->SetSound(LoadedMetaSoundHullHum);
+                if (Owner->GetWorld() && Owner->GetWorld()->bIsWorldInitialized)
+                {
+                    MetaSoundAudioComponent->RegisterComponent();
+                }
+            }
+        }
+    }
+    else if (MetaSoundAudioComponent->Sound != LoadedMetaSoundHullHum)
+    {
+        MetaSoundAudioComponent->SetSound(LoadedMetaSoundHullHum);
+    }
+
+    UpdateMetaSoundParameters();
+    return true;
 }
 
 bool USpacewarAudioComponent::Init(int32& SampleRate)
@@ -555,6 +628,8 @@ FSpacewarAudioTelemetrySnapshot USpacewarAudioComponent::GetAudioTelemetrySnapsh
     Snap.bOxygenWarning = bOxygenWarning;
     Snap.WeaponFireTriggerCount = WeaponFireCount;
     Snap.ShieldImpactTriggerCount = ShieldImpactCount;
+    Snap.bMetaSoundAssetLoaded = bMetaSoundAssetLoaded;
+    Snap.bMetaSoundLayerActive = bEnableMetaSoundHullLayer && bMetaSoundAssetLoaded && !IsExternalVacuumMuted();
     return Snap;
 }
 
@@ -607,4 +682,25 @@ void USpacewarAudioComponent::PushStateToSynth()
     SynthState->bBrownoutActive.store(bBrownoutActive ? 1u : 0u, std::memory_order_relaxed);
     SynthState->bOverheatWarning.store(bOverheatWarning ? 1u : 0u, std::memory_order_relaxed);
     SynthState->bOxygenWarning.store(bOxygenWarning ? 1u : 0u, std::memory_order_relaxed);
+
+    UpdateMetaSoundParameters();
+}
+
+void USpacewarAudioComponent::UpdateMetaSoundParameters()
+{
+    if (!MetaSoundAudioComponent || !bMetaSoundAssetLoaded)
+    {
+        return;
+    }
+
+    const float EffectiveGain = bEnableMetaSoundHullLayer ? GetEffectiveOutputGain() : 0.0f;
+    // Blend subtle MetaSound layer underneath the primary USynthComponent synthesizer
+    MetaSoundAudioComponent->SetVolumeMultiplier(FMath::Clamp(EffectiveGain * 0.35f, 0.0f, 1.0f));
+
+    const float DriveHz = 46.0f + NormalizedThrust * 44.0f + MainDriveEfficiency * 8.0f;
+    const float BusScale = bBrownoutActive ? 0.45f : 1.0f;
+    MetaSoundAudioComponent->SetFloatParameter(TEXT("HullHumFrequency"), DriveHz);
+    MetaSoundAudioComponent->SetFloatParameter(TEXT("HarmonicFrequency"), DriveHz * 2.0f);
+    MetaSoundAudioComponent->SetFloatParameter(TEXT("HullHumGain"), FMath::Clamp((0.18f + 0.28f * NormalizedThrust) * BusScale, 0.0f, 0.6f));
+    MetaSoundAudioComponent->SetFloatParameter(TEXT("HarmonicGain"), FMath::Clamp((0.08f + 0.14f * NormalizedThrust) * MainDriveEfficiency, 0.0f, 0.4f));
 }

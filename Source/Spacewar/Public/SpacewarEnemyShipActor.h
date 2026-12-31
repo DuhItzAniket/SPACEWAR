@@ -5,20 +5,24 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "SpacewarCore/CombatSystem.h"
+#include "SpacewarHullAssembler.h"
 #include "SpacewarEnemyShipActor.generated.h"
 
 class ASpacewarProjectileActor;
 class ASpacewarShipPawn;
 class UMaterialInstanceDynamic;
 class UPointLightComponent;
+class USceneComponent;
 class UStaticMeshComponent;
 
 /**
  * Hostile AI spacecraft (Vespera Raider-4) wrapping SpacewarCore::CombatVessel and
  * CombatSimulator::ComputeEnemyAIInput. Fires live 3D ASpacewarProjectileActor salvos
  * respecting cooldown, thermal discipline, and engagement range, displays directional
- * shield-impact pulses and incapacitated/destroyed hull states, and exposes live
- * spatial & 4-quadrant shield telemetry for HUD lead-angle targeting.
+ * shield-impact pulses and incapacitated/destroyed hull states, exposes an unscaled
+ * HullRoot + AdoptCustomHullVisuals hook for sculpted multi-part exteriors
+ * (USpacewarHullAssembler::BuildVesperaRaiderExterior), and exposes live spatial &
+ * 4-quadrant shield telemetry for HUD lead-angle targeting.
  */
 UCLASS()
 class SPACEWAR_API ASpacewarEnemyShipActor : public AActor
@@ -28,6 +32,8 @@ class SPACEWAR_API ASpacewarEnemyShipActor : public AActor
 public:
     ASpacewarEnemyShipActor();
 
+    virtual void OnConstruction(const FTransform& Transform) override;
+    virtual void PostInitializeComponents() override;
     virtual void Tick(float DeltaTime) override;
 
     /**
@@ -55,6 +61,27 @@ public:
 
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Combat")
     void SetExplicitTargetShip(ASpacewarShipPawn* InTargetShip);
+
+    /**
+     * Replaces the default placeholder cone hull with external multi-part hull geometry
+     * attached to HullRoot (e.g., USpacewarHullAssembler::BuildVesperaRaiderExterior)
+     * while preserving shield-hit pulses, damage tinting, thruster shutdown, and all
+     * CombatSimulator state.
+     */
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Visuals")
+    bool EnsureSculptedRaiderHullBuilt();
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Visuals")
+    void AdoptCustomHullVisuals(
+        const TArray<UMaterialInstanceDynamic*>& InHullMaterials,
+        const TArray<UStaticMeshComponent*>& InThrusterPlumeMeshes,
+        UStaticMeshComponent* InOverrideShieldShell = nullptr);
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Visuals")
+    bool IsUsingCustomHullVisuals() const { return bUsingCustomHullVisuals; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Components")
+    USceneComponent* GetHullRoot() const { return HullRoot; }
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Combat")
     FString GetCallsign() const;
@@ -103,6 +130,12 @@ public:
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Combat")
     ASpacewarProjectileActor* GetLastSpawnedProjectile() const { return LastSpawnedProjectile.Get(); }
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Hull")
+    FSpacewarHullVisualRefs RaiderHullRefs;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Components")
+    TObjectPtr<USceneComponent> HullRoot;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Components")
     TObjectPtr<UStaticMeshComponent> HullMesh;
@@ -154,6 +187,16 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInstanceDynamic> ThrusterMID;
 
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UMaterialInstanceDynamic>> CustomHullMIDs;
+
+    UPROPERTY(Transient)
+    TArray<TObjectPtr<UStaticMeshComponent>> CustomThrusterPlumeMeshes;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UStaticMeshComponent> ActiveShieldShellMesh;
+
+    bool bUsingCustomHullVisuals = false;
     bool bPositionSyncedFromActor = false;
     bool bShieldUsesFallbackMat = false;
     bool bThrusterUsesFallbackMat = false;

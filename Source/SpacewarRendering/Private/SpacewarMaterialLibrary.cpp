@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
 
 #include "SpacewarMaterialLibrary.h"
+#include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
@@ -126,4 +127,31 @@ UMaterialInterface* USpacewarMaterialLibrary::LoadInteriorEmissiveMaterial(bool 
 UMaterialInterface* USpacewarMaterialLibrary::LoadInteriorGlassMaterial(bool bAllowFallback)
 {
     return LoadSpacewarMaterial(ESpacewarMaterialSlot::InteriorGlass, bAllowFallback);
+}
+
+bool USpacewarMaterialLibrary::DoesAtmoTransmittanceLutExist()
+{
+    if (FindObject<UTexture2D>(nullptr, AtmoTransmittanceLutPath) != nullptr)
+    {
+        return true;
+    }
+
+    const FString PackageName = FPackageName::ObjectPathToPackageName(FString(AtmoTransmittanceLutPath));
+    return !PackageName.IsEmpty() && FPackageName::DoesPackageExist(PackageName);
+}
+
+UTexture2D* USpacewarMaterialLibrary::LoadAtmoTransmittanceLut()
+{
+    if (UTexture2D* Existing = FindObject<UTexture2D>(nullptr, AtmoTransmittanceLutPath))
+    {
+        return Existing;
+    }
+
+    const FString PackageName = FPackageName::ObjectPathToPackageName(FString(AtmoTransmittanceLutPath));
+    if (!PackageName.IsEmpty() && FPackageName::DoesPackageExist(PackageName))
+    {
+        return LoadObject<UTexture2D>(nullptr, AtmoTransmittanceLutPath);
+    }
+
+    return nullptr;
 }

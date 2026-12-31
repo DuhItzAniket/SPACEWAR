@@ -17,13 +17,18 @@
 #include "Spacewar.h"
 #include "SpacewarAudioComponent.h"
 #include "SpacewarCombatComponent.h"
+#include "SpacewarCore/Persistence.h"
 #include "SpacewarCrewCharacter.h"
 #include "SpacewarEnemyShipActor.h"
 #include "SpacewarExplorationComponent.h"
 #include "SpacewarFlightComponent.h"
+#include "SpacewarHullAssembler.h"
 #include "SpacewarInteriorActor.h"
 #include "SpacewarInteriorComponent.h"
+#include "SpacewarMenuOverlayRenderer.h"
 #include "SpacewarProjectileActor.h"
+#include "SpacewarSaveGame.h"
+#include "SpacewarScalabilityManager.h"
 #include "SpacewarShipSystemsComponent.h"
 #include "SpacewarTacticalHudRenderer.h"
 #include "SpacewarTransitController.h"
@@ -54,12 +59,14 @@ ASpacewarShipPawn::ASpacewarShipPawn()
 
     CockpitCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("CockpitCamera"));
     CockpitCamera->SetupAttachment(HullMesh);
-    CockpitCamera->SetRelativeLocation(FVector(260.0f, 0.0f, 110.0f));
+    CockpitCamera->SetUsingAbsoluteScale(true);
+    CockpitCamera->SetFieldOfView(FirstPersonFovDeg);
     CockpitCamera->bUsePawnControlRotation = false;
+    SyncCockpitCameraPosition();
 
     ExternalSpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("ExternalSpringArm"));
     ExternalSpringArm->SetupAttachment(HullMesh);
-    ExternalSpringArm->TargetArmLength = 1400.0f;
+    ExternalSpringArm->TargetArmLength = TargetChaseArmLength;
     ExternalSpringArm->bEnableCameraLag = true;
     ExternalSpringArm->CameraLagSpeed = 6.0f;
     ExternalSpringArm->bDoCollisionTest = false;
@@ -82,6 +89,9 @@ ASpacewarShipPawn::ASpacewarShipPawn()
 void ASpacewarShipPawn::OnConstruction(const FTransform& Transform)
 {
     Super::OnConstruction(Transform);
+    EnsureExteriorHullBuilt();
+    SyncCockpitCameraPosition();
+    SyncExteriorHullVisibility();
     if (CombatComponent)
     {
         CombatComponent->OnCombatHit.AddUniqueDynamic(this, &ASpacewarShipPawn::HandleCombatHit);
@@ -91,6 +101,9 @@ void ASpacewarShipPawn::OnConstruction(const FTransform& Transform)
 void ASpacewarShipPawn::PostInitializeComponents()
 {
     Super::PostInitializeComponents();
+    EnsureExteriorHullBuilt();
+    SyncCockpitCameraPosition();
+    SyncExteriorHullVisibility();
     if (CombatComponent)
     {
         CombatComponent->OnCombatHit.AddUniqueDynamic(this, &ASpacewarShipPawn::HandleCombatHit);
@@ -100,6 +113,36 @@ void ASpacewarShipPawn::PostInitializeComponents()
 void ASpacewarShipPawn::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
+
+    const float ClampedDt = FMath::Clamp(DeltaTime, 0.0005f, 0.25f);
+    SmoothedDeltaTimeSec = FMath::Lerp(SmoothedDeltaTimeSec, ClampedDt, 0.15f);
+
+    if (ExternalSpringArm)
+    {
+        CurrentChaseArmLength = FMath::FInterpTo(CurrentChaseArmLength, TargetChaseArmLength, DeltaTime, 8.0f);
+        ExternalSpringArm->TargetArmLength = CurrentChaseArmLength;
+    }
+
+    FSpacewarMenuOverlayRenderer::TickStatusTimer(MenuState, DeltaTime);
+
+    if (ExteriorHullRefs.IsValidAssembly())
+    {
+        const float DriveEff = ShipSystemsComponent
+            ? static_cast<float>(ShipSystemsComponent->GetMainDriveEfficiency())
+            : 1.0f;
+        const bool bOverheat = ShipSystemsComponent
+            && ShipSystemsComponent->GetMutableManager().GetTelemetry().bOverheatWarning;
+        USpacewarHullAssembler::UpdateKestrel7Thrusters(
+            ExteriorHullRefs,
+            static_cast<float>(LastLinearThrottle.X),
+            DriveEff,
+            bOverheat);
+    }
+
+    if (IsValid(InteriorActor) && !InteriorActor->IsHidden())
+    {
+        InteriorActor->RefreshCockpitMFDsFromAttachedShip();
+    }
 
     ASpacewarProjectileActor::StepVesselCombatTimers(CombatComponent, ShipSystemsComponent, DeltaTime);
 
@@ -273,7 +316,13 @@ void ASpacewarShipPawn::BeginPlay()
 {
     Super::BeginPlay();
     EnsureRuntimeInputAssets();
+    EnsureExteriorHullBuilt();
     EnsureInteriorSpawned();
+    SyncCockpitCameraPosition();
+    SyncExteriorHullVisibility();
+
+    MenuState.GraphicsPresetIndex = static_cast<int32>(USpacewarScalabilityManager::GetActiveQualityPreset());
+    MenuState.bFlightAssistDefault = FlightComponent ? FlightComponent->IsFlightAssistEnabled() : true;
 
     if (UGameInstance* GI = GetGameInstance())
     {
@@ -362,19 +411,123 @@ void ASpacewarShipPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
         }
     }
 
-    // Galaxy Map target cycling ([ / ])
+    // Galaxy Map target cycling / Star-System Map waypoint cycling ([ / ])
     PlayerInputComponent->BindKey(EKeys::LeftBracket,  IE_Pressed, this, &ASpacewarShipPawn::HandleCycleJumpTargetPrev);
     PlayerInputComponent->BindKey(EKeys::RightBracket, IE_Pressed, this, &ASpacewarShipPawn::HandleCycleJumpTargetNext);
 
-    // Direct compartment shortcuts when on-foot (1-4) / weapon slots when piloting (1-3)
+    // Pause / Scalability Settings Overlay (Esc, Arrow keys, Enter, 1-6)
+    PlayerInputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &ASpacewarShipPawn::HandleTogglePauseMenu);
+    PlayerInputComponent->BindKey(EKeys::Up,     IE_Pressed, this, &ASpacewarShipPawn::HandleMenuUp);
+    PlayerInputComponent->BindKey(EKeys::Down,   IE_Pressed, this, &ASpacewarShipPawn::HandleMenuDown);
+    PlayerInputComponent->BindKey(EKeys::Left,   IE_Pressed, this, &ASpacewarShipPawn::HandleMenuLeft);
+    PlayerInputComponent->BindKey(EKeys::Right,  IE_Pressed, this, &ASpacewarShipPawn::HandleMenuRight);
+    PlayerInputComponent->BindKey(EKeys::Enter,  IE_Pressed, this, &ASpacewarShipPawn::HandleMenuConfirm);
+
+    // 2.5D Star-System Map zoom (= / -) & tilt (PageUp / PageDown) and chase/map scroll wheel
+    PlayerInputComponent->BindKey(EKeys::Equals,          IE_Pressed, this, &ASpacewarShipPawn::HandleMapZoomIn);
+    PlayerInputComponent->BindKey(EKeys::Hyphen,          IE_Pressed, this, &ASpacewarShipPawn::HandleMapZoomOut);
+    PlayerInputComponent->BindKey(EKeys::PageUp,          IE_Pressed, this, &ASpacewarShipPawn::HandleMapTiltUp);
+    PlayerInputComponent->BindKey(EKeys::PageDown,        IE_Pressed, this, &ASpacewarShipPawn::HandleMapTiltDown);
+    PlayerInputComponent->BindKey(EKeys::MouseScrollUp,   IE_Pressed, this, &ASpacewarShipPawn::HandleScrollUp);
+    PlayerInputComponent->BindKey(EKeys::MouseScrollDown, IE_Pressed, this, &ASpacewarShipPawn::HandleScrollDown);
+
+    // Airlock pressurization cycle (C)
+    PlayerInputComponent->BindKey(EKeys::C, IE_Pressed, this, &ASpacewarShipPawn::HandleCycleAirlock);
+
+    // Direct compartment shortcuts when on-foot (1-4) / weapon slots when piloting (1-3) / menu rows (1-6)
     PlayerInputComponent->BindKey(EKeys::One,   IE_Pressed, this, &ASpacewarShipPawn::HandleSelectCompartment0);
     PlayerInputComponent->BindKey(EKeys::Two,   IE_Pressed, this, &ASpacewarShipPawn::HandleSelectCompartment1);
     PlayerInputComponent->BindKey(EKeys::Three, IE_Pressed, this, &ASpacewarShipPawn::HandleSelectCompartment2);
     PlayerInputComponent->BindKey(EKeys::Four,  IE_Pressed, this, &ASpacewarShipPawn::HandleSelectCompartment3);
+    PlayerInputComponent->BindKey(EKeys::Five,  IE_Pressed, this, &ASpacewarShipPawn::HandleMenuShortcut5);
+    PlayerInputComponent->BindKey(EKeys::Six,   IE_Pressed, this, &ASpacewarShipPawn::HandleMenuShortcut6);
 
     // Act I Tidal Lattice Beacon branching decision keys (Y / N)
     PlayerInputComponent->BindKey(EKeys::Y, IE_Pressed, this, &ASpacewarShipPawn::HandleActOneChoiceTransmit);
     PlayerInputComponent->BindKey(EKeys::N, IE_Pressed, this, &ASpacewarShipPawn::HandleActOneChoiceEncrypt);
+}
+
+bool ASpacewarShipPawn::EnsureExteriorHullBuilt()
+{
+    if (HasAnyFlags(RF_ClassDefaultObject))
+    {
+        return false;
+    }
+    if (ExteriorHullRefs.IsValidAssembly())
+    {
+        return true;
+    }
+    if (!HullMesh)
+    {
+        return false;
+    }
+
+    if (USpacewarHullAssembler::BuildKestrel7Exterior(this, HullMesh, ExteriorHullRefs))
+    {
+        // Hide the placeholder cone without hiding attached child hierarchy (sculpted hull & cameras).
+        HullMesh->SetVisibility(false, false);
+        USpacewarHullAssembler::UpdateKestrel7Thrusters(ExteriorHullRefs, 0.65f, 1.0f, false);
+        return true;
+    }
+    return false;
+}
+
+void ASpacewarShipPawn::SyncExteriorHullVisibility()
+{
+    const bool bOnFoot = (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior);
+    const bool bShowExterior = !bOnFoot && (ActiveCameraMode == ESpacewarCameraMode::ThirdPersonExternal);
+
+    if (ExteriorHullRefs.IsValidAssembly())
+    {
+        if (HullMesh)
+        {
+            HullMesh->SetVisibility(false, false);
+        }
+        USpacewarHullAssembler::SetHullVisibility(ExteriorHullRefs, bShowExterior);
+    }
+
+    if (IsValid(InteriorActor))
+    {
+        const bool bShowInterior = bOnFoot || (ActiveCameraMode == ESpacewarCameraMode::FirstPersonCockpit);
+        InteriorActor->SetActorHiddenInGame(!bShowInterior);
+    }
+}
+
+void ASpacewarShipPawn::SyncCockpitCameraPosition()
+{
+    if (!CockpitCamera)
+    {
+        return;
+    }
+    const FVector EyeLocal = IsValid(InteriorActor)
+        ? InteriorActor->GetPilotSeatEyeLocalLocation()
+        : FVector(524.0, 0.0, 134.0);
+    const FVector RootScale = HullMesh ? HullMesh->GetRelativeScale3D() : FVector::OneVector;
+    const FVector Compensated(
+        FMath::Abs(RootScale.X) > KINDA_SMALL_NUMBER ? (EyeLocal.X / RootScale.X) : EyeLocal.X,
+        FMath::Abs(RootScale.Y) > KINDA_SMALL_NUMBER ? (EyeLocal.Y / RootScale.Y) : EyeLocal.Y,
+        FMath::Abs(RootScale.Z) > KINDA_SMALL_NUMBER ? (EyeLocal.Z / RootScale.Z) : EyeLocal.Z);
+    CockpitCamera->SetRelativeLocation(Compensated);
+    CockpitCamera->SetFieldOfView(FirstPersonFovDeg);
+}
+
+void ASpacewarShipPawn::SetChaseCameraDistanceCm(float InDistanceCm)
+{
+    TargetChaseArmLength = FMath::Clamp(InDistanceCm, 600.0f, 2600.0f);
+    if (ExternalSpringArm)
+    {
+        CurrentChaseArmLength = TargetChaseArmLength;
+        ExternalSpringArm->TargetArmLength = TargetChaseArmLength;
+    }
+}
+
+void ASpacewarShipPawn::SetFirstPersonFovDeg(float InFovDeg)
+{
+    FirstPersonFovDeg = FMath::Clamp(InFovDeg, 65.0f, 120.0f);
+    if (CockpitCamera)
+    {
+        CockpitCamera->SetFieldOfView(FirstPersonFovDeg);
+    }
 }
 
 void ASpacewarShipPawn::ToggleCameraMode()
@@ -390,8 +543,14 @@ void ASpacewarShipPawn::SetCameraMode(ESpacewarCameraMode NewMode)
     // FlightComponent state (velocity, orientation, momentum) is untouched.
     ActiveCameraMode = NewMode;
     const bool bFirstPerson = (NewMode == ESpacewarCameraMode::FirstPersonCockpit);
+    if (bFirstPerson && !HasAnyFlags(RF_ClassDefaultObject) && GetWorld() && !IsValid(InteriorActor))
+    {
+        EnsureInteriorSpawned();
+    }
+    SyncCockpitCameraPosition();
     if (CockpitCamera) CockpitCamera->SetActive(bFirstPerson);
     if (ExternalCamera) ExternalCamera->SetActive(!bFirstPerson);
+    SyncExteriorHullVisibility();
 
     if (AudioComponent)
     {
@@ -403,10 +562,125 @@ void ASpacewarShipPawn::SetCameraMode(ESpacewarCameraMode NewMode)
 void ASpacewarShipPawn::ToggleStarSystemMap()
 {
     bShowStarSystemMap = !bShowStarSystemMap;
-    if (bShowStarSystemMap && TransitController)
+    if (bShowStarSystemMap)
     {
-        TransitController->SetGalaxyMapVisible(false);
+        MenuState.bMenuOpen = false;
+        if (TransitController)
+        {
+            TransitController->SetGalaxyMapVisible(false);
+        }
     }
+}
+
+int32 ASpacewarShipPawn::CycleStarSystemWaypoint(int32 Delta)
+{
+    USpacewarUniverseSubsystem* Univ = nullptr;
+    if (UGameInstance* GI = GetGameInstance())
+    {
+        Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>();
+    }
+    SystemMapViewState.SelectedWaypointIndex = FSpacewarTacticalHudRenderer::CycleSystemWaypoint(
+        Univ, SystemMapViewState.SelectedWaypointIndex, Delta);
+    return SystemMapViewState.SelectedWaypointIndex;
+}
+
+void ASpacewarShipPawn::AdjustStarSystemMapZoom(float DeltaZoom)
+{
+    SystemMapViewState.Zoom = FMath::Clamp(SystemMapViewState.Zoom + DeltaZoom, 0.5f, 3.0f);
+}
+
+void ASpacewarShipPawn::AdjustStarSystemMapTilt(float DeltaTiltDeg)
+{
+    SystemMapViewState.TiltDeg = FMath::Clamp(SystemMapViewState.TiltDeg + DeltaTiltDeg, 25.0f, 75.0f);
+}
+
+void ASpacewarShipPawn::TogglePauseMenu()
+{
+    FSpacewarMenuOverlayRenderer::ToggleMenu(MenuState);
+    if (MenuState.bMenuOpen)
+    {
+        bShowStarSystemMap = false;
+        if (TransitController)
+        {
+            TransitController->SetGalaxyMapVisible(false);
+        }
+        MenuState.GraphicsPresetIndex = static_cast<int32>(USpacewarScalabilityManager::GetActiveQualityPreset());
+        MenuState.bFlightAssistDefault = FlightComponent ? FlightComponent->IsFlightAssistEnabled() : true;
+    }
+}
+
+bool ASpacewarShipPawn::TriggerAirlockPressurizationCycle()
+{
+    ASpacewarInteriorActor* Interior = EnsureInteriorSpawned();
+    if (!Interior)
+    {
+        return false;
+    }
+    return Interior->CycleAirlockPressurization(InteriorComponent);
+}
+
+FSpacewarMenuCallbacks ASpacewarShipPawn::BuildMenuCallbacks()
+{
+    FSpacewarMenuCallbacks Callbacks;
+    Callbacks.OnResume = [this]()
+    {
+        MenuState.bMenuOpen = false;
+    };
+    Callbacks.OnSaveProgress = [this](FString& OutStatus) -> bool
+    {
+        USpacewarUniverseSubsystem* Univ = nullptr;
+        if (UGameInstance* GI = GetGameInstance())
+        {
+            Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>();
+        }
+        if (!Univ || !FlightComponent || !ShipSystemsComponent)
+        {
+            OutStatus = TEXT("SAVE UNAVAILABLE (NO ACTIVE UNIVERSE SUBSYSTEM)");
+            return false;
+        }
+
+        SpacewarCore::SaveArchive Captured = SpacewarCore::PersistenceManager::CaptureState(
+            Univ->GetActiveSystem(),
+            FlightComponent->GetFlightState(),
+            ShipSystemsComponent->GetMutableManager(),
+            ShipSystemsComponent->SpareParts);
+
+        const SpacewarCore::SaveArchive& LiveArch = Univ->GetMutableArchive();
+        Captured.discoveries = LiveArch.discoveries;
+        Captured.entityDeltas = LiveArch.entityDeltas;
+        Captured.missionFlags = LiveArch.missionFlags;
+        Univ->GetMutableArchive() = Captured;
+
+        const std::string Serialized = SpacewarCore::PersistenceManager::SerializeToString(Captured);
+        USpacewarSaveGame::SaveArchiveAsync(TEXT("SpacewarAutoSave"), 0, UTF8_TO_TCHAR(Serialized.c_str()));
+        OutStatus = FString::Printf(TEXT("SAVED %s (%d BYTES)"), *Univ->GetActiveSystemName(), static_cast<int32>(Serialized.size()));
+        return true;
+    };
+    Callbacks.OnGraphicsPresetChanged = [this](int32 NewPresetIndex, FString& OutSummary)
+    {
+        const ESpacewarQualityPreset Preset = USpacewarScalabilityManager::PresetFromIndex(NewPresetIndex);
+        const FSpacewarScalabilitySettings Applied = USpacewarScalabilityManager::ApplyQualityPreset(Preset, true);
+        OutSummary = FString::Printf(TEXT("GRAPHICS PRESET: %s (VOL %d STEPS | SCALE %.0f%%)"),
+            *Applied.PresetLabel.ToUpper(),
+            Applied.VolumetricSteps,
+            Applied.ResolutionScalePercent);
+    };
+    Callbacks.OnChaseDistanceChanged = [this](float NewChaseDistanceCm)
+    {
+        SetChaseCameraDistanceCm(NewChaseDistanceCm);
+    };
+    Callbacks.OnFirstPersonFovChanged = [this](float NewFirstPersonFovDeg)
+    {
+        SetFirstPersonFovDeg(NewFirstPersonFovDeg);
+    };
+    Callbacks.OnFlightAssistDefaultChanged = [this](bool bNewDefault)
+    {
+        if (FlightComponent && FlightComponent->IsFlightAssistEnabled() != bNewDefault)
+        {
+            FlightComponent->ToggleFlightAssist();
+        }
+    };
+    return Callbacks;
 }
 
 void ASpacewarShipPawn::ToggleGalaxyMap()
@@ -416,6 +690,7 @@ void ASpacewarShipPawn::ToggleGalaxyMap()
     if (TransitController->IsGalaxyMapVisible())
     {
         bShowStarSystemMap = false;
+        MenuState.bMenuOpen = false;
     }
 }
 
@@ -464,6 +739,8 @@ ASpacewarInteriorActor* ASpacewarShipPawn::EnsureInteriorSpawned()
         if (InteriorActor)
         {
             InteriorActor->AttachToShip(this);
+            SyncCockpitCameraPosition();
+            SyncExteriorHullVisibility();
         }
     }
     return InteriorActor;
@@ -486,6 +763,10 @@ ASpacewarCrewCharacter* ASpacewarShipPawn::EnsureCrewCharacterSpawned()
             GetActorLocation(),
             GetActorRotation(),
             SpawnParams);
+        if (CrewCharacter)
+        {
+            CrewCharacter->OnReturnedToPilotSeat.AddUniqueDynamic(this, &ASpacewarShipPawn::HandleCrewReturnedToPilotSeat);
+        }
     }
     return CrewCharacter;
 }
@@ -505,6 +786,7 @@ void ASpacewarShipPawn::TogglePilotSeat()
         {
             InteriorComponent->ExitPilotSeat(FlightComponent, true);
         }
+        SyncExteriorHullVisibility();
         if (AudioComponent)
         {
             AudioComponent->SetExternalVacuumView(false);
@@ -521,6 +803,7 @@ void ASpacewarShipPawn::TogglePilotSeat()
             InteriorComponent->MoveToCompartment(ESpacewarCompartment::Cockpit);
             InteriorComponent->EnterPilotSeat(FlightComponent);
         }
+        SyncExteriorHullVisibility();
         if (AudioComponent)
         {
             AudioComponent->SetExternalVacuumView(ActiveCameraMode == ESpacewarCameraMode::ThirdPersonExternal);
@@ -704,33 +987,60 @@ bool ASpacewarShipPawn::TriggerQuickRepair()
 
 void ASpacewarShipPawn::HandleMoveThrottle(const FInputActionValue& Value)
 {
+    if (MenuState.bMenuOpen)
+    {
+        LastLinearThrottle = FVector::ZeroVector;
+        if (FlightComponent) FlightComponent->SetLinearThrottle(FVector::ZeroVector);
+        return;
+    }
     if (FlightComponent && (!InteriorComponent || InteriorComponent->GetControlMode() == ESpacewarControlMode::Piloting))
     {
-        FlightComponent->SetLinearThrottle(Value.Get<FVector>());
+        LastLinearThrottle = Value.Get<FVector>();
+        FlightComponent->SetLinearThrottle(LastLinearThrottle);
     }
 }
 
 void ASpacewarShipPawn::HandleLookTorque(const FInputActionValue& Value)
 {
+    if (MenuState.bMenuOpen)
+    {
+        if (FlightComponent) FlightComponent->SetAngularInput(FVector::ZeroVector);
+        return;
+    }
     if (FlightComponent && (!InteriorComponent || InteriorComponent->GetControlMode() == ESpacewarControlMode::Piloting))
     {
         FlightComponent->SetAngularInput(Value.Get<FVector>());
     }
 }
 
-void ASpacewarShipPawn::HandleToggleCamera() { ToggleCameraMode(); }
-void ASpacewarShipPawn::HandleToggleAssist() { if (FlightComponent) FlightComponent->ToggleFlightAssist(); }
-void ASpacewarShipPawn::HandleToggleMap() { ToggleStarSystemMap(); }
-void ASpacewarShipPawn::HandleToggleGalaxyMap() { ToggleGalaxyMap(); }
-void ASpacewarShipPawn::HandleCycleJumpTargetPrev() { CycleJumpTarget(-1); }
-void ASpacewarShipPawn::HandleCycleJumpTargetNext() { CycleJumpTarget(1); }
-void ASpacewarShipPawn::HandleLatticeTransitJump() { ExecuteLatticeTransitJump(); }
-void ASpacewarShipPawn::HandleToggleSeat() { TogglePilotSeat(); }
-void ASpacewarShipPawn::HandleFireWeapon() { FirePrimaryWeapon(); }
-void ASpacewarShipPawn::HandleSensorScan() { TriggerSensorScan(); }
-void ASpacewarShipPawn::HandleQuickRepair() { TriggerQuickRepair(); }
+void ASpacewarShipPawn::HandleToggleCamera() { if (!MenuState.bMenuOpen) ToggleCameraMode(); }
+void ASpacewarShipPawn::HandleToggleAssist() { if (!MenuState.bMenuOpen && FlightComponent) FlightComponent->ToggleFlightAssist(); }
+void ASpacewarShipPawn::HandleToggleMap() { if (!MenuState.bMenuOpen) ToggleStarSystemMap(); }
+void ASpacewarShipPawn::HandleToggleGalaxyMap() { if (!MenuState.bMenuOpen) ToggleGalaxyMap(); }
+void ASpacewarShipPawn::HandleCycleJumpTargetPrev()
+{
+    if (MenuState.bMenuOpen) return;
+    if (IsGalaxyMapVisible()) { CycleJumpTarget(-1); }
+    else if (IsStarSystemMapVisible()) { CycleStarSystemWaypoint(-1); }
+}
+void ASpacewarShipPawn::HandleCycleJumpTargetNext()
+{
+    if (MenuState.bMenuOpen) return;
+    if (IsGalaxyMapVisible()) { CycleJumpTarget(1); }
+    else if (IsStarSystemMapVisible()) { CycleStarSystemWaypoint(1); }
+}
+void ASpacewarShipPawn::HandleLatticeTransitJump() { if (!MenuState.bMenuOpen) ExecuteLatticeTransitJump(); }
+void ASpacewarShipPawn::HandleToggleSeat() { if (!MenuState.bMenuOpen) TogglePilotSeat(); }
+void ASpacewarShipPawn::HandleFireWeapon() { if (!MenuState.bMenuOpen) FirePrimaryWeapon(); }
+void ASpacewarShipPawn::HandleSensorScan() { if (!MenuState.bMenuOpen) TriggerSensorScan(); }
+void ASpacewarShipPawn::HandleQuickRepair() { if (!MenuState.bMenuOpen) TriggerQuickRepair(); }
 void ASpacewarShipPawn::HandleSelectCompartment0()
 {
+    if (MenuState.bMenuOpen)
+    {
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(MenuState, 1, BuildMenuCallbacks(), true);
+        return;
+    }
     if (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior)
     {
         MoveInteriorCompartment(0);
@@ -743,6 +1053,11 @@ void ASpacewarShipPawn::HandleSelectCompartment0()
 
 void ASpacewarShipPawn::HandleSelectCompartment1()
 {
+    if (MenuState.bMenuOpen)
+    {
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(MenuState, 2, BuildMenuCallbacks(), true);
+        return;
+    }
     if (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior)
     {
         MoveInteriorCompartment(1);
@@ -755,6 +1070,11 @@ void ASpacewarShipPawn::HandleSelectCompartment1()
 
 void ASpacewarShipPawn::HandleSelectCompartment2()
 {
+    if (MenuState.bMenuOpen)
+    {
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(MenuState, 3, BuildMenuCallbacks(), true);
+        return;
+    }
     if (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior)
     {
         MoveInteriorCompartment(2);
@@ -765,9 +1085,74 @@ void ASpacewarShipPawn::HandleSelectCompartment2()
     }
 }
 
-void ASpacewarShipPawn::HandleSelectCompartment3() { MoveInteriorCompartment(3); }
-void ASpacewarShipPawn::HandleActOneChoiceTransmit() { RecordActOneDecision(true); }
-void ASpacewarShipPawn::HandleActOneChoiceEncrypt() { RecordActOneDecision(false); }
+void ASpacewarShipPawn::HandleSelectCompartment3()
+{
+    if (MenuState.bMenuOpen)
+    {
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(MenuState, 4, BuildMenuCallbacks(), true);
+        return;
+    }
+    MoveInteriorCompartment(3);
+}
+
+void ASpacewarShipPawn::HandleMenuShortcut5()
+{
+    if (MenuState.bMenuOpen)
+    {
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(MenuState, 5, BuildMenuCallbacks(), true);
+    }
+}
+
+void ASpacewarShipPawn::HandleMenuShortcut6()
+{
+    if (MenuState.bMenuOpen)
+    {
+        FSpacewarMenuOverlayRenderer::SelectRowByNumber(MenuState, 6, BuildMenuCallbacks(), true);
+    }
+}
+
+void ASpacewarShipPawn::HandleTogglePauseMenu() { TogglePauseMenu(); }
+void ASpacewarShipPawn::HandleMenuUp() { if (MenuState.bMenuOpen) FSpacewarMenuOverlayRenderer::MoveSelection(MenuState, -1); }
+void ASpacewarShipPawn::HandleMenuDown() { if (MenuState.bMenuOpen) FSpacewarMenuOverlayRenderer::MoveSelection(MenuState, 1); }
+void ASpacewarShipPawn::HandleMenuLeft() { if (MenuState.bMenuOpen) FSpacewarMenuOverlayRenderer::ActivateSelectedRow(MenuState, BuildMenuCallbacks(), -1); }
+void ASpacewarShipPawn::HandleMenuRight() { if (MenuState.bMenuOpen) FSpacewarMenuOverlayRenderer::ActivateSelectedRow(MenuState, BuildMenuCallbacks(), 1); }
+void ASpacewarShipPawn::HandleMenuConfirm() { if (MenuState.bMenuOpen) FSpacewarMenuOverlayRenderer::ActivateSelectedRow(MenuState, BuildMenuCallbacks(), 1); }
+
+void ASpacewarShipPawn::HandleMapZoomIn() { if (!MenuState.bMenuOpen && IsStarSystemMapVisible()) AdjustStarSystemMapZoom(0.25f); }
+void ASpacewarShipPawn::HandleMapZoomOut() { if (!MenuState.bMenuOpen && IsStarSystemMapVisible()) AdjustStarSystemMapZoom(-0.25f); }
+void ASpacewarShipPawn::HandleMapTiltUp() { if (!MenuState.bMenuOpen && IsStarSystemMapVisible()) AdjustStarSystemMapTilt(5.0f); }
+void ASpacewarShipPawn::HandleMapTiltDown() { if (!MenuState.bMenuOpen && IsStarSystemMapVisible()) AdjustStarSystemMapTilt(-5.0f); }
+
+void ASpacewarShipPawn::HandleScrollUp()
+{
+    if (MenuState.bMenuOpen) return;
+    if (IsStarSystemMapVisible()) { AdjustStarSystemMapZoom(0.20f); }
+    else if (ActiveCameraMode == ESpacewarCameraMode::ThirdPersonExternal)
+    {
+        TargetChaseArmLength = FMath::Clamp(TargetChaseArmLength - 150.0f, 600.0f, 2600.0f);
+    }
+}
+
+void ASpacewarShipPawn::HandleScrollDown()
+{
+    if (MenuState.bMenuOpen) return;
+    if (IsStarSystemMapVisible()) { AdjustStarSystemMapZoom(-0.20f); }
+    else if (ActiveCameraMode == ESpacewarCameraMode::ThirdPersonExternal)
+    {
+        TargetChaseArmLength = FMath::Clamp(TargetChaseArmLength + 150.0f, 600.0f, 2600.0f);
+    }
+}
+
+void ASpacewarShipPawn::HandleCycleAirlock()
+{
+    if (!MenuState.bMenuOpen)
+    {
+        TriggerAirlockPressurizationCycle();
+    }
+}
+
+void ASpacewarShipPawn::HandleActOneChoiceTransmit() { if (!MenuState.bMenuOpen) RecordActOneDecision(true); }
+void ASpacewarShipPawn::HandleActOneChoiceEncrypt() { if (!MenuState.bMenuOpen) RecordActOneDecision(false); }
 
 void ASpacewarShipPawn::HandleCombatHit(const FString& QuadrantName, double Damage)
 {
@@ -775,5 +1160,14 @@ void ASpacewarShipPawn::HandleCombatHit(const FString& QuadrantName, double Dama
     {
         const float Severity = FMath::Clamp(static_cast<float>(Damage / 80.0), 0.15f, 1.0f);
         AudioComponent->TriggerShieldImpact(Severity, Damage > 15.0);
+    }
+}
+
+void ASpacewarShipPawn::HandleCrewReturnedToPilotSeat(ASpacewarCrewCharacter* InCrew, ASpacewarShipPawn* InShip)
+{
+    SyncExteriorHullVisibility();
+    if (AudioComponent)
+    {
+        AudioComponent->SetExternalVacuumView(ActiveCameraMode == ESpacewarCameraMode::ThirdPersonExternal);
     }
 }

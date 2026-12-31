@@ -16,6 +16,8 @@
 #include "SpacewarFlightComponent.h"
 #include "SpacewarGalaxyMapRenderer.h"
 #include "SpacewarInteriorComponent.h"
+#include "SpacewarMenuOverlayRenderer.h"
+#include "SpacewarScalabilityManager.h"
 #include "SpacewarShipPawn.h"
 #include "SpacewarShipSystemsComponent.h"
 #include "SpacewarTacticalHudRenderer.h"
@@ -105,13 +107,13 @@ void ASpacewarHUD::DrawHUD()
         }
         if (Crew && Crew->IsActiveInInterior())
         {
-            DrawText(TEXT("WASD: Walk | E: Interact | I: Isolate | R: Repair | T: Door"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f); Ry += 16.0f;
-            DrawText(TEXT("F: Pilot Seat | 1-4: Compartments | L: Helmet Light"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f);
+            DrawText(TEXT("WASD: Walk | E: Interact | I: Isolate | R: Repair | T: Door | C: Airlock"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.88f); Ry += 16.0f;
+            DrawText(TEXT("F: Pilot Seat | 1-4: Compartments | L: Helmet Light"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.88f);
         }
         else
         {
-            DrawText(TEXT("WASD/Space/Ctrl: Thrust | Q/E: Roll | 1-3: Wpns | LMB: Fire | V/Z"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f); Ry += 16.0f;
-            DrawText(TEXT("F: Seat | Tab: Scan | M: 2.5D Map | G: Galaxy | J: Jump | Y/N: Act I"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f);
+            DrawText(TEXT("WASD/Space/Ctrl: Thrust | Q/E: Roll | 1-3: Wpns | LMB: Fire | V/Z | Scroll"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.88f); Ry += 16.0f;
+            DrawText(TEXT("F: Seat | Tab: Scan | M: 2.5D Map | G: Galaxy | J: Jump | Esc: Menu"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.88f);
         }
 
         // On-foot reticle & diegetic station/bulkhead interaction prompt + live status bar
@@ -198,11 +200,24 @@ void ASpacewarHUD::DrawHUD()
                 Univ,
                 Ship,
                 NearestEnemy,
+                Ship->GetSystemMapViewState(),
                 WorldTimeSec);
         }
         else
         {
             const FSpacewarTacticalHudState TacticalState = Ship->BuildTacticalHudState();
+            if (!TacticalState.bOnFootInInterior)
+            {
+                FSpacewarTacticalHudRenderer::DrawCockpitFlightInstruments(
+                    Canvas,
+                    Font,
+                    ViewportBounds,
+                    GetOwningPlayerController(),
+                    Ship,
+                    Univ,
+                    Ship->GetSystemMapViewState(),
+                    WorldTimeSec);
+            }
             FSpacewarTacticalHudRenderer::DrawCombatTacticalOverlay(
                 Canvas,
                 Font,
@@ -218,6 +233,22 @@ void ASpacewarHUD::DrawHUD()
                 Ship,
                 Univ,
                 TacticalState);
+        }
+
+        // Topmost modal Pause / Scalability Settings Overlay (Esc key)
+        if (Ship->IsPauseMenuOpen())
+        {
+            FSpacewarMenuState MenuCopy = Ship->GetMenuState();
+            MenuCopy.Telemetry = FSpacewarMenuOverlayRenderer::GatherPerfTelemetry(
+                GetWorld(), Univ, Ship->GetSmoothedDeltaTimeSec());
+            const FSpacewarScalabilitySettings ActiveScale = USpacewarScalabilityManager::GetActiveSettings();
+            MenuCopy.Telemetry.GraphicsPresetLabel = ActiveScale.PresetLabel;
+            MenuCopy.Telemetry.ScalabilitySummary = FString::Printf(
+                TEXT("VOL %d STEPS | SCALE %.0f%% | LUMEN %s"),
+                ActiveScale.VolumetricSteps,
+                ActiveScale.ResolutionScalePercent,
+                ActiveScale.bLumenGlobalIllumination ? TEXT("ON") : TEXT("OFF"));
+            FSpacewarMenuOverlayRenderer::DrawMenuOverlay(Canvas, Font, ViewportBounds, MenuCopy);
         }
     }
 }

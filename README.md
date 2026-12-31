@@ -15,8 +15,8 @@
   <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white" alt="C++20" />
   <img src="https://img.shields.io/badge/Determinism-GCC%20%3D%3D%20Clang%20%3D%3D%20MSVC-2EA043" alt="3-Way Determinism" />
   <img src="https://img.shields.io/badge/HLSL-DXC%20SM6.0%20Verified-6F42C1" alt="DXC SM6.0 Verified" />
-  <img src="https://img.shields.io/badge/UE%205.9%20Editor-12%2F12%20DX12%20Pass-2EA043" alt="UE 5.9 Editor 12/12 DX12 Pass" />
-  <img src="https://img.shields.io/badge/Release-v0.6.0--alpha-E89D3C" alt="Release v0.6.0-alpha" />
+  <img src="https://img.shields.io/badge/UE%205.9%20Editor-15%2F15%20DX12%20Pass-2EA043" alt="UE 5.9 Editor 15/15 DX12 Pass" />
+  <img src="https://img.shields.io/badge/Release-v0.7.0--alpha-E89D3C" alt="Release v0.7.0-alpha" />
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
 
@@ -45,16 +45,17 @@ We verified `SpacewarCore`, HLSL shaders, and **real Unreal Engine 5.9.0 (`CL 61
 
 | Component | Target | Status | Measured Verification |
 | --- | --- | --- | --- |
-| **`SpacewarCore`** (Pure C++20) | Linux GCC 13.3 / Clang 18.1 / Windows MSVC 14.44 | **Built & Verified (`-Werror` / `/W4 /WX`)** | **10/10 CTest suites pass** (`0.23 s` MSVC Release) |
-| **Vertical Slice CLI Loop** | `--vertical-slice` (`Dorvi-293`) | **Verified PASS** | Flight → helm handoff → combat (`driveEff` `0.597`) → Engineering repair (`1.000`) → Beacon scan (`250` cr) → Act I complete → save/reload (`1,209 B`, `0.201 ms`) |
-| **3-Way Determinism** | GCC 13.3 == Clang 18.1 == MSVC 14.44 | **Verified** | `Dorvi-293`: `0xf060e6997f7dc62e` (3-way exact) · 1,000-sys `structuralXor`: `0x59099a6ca29b7a6b` (3-way exact, `12.003 ms`) · Raw IEEE-754 `rollingXor`: `0x9a36dffc90492acf` (GCC==Clang glibc) vs `0xafb9e94f3c005d97` (MSVC UCRT, ADR-007) |
-| **HLSL Shaders (`Shaders/Private/`)** | DXC SM 6.0 (`ps_6_0`, `-WX`) | **Compiled & Verified (DXIL)** | All **5** `.usf` libraries (including `VolumetricNebula.usf`) compile cleanly (`ShaderCompileHarness.hlsl` → `20,204 B` DXIL, 0 warnings/errors). UE 5.9 shader path `/Project/SPACEWAR` verified mounted at runtime |
-| **UE 5.9.0 Procedural Materials & Map** | `/Game/Spacewar/Materials/*` & `Maps/L_Dorvi293` | **Authored & DX12 SM6 Verified (`206 KB`)** | `Tools/ue59_generate_assets.py` compiled **11/11** custom-HLSL materials (`M_SpacewarStar`, `M_SpacewarPlanet`, `M_SpacewarAtmosphere`, `M_SpacewarBlackHole`, `M_SpacewarStarfield`, `M_SpacewarRing`, `M_SpacewarNebula`, `M_SpacewarInteriorHull`, `M_SpacewarInteriorDeck`, `M_SpacewarInteriorEmissive`, `M_SpacewarInteriorGlass`) as `custom-hlsl-verified` (0 fallbacks) + dark deep-space `L_Dorvi293.umap` set as default startup map |
-| **UE 5.9.0 Game & Editor Targets** | `SPACEWAREditor` & `SPACEWAR` Win64 Dev (UBT) | **Compiled & Linked (`UBT_EXIT=0`)** | All 3 Editor DLLs + `Binaries/Win64/SPACEWAR.exe` (`368,030,208 B`) built cleanly with `AudioMixer` (`USynthComponent`) and Editor-only `PythonScriptPlugin` & `EditorScriptingUtilities` |
-| **UE 5.9.0 Automation Suite** | `-d3d12 -PreferNvidia` (**RTX 4050, SM6**) | **12/12 PASS (0 Warnings, 0 Errors)** | `0.56 s` on `D3D12 (SM6)` (`LogD3D12RHI` `Adapter Id 0` = `NVIDIA GeForce RTX 4050 Laptop GPU`; UE `index.json` `devices[0].gPU` queries Windows primary display `Intel(R) UHD Graphics`). Covers determinism, shader mapping, 11/11 authored materials & `L_Dorvi293`, volumetric nebula + PBR interior + 12 3D panels, live 3D `ASpacewarProjectileActor` combat & AI salvos, `USpacewarAudioComponent` DSP & Part 15 vacuum muting, crew walk/repair, and Galaxy Map + Lattice Transit jump (`Dorvi-293` → `Aetvi-306`) |
-| **UE 5.9.0 Live `-game` Launch** | `-game -d3d12 -PreferNvidia` (`/Game/Spacewar/Maps/L_Dorvi293`) | **Verified (`GAMEMODE_EXIT=0`)** | Loaded `L_Dorvi293` (`0.193 s`), built `Dorvi-293` (`authoredMats=yes`, `M_SpacewarStarfield fallback=no`), spawned `ASpacewarInteriorActor` (`4` compartments, `3` sliding doors, `12` stations, `12` live 3D `UTextRenderComponent` panels, `152` meshes, `authoredPbr=4/4`) & `ASpacewarEnemyShipActor` |
+| **`SpacewarCore`** (Pure C++20) | Linux GCC 13.3 / Clang 18.1 / Windows MSVC 14.44 | **Built & Verified (`-Werror` / `/W4 /WX`)** | **10/10 CTest suites pass** (`0.26 s` MSVC Release) |
+| **Vertical Slice CLI Loop** | `--vertical-slice` (`Dorvi-293`) | **Verified PASS** | Flight → helm handoff → combat (`driveEff` `0.597`) → Engineering repair (`1.000`) → Beacon scan (`250` cr) → Act I complete → save/reload (`1,209 B`, `0.332 ms`) |
+| **3-Way Determinism** | GCC 13.3 == Clang 18.1 == MSVC 14.44 | **Verified** | `Dorvi-293`: `0xf060e6997f7dc62e` (3-way exact) · 1,000-sys `structuralXor`: `0x59099a6ca29b7a6b` (3-way exact, `23.987 ms` / `23.987 µs/sys` MSVC Release) · Raw IEEE-754 `rollingXor`: `0x9a36dffc90492acf` (GCC==Clang glibc) vs `0xafb9e94f3c005d97` (MSVC UCRT, ADR-007) |
+| **HLSL Shaders (`Shaders/Private/`)** | DXC SM 6.0 (`ps_6_0`, `-WX`) | **Compiled & Verified (DXIL)** | All **5** `.usf` libraries (including LUT-sampled `AtmosphericScattering.usf` & `VolumetricNebula.usf`) compile cleanly (`ShaderCompileHarness.hlsl` → `21,888 B` DXIL, 0 warnings/errors). UE 5.9 shader path `/Project/SPACEWAR` verified mounted at runtime |
+| **UE 5.9.0 Procedural Assets, LUT, MetaSound & Map** | `/Game/Spacewar/{Materials,Textures,Audio,Maps}/*` | **Authored & DX12 SM6 Verified (`308,299 B` / ~301 KB across 14 assets)** | `Tools/ue59_generate_assets.py` authored linear 256×64 Bruneton-Neyret Transmittance LUT (`T_SpacewarAtmoTransmittanceLUT.uasset`, `20,835 B`), native UE 5.9 MetaSound Source (`MS_Kestrel7_HullHum.uasset`, `73,202 B`), **11/11** `custom-hlsl-verified` materials (0 fallbacks, incl. LUT-wired `M_SpacewarAtmosphere`), and dark deep-space `L_Dorvi293.umap` (`21,782 B`) |
+| **UE 5.9.0 Game & Editor Targets** | `SPACEWAREditor` & `SPACEWAR` Win64 Dev (UBT) | **Compiled & Linked (`UBT_EXIT=0`)** | All 3 Editor DLLs + `Binaries/Win64/SPACEWAR.exe` built cleanly with `AudioMixer` (`USynthComponent` + MetaSound layer), `USpacewarHullAssembler`, `USpacewarScalabilityManager`, `FSpacewarMenuOverlayRenderer`, and Editor-only `PythonScriptPlugin` & `EditorScriptingUtilities` |
+| **UE 5.9.0 Automation Suite** | `-d3d12 -PreferNvidia` (**RTX 4050, SM6**) | **15/15 PASS (0 Warnings, 0 Errors)** | `0.695 s` on `D3D12 (SM6)` (`LogD3D12RHI` `Adapter Id 0` = `NVIDIA GeForce RTX 4050 Laptop GPU`; UE `index.json` `devices[0].gPU` reports Windows primary display `Intel(R) UHD Graphics`). Covers determinism, 11/11 authored materials, 256×64 Bruneton LUT + Part 17 scalability presets, 44-mesh *MV Kestrel-7* & 22-mesh *Vespera Raider-4* procedural PBR hulls, 9 ribbed interior arches + 3 live 3D Cockpit MFDs + `[C]` Airlock depressurization interlock, Esc Pause/Settings menu + 11-body Star-System Map waypoints, live 3D combat, `USynthComponent`/MetaSound vacuum gating, and Lattice Transit jump (`Dorvi-293` → `Aetvi-306`) |
+| **RTX 4050 1080p DX12 Scalability Profile** | `ASceneCapture2D` + DX12 `ReadRenderTargetPixel` fence (`1920×1080`) | **Measured (12 frames/preset)** | **Low:** `11.00 ms` (`90.9 FPS`, 8 vol steps, 75%, Lumen off) · **Medium:** `13.83 ms` (`72.3 FPS`, 14 steps, 85%) · **High:** `16.40 ms` (`61.0 FPS`, 20 steps, 100%) · **Ultra:** `19.83 ms` (`50.4 FPS`, 28 steps, 100%). Includes synchronous readback fence overhead (not an interactive viewport `stat unit` trace) |
+| **UE 5.9.0 Live `-game` Launch** | `-game -d3d12 -PreferNvidia` (`/Game/Spacewar/Maps/L_Dorvi293`) | **Verified (`GAMEMODE_EXIT=0`)** | Loaded `L_Dorvi293`, built `Dorvi-293` (`authoredMats=yes`, `2` stars, `8` planets, `7` atmospheres, `4` rings, `1,010` asteroids), assembled 44-mesh *MV Kestrel-7* (`authoredPbr=yes, authoredGlass=yes`), 22-mesh *Vespera Raider-4* (`authoredPbr=yes`), and 201-mesh `ASpacewarInteriorActor` (`9` ribbed arches, `12` 3D panels, `3` Cockpit MFDs, `authoredPbr=4/4`) |
 
-> **Honest Visual & Audio Scope Note:** All **11** UE 5.9 materials (`M_Spacewar*`) compile and render live custom HLSL shaders on DX12 SM6 RTX 4050. The walkable 4-compartment *MV Kestrel-7* interior (`ASpacewarInteriorActor`) is clad in the 4 authored uncheckered PBR materials (`M_SpacewarInteriorHull/Deck/Emissive/Glass`) with 12 live 3D `UTextRenderComponent` displays over procedural Engine BasicShapes geometry (sculpted FBX art meshes are not authored yet), and exterior spacecraft hulls (`ASpacewarShipPawn`, `ASpacewarEnemyShipActor`) remain placeholder cones. Diegetic procedural ship acoustics run on UE 5.9 native `USynthComponent` (`USpacewarAudioComponent`) rather than MetaSounds `.uasset` graphs. High-resolution 1920×1080 RTX 4050 transient showcase captures (`dorvi293_volumetric_nebula.png`, `kestrel7_pbr_interior_panels.png`, `dorvi293_combat_exchange.png`, keeping `L_Dorvi293.umap` clean) are archived in private Google Drive (`SPACEWAR/06_Test_Reports_And_Profiles/`).
+> **Honest Visual, Benchmark & Audio Scope Note:** All **11** UE 5.9 materials (`M_Spacewar*`), the **256×64 Bruneton-Neyret Transmittance LUT** (`T_SpacewarAtmoTransmittanceLUT.uasset`, `20,835 B`), and the native **MetaSound Source** (`MS_Kestrel7_HullHum.uasset`, `73,202 B`) are authored and DX12 SM6 verified on the RTX 4050. *MV Kestrel-7* exterior (`44` meshes), *Vespera Raider-4* exterior (`22` meshes), and the 4-compartment interior (`201` meshes) are **procedural Engine BasicShapes assemblies clad in the 4 authored uncheckered PBR materials** (external sculpted FBX art meshes are not authored yet, and close-up planetary horizons show Engine `BasicShapes/Sphere` polygonal tessellation). RTX 4050 scalability timings are measured via GPU-synchronized `ASceneCapture2D::CaptureScene` + `ReadRenderTargetPixel` fence (which includes readback sync overhead and differs from an interactive viewport `stat unit` trace). High-resolution 1920×1080 RTX 4050 transient showcase captures (`kestrel7_sculpted_orbit.png`, `kestrel7_cockpit_1p_mfd.png`, `kestrel7_ribbed_interior_airlock.png`, `dorvi293_bruneton_planet_horizon.png`, keeping `L_Dorvi293.umap` untouched) and `rtx4050_profile.json` are archived in private Google Drive (`SPACEWAR/06_Test_Reports_And_Profiles/`).
 
 > **Cross-OS Floating-Point Note (ADR-007):** Across 1,000 generated systems (5,399 planets), raw IEEE-754 bit hashes (`rollingXor`) match bit-for-bit on glibc (`GCC == Clang = 0x9a36dffc90492acf`), while MSVC/UCRT produces `0xafb9e94f3c005d97` due to 1-ULP transcendental differences (`std::pow`/`std::log`/`std::sin`/`std::cos`). We preserve canonical `ComputeSystemDigest` unchanged (where `Dorvi-293` matches all 3 compilers: `0xf060e6997f7dc62e`) and enforce `ComputeCanonicalStructuralDigest` 3-way across all 1,000 systems in CI.
 
@@ -78,29 +79,33 @@ flowchart TB
         Save["PersistenceManager\nVersioned Delta SaveArchive"]
     end
 
-    subgraph UE59["Tier 2: Unreal Engine 5.9.0 Modules (Editor & Game Built — 9/9 DX12 Pass)"]
+    subgraph UE59["Tier 2: Unreal Engine 5.9.0 Modules (Editor & Game Built — 15/15 DX12 Pass)"]
         Sub["USpacewarUniverseSubsystem"]
-        StarActor["ASpacewarStarSystemActor\nBinary Stars, Planets, Atmospheres, Rings, Beacon"]
-        MatLib["USpacewarMaterialLibrary\n6 Authored M_Spacewar* + Safe Fallback"]
+        StarActor["ASpacewarStarSystemActor\nBinary Stars, Planets, Atmospheres, Rings, Nebulae, Beacon"]
+        MatLib["USpacewarMaterialLibrary\n11 Authored M_Spacewar* + 256x64 Bruneton LUT"]
         Starfield["USpacewarStarfieldComponent"]
+        HullAsm["USpacewarHullAssembler\n44-Mesh Kestrel-7 & 22-Mesh Raider-4 PBR Hulls"]
+        ScaleMgr["USpacewarScalabilityManager\nLow / Medium / High / Ultra Presets"]
         FlightComp["USpacewarFlightComponent"]
         ShipComp["USpacewarShipSystemsComponent"]
         IntComp["USpacewarInteriorComponent"]
-        IntActor["ASpacewarInteriorActor & ASpacewarCrewCharacter\nWalkable 4-Room Kestrel-7 (BasicShapes) + E-Key Repair"]
-        CbtComp["USpacewarCombatComponent"]
+        IntActor["ASpacewarInteriorActor & ASpacewarCrewCharacter\n201-Mesh PBR Interior, 9 Arches, 3 MFDs, Airlock Cycle"]
+        CbtComp["USpacewarCombatComponent & ASpacewarProjectileActor"]
+        AudioComp["USpacewarAudioComponent\nUSynthComponent DSP + MS_Kestrel7_HullHum MetaSound"]
         ExpComp["USpacewarExplorationComponent"]
         Transit["USpacewarTransitController & FSpacewarGalaxyMapRenderer\nG-Key Galaxy Map + J-Key Lattice Transit"]
         Enemy["ASpacewarEnemyShipActor\nAI Raider (Vespera Raider-4)"]
-        HUD["ASpacewarHUD\nTactical HUD + System Map + Galaxy Map"]
-        Pawn["ASpacewarShipPawn\n1P/3P, Seat Handoff, EnhancedInput"]
+        HUD["ASpacewarHUD\n1P Instruments, 2.5D Map, Esc Pause/Settings Overlay"]
+        Pawn["ASpacewarShipPawn\n1P/3P + Chase Zoom, Seat Handoff, EnhancedInput"]
         SaveUE["USpacewarSaveGame\nAsyncSaveGameToSlot"]
     end
 
     subgraph GPU["Custom HLSL Shaders & UE Materials (DXC SM 6.0 + RTX 4050 Verified)"]
         S1["ProceduralStarfield.usf -> M_SpacewarStar / M_SpacewarStarfield"]
         S2["ProceduralPlanetSurface.usf -> M_SpacewarPlanet / M_SpacewarRing"]
-        S3["AtmosphericScattering.usf -> M_SpacewarAtmosphere"]
+        S3["AtmosphericScattering.usf + T_SpacewarAtmoTransmittanceLUT -> M_SpacewarAtmosphere"]
         S4["BlackHoleLensing.usf -> M_SpacewarBlackHole"]
+        S5["VolumetricNebula.usf -> M_SpacewarNebula"]
     end
 
     Types --> RNG --> Coords --> Gen
@@ -126,6 +131,11 @@ flowchart TB
     MatLib --> S2
     MatLib --> S3
     MatLib --> S4
+    MatLib --> S5
+    HullAsm --> Pawn
+    HullAsm --> Enemy
+    ScaleMgr --> HUD
+    AudioComp --> Pawn
     Flight --> FlightComp --> Pawn
     Ship --> ShipComp --> Pawn
     Interior --> IntComp --> IntActor --> Pawn
@@ -200,7 +210,7 @@ ctest --test-dir build-gcc --output-on-failure
 
 ### 3. Build, Generate Assets & Test UE 5.9.0
 
-Unreal Engine 5.9.0 (`$env:USERPROFILE\Epic Games\UE_5.9`, CL `61469031`) and `.NET Framework SDK 4.8.1` are verified. To build both targets, regenerate the 6 custom-HLSL materials + `/Game/Spacewar/Maps/L_Dorvi293`, and run all 9 UE 5.9 automation tests on DX12 RTX 4050:
+Unreal Engine 5.9.0 (`$env:USERPROFILE\Epic Games\UE_5.9`, CL `61469031`) and `.NET Framework SDK 4.8.1` are verified. To build both targets, regenerate the 11 custom-HLSL materials + 256×64 Bruneton LUT + MetaSound `MS_Kestrel7_HullHum` + `/Game/Spacewar/Maps/L_Dorvi293`, and run all 15 UE 5.9 automation tests on DX12 RTX 4050:
 
 ```powershell
 & "$env:USERPROFILE\Epic Games\UE_5.9\Engine\Build\BatchFiles\Build.bat" SPACEWAREditor Win64 Development -Project="$PWD\SPACEWAR.uproject" -WaitMutex -NoHotReloadFromIDE
@@ -219,14 +229,14 @@ SPACEWAR/
 ├── CMakeLists.txt                  # Pure C++20 SpacewarCore build (GCC/Clang/MSVC)
 ├── assets/banner.png               # Original hero banner key art
 ├── Config/                         # DefaultEngine.ini (L_Dorvi293), DefaultGame.ini, DefaultInput.ini
-├── Content/Spacewar/               # Lean (~115 KB) UE 5.9 L_Dorvi293.umap & 6 M_Spacewar* materials
+├── Content/Spacewar/               # Lean (308 KB, 14 assets): L_Dorvi293.umap, 11 M_Spacewar*, Bruneton LUT, MS_Kestrel7_HullHum
 ├── Source/
 │   ├── SPACEWAR.Target.cs          # UE 5.9 Game target
 │   ├── SPACEWAREditor.Target.cs    # UE 5.9 Editor target
 │   ├── SpacewarCore/               # Tier 1: Pure C++20 deterministic simulation library
-│   ├── SpacewarRendering/          # Tier 2: Shader mapping, material loader & GPU starfield
-│   └── Spacewar/                   # Tier 2: UE subsystem, star system, ship/interior/crew, transit & Galaxy Map HUD
-├── Shaders/Private/                # Custom HLSL (.usf) libraries (DXC SM 6.0 & UE 5.9 DX12 verified)
+│   ├── SpacewarRendering/          # Tier 2: Shader mapping, material/LUT loader & GPU starfield
+│   └── Spacewar/                   # Tier 2: UE subsystem, star system, procedural hulls, interior/crew, audio, scalability, menu & HUD
+├── Shaders/Private/                # 5 custom HLSL (.usf) libraries (DXC SM 6.0 & UE 5.9 DX12 verified)
 ├── Tests/                          # 10 automated C++20 test suites + HLSL compile harness
 ├── Tools/                          # spacewar_sim_cli.cpp, ue59_generate_assets.py & drive_sync.py
 └── docs/                           # 25 architecture, design, lore & verification docs
@@ -238,14 +248,14 @@ SPACEWAR/
 
 | Phase | Milestone | Status |
 | --- | --- | --- |
-| **Phase 0** | Project Foundation | **COMPLETE** (UE 5.9.0 Editor + Game + 12/12 DX12 Tests Pass; [#1](https://github.com/DuhItzAniket/SPACEWAR/issues/1) closed) |
-| **Phase 1** | First Procedural Star System (`Dorvi-293`) | **COMPLETE (Vertical Slice)** (`L_Dorvi293.umap`, 11/11 DX12 SM6 custom-HLSL materials, binary stars, 8 planets, 7 atmospheres, 4 rings, Beacon, 1,010 asteroids, 6-DOF flight, 1P/3P, Tactical HUD + 2.5D Inclined Star-System Map; [#2](https://github.com/DuhItzAniket/SPACEWAR/issues/2), [#4](https://github.com/DuhItzAniket/SPACEWAR/issues/4) closed; [#3](https://github.com/DuhItzAniket/SPACEWAR/issues/3), [#5](https://github.com/DuhItzAniket/SPACEWAR/issues/5)) |
-| **Phase 2** | Walkable *MV Kestrel-7* Interior | **Playable (Uncheckered PBR BasicShapes)** (`ASpacewarInteriorActor` 4 rooms/3 animated sliding doors/12 stations + 4 authored PBR materials + canopy glass + `ASpacewarCrewCharacter` `[E]/[I]/[R]/[T]/[F]` seat handoff preserving flight; [#7](https://github.com/DuhItzAniket/SPACEWAR/issues/7) closed; sculpted FBX mesh pass tracked in [#6](https://github.com/DuhItzAniket/SPACEWAR/issues/6)) |
-| **Phase 3** | Physical Ship Maintenance & Repairs | **COMPLETE (In-Engine)** (12 live 3D `UTextRenderComponent` maintenance displays + beacon strips, `[E]/[I]/[R]` diagnose → isolate → repair → re-enable, spare parts, emergency brownout/overheat/airlock-pressure lighting & `USynthComponent` cockpit alarms verified; [#8](https://github.com/DuhItzAniket/SPACEWAR/issues/8) closed) |
-| **Phase 4** | Tactical Space Combat & AI | **COMPLETE (Vertical Slice)** (live 3D `ASpacewarProjectileActor` railgun/pulse laser/homing torpedo salvos, `Vespera Raider-4` AI firing + directional shield-hit pulses, 3D-projected lead reticle + 4-quadrant shield compass, real subsystem damage mirroring & audio transients; [#9](https://github.com/DuhItzAniket/SPACEWAR/issues/9) closed; sculpted ship hull meshes pending) |
+| **Phase 0** | Project Foundation | **COMPLETE** (UE 5.9.0 Editor + Game + 15/15 DX12 Tests Pass; [#1](https://github.com/DuhItzAniket/SPACEWAR/issues/1) closed) |
+| **Phase 1** | First Procedural Star System (`Dorvi-293`) | **Vertical Slice Complete — Polish Tracked** (`L_Dorvi293.umap`, 11/11 DX12 SM6 custom-HLSL materials, 256×64 Bruneton LUT, 6-DOF flight, 1P/3P + chase zoom, 1P pitch ladder/roll arc/prograde-retrograde/waypoint chevron, interactive 2.5D Star-System Map + Esc Pause/Settings overlay; [#2](https://github.com/DuhItzAniket/SPACEWAR/issues/2), [#4](https://github.com/DuhItzAniket/SPACEWAR/issues/4) closed; interactive mouse pitch/yaw & HUD `OrbitalTelemetry` tracked in [#3](https://github.com/DuhItzAniket/SPACEWAR/issues/3), [#5](https://github.com/DuhItzAniket/SPACEWAR/issues/5)) |
+| **Phase 2** | Walkable *MV Kestrel-7* Interior | **COMPLETE (Procedural PBR Assembly)** (`ASpacewarInteriorActor` 201 meshes, 9 ribbed structural arches, recessed canopy mullions & glass, 3 live 3D Cockpit MFDs, 12 live 3D station panels, 3 animated sliding doors, `[C]` interactive Airlock depressurization interlock, `ASpacewarCrewCharacter` `[E]/[I]/[R]/[T]/[C]/[F]` preserving flight; [#6](https://github.com/DuhItzAniket/SPACEWAR/issues/6), [#7](https://github.com/DuhItzAniket/SPACEWAR/issues/7) closed; external sculpted FBX art optional future upgrade) |
+| **Phase 3** | Physical Ship Maintenance & Repairs | **COMPLETE (In-Engine)** (12 live 3D `UTextRenderComponent` maintenance displays + beacon strips, `[E]/[I]/[R]` diagnose → isolate → repair → re-enable, spare parts, emergency brownout/overheat/airlock-pressure lighting & cockpit alarms verified; [#8](https://github.com/DuhItzAniket/SPACEWAR/issues/8) closed) |
+| **Phase 4** | Tactical Space Combat & AI | **COMPLETE (Vertical Slice)** (44-mesh *MV Kestrel-7* & 22-mesh *Vespera Raider-4* procedural PBR exteriors with dynamic plumes, live 3D `ASpacewarProjectileActor` railgun/pulse laser/homing torpedo salvos, `Vespera Raider-4` AI firing + directional shield-hit pulses, 3D-projected lead reticle + 4-quadrant shield compass, subsystem damage mirroring & audio transients; [#9](https://github.com/DuhItzAniket/SPACEWAR/issues/9) closed) |
 | **Phase 5** | Multi-System Universe & Lattice Transit | **COMPLETE (In-Engine)** (`USpacewarTransitController` non-blocking 50-ly sector streaming, `G`-key Vector Glass Galaxy Map, `J`-key Lattice Transit jump `Dorvi-293` → `Aetvi-306` + async save verified; [#10](https://github.com/DuhItzAniket/SPACEWAR/issues/10) closed) |
 | **Phase 6** | Exploration Scanner & *Space War* Narrative | **COMPLETE (Vertical Slice)** (`ExplorationNarrative`, progressive `Tab` lidar scan bar, passive contacts list, discovery toast, `[Y]/[N]` Act I Tidal Lattice Beacon branching decision banner + persistent `SaveArchive` flags; [#11](https://github.com/DuhItzAniket/SPACEWAR/issues/11) closed) |
-| **Phase 7** | Volumetric Nebulae, Atmospheric LUTs, Black-Hole Lensing & Audio | `VolumetricNebula.usf` + `M_SpacewarNebula` + `USpacewarAudioComponent` (`USynthComponent` Part 15 vacuum discipline) DX12-verified; Bruneton precomputed LUTs, MetaSounds `.uasset` graphs & GPU profiling pending ([#12](https://github.com/DuhItzAniket/SPACEWAR/issues/12)) |
+| **Phase 7** | Volumetric Nebulae, Atmospheric LUTs, Black-Hole Lensing, Scalability & Audio | **COMPLETE (DX12 RTX 4050 Profiled)** (`VolumetricNebula.usf` + `M_SpacewarNebula`, 256×64 Bruneton-Neyret Transmittance LUT `T_SpacewarAtmoTransmittanceLUT` wired into `M_SpacewarAtmosphere`, `M_SpacewarBlackHole`, `USpacewarScalabilityManager` Low/Med/High/Ultra presets, `USpacewarAudioComponent` `USynthComponent` + native MetaSound `MS_Kestrel7_HullHum.uasset` with Part 15 vacuum muting, and GPU-synchronized RTX 4050 1080p benchmark archived to Drive; [#12](https://github.com/DuhItzAniket/SPACEWAR/issues/12) closed) |
 | **Phase 8** | Multi-Galaxy & Planetary Surface Expansion | Planned |
 
 ---

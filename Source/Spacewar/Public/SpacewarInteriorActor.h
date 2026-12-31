@@ -26,6 +26,66 @@ enum class ESpacewarInteriorSurfaceType : uint8
     Glass = 3
 };
 
+/**
+ * Snapshot rendered onto the 3 live 3D diegetic Cockpit MFD screens mounted on the MV Kestrel-7 helm.
+ */
+USTRUCT(BlueprintType)
+struct SPACEWAR_API FSpacewarCockpitMfdTelemetry
+{
+    GENERATED_BODY()
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    double SpeedMps = 0.0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    bool bFlightAssistEnabled = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    double PropellantKg = 0.0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    float ThrottlePercent = 0.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    double HullIntegrity = 1.0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    double HullTemperatureK = 295.0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    double OxygenLevel = 1.0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    double ShieldCharge = 1.0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    bool bBrownoutActive = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    bool bOverheatWarning = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    bool bOxygenWarning = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    FString SystemName = TEXT("Dorvi-293");
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    FString TargetCallsign = TEXT("NONE");
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    double TargetRangeMeters = 0.0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    FString TargetStatus = TEXT("CLEAR");
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    FString ActiveWeaponName = TEXT("RAILGUN");
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    FString ActiveObjectiveTitle = TEXT("Survey Dorvi-293");
+};
+
 USTRUCT(BlueprintType)
 struct SPACEWAR_API FSpacewarBulkheadDoorVisual
 {
@@ -199,6 +259,39 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Interior")
     void UpdateStationStatusVisuals();
 
+    // Updates the 3 live 3D Cockpit MFD displays (Left: Flight, Center: Systems, Right: Tactical/Act I).
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Cockpit")
+    void UpdateCockpitMFDs(const FSpacewarCockpitMfdTelemetry& Telemetry);
+
+    // Pulls live telemetry directly from the attached ASpacewarShipPawn into the 3 Cockpit MFD displays.
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Cockpit")
+    void RefreshCockpitMFDsFromAttachedShip();
+
+    // Seals Airlock inner hatch (Door 3), pulses warning beacons, and toggles Airlock pressurization with interlock enforcement.
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Airlock")
+    bool CycleAirlockPressurization(USpacewarInteriorComponent* InInteriorComp = nullptr);
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Airlock")
+    bool IsAirlockPressurized() const;
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Airlock")
+    int32 GetAirlockCycleCount() const { return AirlockCycleCount; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Airlock")
+    FString GetAirlockPressureStatusText() const;
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Cockpit")
+    FVector GetPilotSeatEyeLocalLocation() const { return FVector(524.0, 0.0, 134.0); }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Cockpit")
+    int32 GetCockpitMfdCount() const;
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Cockpit")
+    FString GetCockpitMfdText(int32 MfdIndex) const;
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
+    int32 GetRibbedArchCount() const { return RibbedArchCount; }
+
     // Resolves ship-local walkable character movement against hull walls, closed bulkheads, and consoles.
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
     FVector ResolveWalkableLocalPosition(const FVector& FromLocalPosCm, const FVector& DesiredLocalPosCm, float CapsuleRadiusCm = 32.0f) const;
@@ -318,6 +411,18 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Lighting")
     TObjectPtr<UPointLightComponent> AirlockPressureWarningLight;
 
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Cockpit")
+    TObjectPtr<UTextRenderComponent> CockpitMfdLeftText;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Cockpit")
+    TObjectPtr<UTextRenderComponent> CockpitMfdCenterText;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Cockpit")
+    TObjectPtr<UTextRenderComponent> CockpitMfdRightText;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Airlock")
+    TObjectPtr<UTextRenderComponent> AirlockOuterHatchLabelText;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Interior")
     float DoorSlideSpeed = 3.5f;
 
@@ -375,6 +480,12 @@ private:
     void BuildDorsalCargoBay();
     void BuildVentralAirlock();
     void BuildColorCodedConduits();
+    void AddRibbedBulkheadArch(
+        USceneComponent* Parent,
+        const FString& ArchPrefix,
+        float ArchXCm,
+        float HalfWidthCm,
+        float CeilingZCm);
     void BuildBulkheadDoor(
         int32 DoorId,
         const FString& DoorName,
@@ -471,4 +582,12 @@ private:
     bool bOverheatAlarmLightingActive = false;
     bool bAirlockPressureWarningActive = false;
     float LightingElapsedSeconds = 0.0f;
+
+    int32 RibbedArchCount = 0;
+    int32 AirlockCycleCount = 0;
+    FString LastMfdTextLeft;
+    FString LastMfdTextCenter;
+    FString LastMfdTextRight;
+    FString LastAirlockHatchLabelText;
+    bool bExternalMfdOverrideActive = false;
 };

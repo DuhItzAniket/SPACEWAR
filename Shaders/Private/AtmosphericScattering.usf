@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
-// Space War — Bruneton-Inspired Analytical Atmospheric Scattering (HLSL / UE 5.9)
-// NOTE: Authored for UE 5.9 SM6 — awaiting GPU shader compilation on target workstation.
+// Space War — Bruneton-Neyret Inspired Analytical & Precomputed Transmittance LUT
+// Atmospheric Scattering Library (HLSL / UE 5.9 DX12 SM6)
 
 #pragma once
 
@@ -13,13 +13,24 @@ float SW_RayleighPhase(float CosTheta)
 
 float SW_MiePhaseHG(float CosTheta, float G)
 {
-    float g2 = G * G;
-    float denom = pow(max(1.0 + g2 - 2.0 * G * CosTheta, 1e-4), 1.5);
+    float g = clamp(G, -0.92, 0.92);
+    float g2 = g * g;
+    float denom = pow(max(1.0 + g2 - 2.0 * g * CosTheta, 1e-4), 1.5);
     return (1.0 / (4.0 * SW_PI)) * ((1.0 - g2) / denom);
 }
 
-// Computes orbital horizon rim scattering without requiring an expensive full-screen LUT
-// during Phase 1; Phase 7 upgrades this module to precomputed Bruneton-Neyret transmittance LUTs.
+// Maps (CosZenith in [-0.25, 1.0], NormalizedAltitude in [0, 1]) to 256x64
+// precomputed Bruneton-Neyret Transmittance LUT UV coordinates with half-texel inset.
+float2 SW_ComputeTransmittanceLutUV(float CosZenith, float NormalizedAltitude)
+{
+    float uNorm = sqrt(saturate((CosZenith + 0.25) / 1.25));
+    float vNorm = sqrt(saturate(NormalizedAltitude));
+    float u = lerp(0.5 / 256.0, 1.0 - 0.5 / 256.0, uNorm);
+    float v = lerp(0.5 / 64.0, 1.0 - 0.5 / 64.0, vNorm);
+    return float2(u, v);
+}
+
+// Analytical orbital horizon rim scattering (retained for full backward compatibility).
 float3 SW_EvaluateAtmosphereRim(
     float3 SurfaceNormal,
     float3 ViewDir,
@@ -39,4 +50,53 @@ float3 SW_EvaluateAtmosphereRim(
 
     float3 scatter = RayleighColor * rayleigh + float3(1.0, 0.88, 0.70) * mie;
     return scatter * horizon * dayTerminator;
+}
+
+// Precomputed Bruneton-Neyret Transmittance LUT atmospheric scattering evaluation.
+// Uses precomputed SunTransmittanceLUT (solar ray extinction through Rayleigh+Mie+Ozone)
+// and ViewTransmittanceLUT (limb air-mass attenuation) to produce physically grounded
+// sunlit Rayleigh azure limbs and golden-crimson sunset terminators.
+float3 SW_EvaluateAtmosphereRimWithLUT(
+    float3 SurfaceNormal,
+    float3 ViewDir,
+    float3 SunDir,
+    float3 RayleighColor,
+    float OpticalDepth,
+    float MieFactor,
+    float3 SunTransmittanceLUT,
+    float3 ViewTransmittanceLUT)
+{
+    float ndotv = saturate(dot(SurfaceNormal, ViewDir));
+    float ndotl = dot(SurfaceNormal, SunDir);
+    float cosTheta = dot(ViewDir, -SunDir);
+
+    // Limb air-mass factor: peaks sharply near grazing orbital horizon
+    float horizon = pow(max(1.0 - ndotv, 1e-5), 2.85);
+    float innerHalo = pow(max(1.0 - ndotv, 1e-5), 1.35) * 0.28;
+    float limbProfile = horizon + innerHalo;
+
+    // Terminator smooth mask extending slightly past 90 deg for twilight refraction glow
+    float dayTerminator = smoothstep(-0.26, 0.38, ndotl);
+    float termDelta = (ndotl + 0.03) * 4.8;
+    float twilightBand = exp(-(termDelta * termDelta));
+
+    // Precomputed linear transmittance RGB from 256x64 Bruneton-Neyret LUT
+    float3 sunT = saturate(SunTransmittanceLUT);
+    float3 viewT = saturate(ViewTransmittanceLUT);
+    float3 pathInScatter = saturate(1.0 - viewT * exp(-max(OpticalDepth, 0.05) * 0.45));
+
+    float rayleighPhase = SW_RayleighPhase(cosTheta) * (4.0 * SW_PI);
+    float miePhase = SW_MiePhaseHG(cosTheta, 0.76) * (4.0 * SW_PI);
+
+    // Physical sunset reddening emerges directly from short-wavelength Rayleigh attenuation in sunT
+    float3 rayleighScatter = RayleighColor * rayleighPhase * max(OpticalDepth, 0.0) * (0.25 + 0.75 * sunT);
+    float3 mieForward = lerp(float3(1.0, 0.66, 0.34), float3(1.0, 0.92, 0.80), saturate(ndotl + 0.2))
+                      * miePhase * max(MieFactor, 0.0) * sunT * smoothstep(-0.18, 0.24, ndotl);
+
+    // Warm sunset/twilight ozone & multi-scatter terminator tint driven by LUT transmittance ratio
+    float sunsetWarmth = saturate((sunT.r - sunT.b) * 1.65) * twilightBand;
+    float3 twilightGlow = float3(1.0, 0.44, 0.16) * sunsetWarmth * max(OpticalDepth, 0.1) * 0.72;
+
+    float3 totalScatter = (rayleighScatter + mieForward * 0.55) * (0.45 + 0.55 * pathInScatter) + twilightGlow;
+    return totalScatter * limbProfile * dayTerminator;
 }
