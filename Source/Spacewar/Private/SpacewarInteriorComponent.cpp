@@ -16,13 +16,13 @@ bool USpacewarInteriorComponent::ExitPilotSeat(USpacewarFlightComponent* FlightC
     const SpacewarCore::AutopilotMode Mode = bHoldAttitude
         ? SpacewarCore::AutopilotMode::HoldAttitude
         : SpacewarCore::AutopilotMode::CoastInertial;
-    return Simulation.ExitPilotSeat(Mode, FlightComponent->GetState());
+    return Simulation.ExitPilotSeat(Mode, FlightComponent->GetFlightState());
 }
 
 bool USpacewarInteriorComponent::EnterPilotSeat(USpacewarFlightComponent* FlightComponent)
 {
     if (!FlightComponent) return false;
-    return Simulation.EnterPilotSeat(FlightComponent->GetState());
+    return Simulation.EnterPilotSeat(FlightComponent->GetFlightState());
 }
 
 bool USpacewarInteriorComponent::ToggleDoor(int32 DoorId, bool bOverridePressureSafety)

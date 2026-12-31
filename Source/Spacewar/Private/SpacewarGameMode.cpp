@@ -4,6 +4,8 @@
 #include "SpacewarGameMode.h"
 #include "Engine/World.h"
 #include "Spacewar.h"
+#include "SpacewarEnemyShipActor.h"
+#include "SpacewarHUD.h"
 #include "SpacewarShipPawn.h"
 #include "SpacewarStarSystemActor.h"
 #include "SpacewarUniverseSubsystem.h"
@@ -11,6 +13,7 @@
 ASpacewarGameMode::ASpacewarGameMode()
 {
     DefaultPawnClass = ASpacewarShipPawn::StaticClass();
+    HUDClass = ASpacewarHUD::StaticClass();
 }
 
 void ASpacewarGameMode::BeginPlay()
@@ -22,6 +25,11 @@ void ASpacewarGameMode::BeginPlay()
         FActorSpawnParameters Params;
         Params.Name = TEXT("ActiveStarSystemActor");
         World->SpawnActor<ASpacewarStarSystemActor>(ASpacewarStarSystemActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, Params);
-        UE_LOG(LogSpacewar, Log, TEXT("SpacewarGameMode spawned ASpacewarStarSystemActor for initial playable system."));
+
+        FActorSpawnParameters RaiderParams;
+        RaiderParams.Name = TEXT("VesperaRaiderActor");
+        World->SpawnActor<ASpacewarEnemyShipActor>(ASpacewarEnemyShipActor::StaticClass(), FVector(18000.0f, 6000.0f, 0.0f), FRotator(0.0f, 180.0f, 0.0f), RaiderParams);
+
+        UE_LOG(LogSpacewar, Log, TEXT("SpacewarGameMode spawned ASpacewarStarSystemActor and ASpacewarEnemyShipActor."));
     }
 }

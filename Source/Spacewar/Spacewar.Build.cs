@@ -17,6 +17,7 @@ public class Spacewar : ModuleRules
             "Engine",
             "InputCore",
             "EnhancedInput",
+            "RenderCore",
             "SpacewarCore",
             "SpacewarRendering"
         });

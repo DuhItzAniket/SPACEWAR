@@ -38,8 +38,26 @@ public:
         const SpacewarCore::OriginShiftFrame& OriginFrame,
         const SpacewarCore::ScaleModel& Scale);
 
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
+    int32 GetBuiltStarCount() const { return BuiltStarCount; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
+    int32 GetBuiltPlanetCount() const { return PlanetMeshes.Num(); }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
+    int32 GetBuiltRingCount() const { return RingMeshes.Num(); }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
+    bool HasBuiltBeaconMarker() const { return BeaconMesh != nullptr; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
+    int32 GetAsteroidInstanceCount() const;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Assets")
     TObjectPtr<UStaticMesh> SphereMeshAsset;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Assets")
+    TObjectPtr<UStaticMesh> RingMeshAsset;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Assets")
     TObjectPtr<UStaticMesh> AsteroidMeshAsset;
@@ -69,6 +87,17 @@ protected:
     virtual void BeginPlay() override;
 
 private:
+    int32 BuiltStarCount = 0;
+
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> CompanionStarMeshes;
+
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> PlanetMeshes;
+
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> RingMeshes;
+
+    UPROPERTY()
+    TObjectPtr<UStaticMeshComponent> BeaconMesh;
 };

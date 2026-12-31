@@ -1,0 +1,220 @@
+// Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
+
+#include "SpacewarHUD.h"
+#include "Engine/Canvas.h"
+#include "Engine/Engine.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
+#include "SpacewarCombatComponent.h"
+#include "SpacewarEnemyShipActor.h"
+#include "SpacewarCore/Coordinates.h"
+#include "SpacewarCore/DeterministicRng.h"
+#include "SpacewarCore/InteriorSystem.h"
+#include "SpacewarCore/UniverseGenerator.h"
+#include "SpacewarExplorationComponent.h"
+#include "SpacewarFlightComponent.h"
+#include "SpacewarInteriorComponent.h"
+#include "SpacewarShipPawn.h"
+#include "SpacewarShipSystemsComponent.h"
+#include "SpacewarUniverseSubsystem.h"
+
+void ASpacewarHUD::DrawHUD()
+{
+    Super::DrawHUD();
+    if (!Canvas || !GEngine) return;
+
+    UFont* Font = GEngine->GetSmallFont();
+    const FLinearColor Teal(0.28f, 0.90f, 0.84f, 1.0f);
+    const FLinearColor Amber(0.95f, 0.67f, 0.25f, 1.0f);
+    const FLinearColor AlertRed(1.0f, 0.28f, 0.22f, 1.0f);
+    const FLinearColor PanelBg(0.02f, 0.04f, 0.06f, 0.68f);
+
+    UGameInstance* GI = GetGameInstance();
+    USpacewarUniverseSubsystem* Univ = GI ? GI->GetSubsystem<USpacewarUniverseSubsystem>() : nullptr;
+    ASpacewarShipPawn* Ship = Cast<ASpacewarShipPawn>(GetOwningPawn());
+
+    // Top-left panel: Navigation & Flight telemetry
+    DrawRect(PanelBg, 18.0f, 18.0f, 390.0f, 150.0f);
+    float Y = 28.0f;
+    if (Univ)
+    {
+        DrawText(FString::Printf(TEXT("SPACE WAR  //  SYSTEM: %s"), *Univ->GetActiveSystemName()), Amber, 30.0f, Y, Font, 1.15f);
+        Y += 20.0f;
+        DrawText(FString::Printf(TEXT("DIGEST: %s  |  PLANETS: %d"), *Univ->GetActiveSystemDigestHex(), Univ->GetActivePlanetCount()), Teal, 30.0f, Y, Font, 1.0f);
+        Y += 20.0f;
+    }
+
+    if (Ship)
+    {
+        const FString CamStr = (Ship->GetCameraMode() == ESpacewarCameraMode::FirstPersonCockpit) ? TEXT("1P COCKPIT") : TEXT("3P CHASE");
+        const FString CtrlStr = (Ship->InteriorComponent && Ship->InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior)
+            ? FString::Printf(TEXT("ON-FOOT: %s"), UTF8_TO_TCHAR(SpacewarCore::InteriorSimulation::CompartmentName(static_cast<SpacewarCore::CompartmentId>(Ship->InteriorComponent->GetCurrentCompartment()))))
+            : TEXT("PILOTING");
+        DrawText(FString::Printf(TEXT("CAM: %s  |  MODE: %s"), *CamStr, *CtrlStr), Teal, 30.0f, Y, Font, 1.0f);
+        Y += 20.0f;
+
+        if (Ship->FlightComponent)
+        {
+            DrawText(FString::Printf(TEXT("ASSIST: %s  |  SPEED: %.1f m/s"),
+                Ship->FlightComponent->IsFlightAssistEnabled() ? TEXT("ON") : TEXT("OFF"),
+                Ship->FlightComponent->GetCurrentSpeedMps()), Teal, 30.0f, Y, Font, 1.0f);
+            Y += 20.0f;
+            DrawText(FString::Printf(TEXT("PROPELLANT: %.0f kg"), Ship->FlightComponent->GetRemainingPropellantKg()), Teal, 30.0f, Y, Font, 1.0f);
+        }
+
+        // Bottom-left panel: Ship Systems & Warnings
+        const float By = Canvas->ClipY - 155.0f;
+        DrawRect(PanelBg, 18.0f, By, 390.0f, 136.0f);
+        float Sy = By + 10.0f;
+        if (Ship->ShipSystemsComponent)
+        {
+            const auto& T = Ship->ShipSystemsComponent->GetMutableManager().GetTelemetry();
+            DrawText(TEXT("MV KESTREL-7  //  SHIP SYSTEMS"), Amber, 30.0f, Sy, Font, 1.05f); Sy += 20.0f;
+            DrawText(FString::Printf(TEXT("HULL: %.0f%%  |  DRIVE EFF: %.0f%%"), T.hullIntegrity * 100.0, Ship->ShipSystemsComponent->GetMainDriveEfficiency() * 100.0), Teal, 30.0f, Sy, Font, 1.0f); Sy += 18.0f;
+            DrawText(FString::Printf(TEXT("TEMP: %.0f K  |  O2: %.0f%%"), T.hullTemperatureK, T.oxygenLevel * 100.0), Teal, 30.0f, Sy, Font, 1.0f); Sy += 18.0f;
+            const double ShieldPct = Ship->CombatComponent ? (Ship->CombatComponent->GetAverageShieldCharge() * 100.0) : (T.shieldCharge * 100.0);
+            DrawText(FString::Printf(TEXT("SHIELDS: %.0f%%  |  PARTS: %d"), ShieldPct, Ship->ShipSystemsComponent->SpareParts), Teal, 30.0f, Sy, Font, 1.0f); Sy += 20.0f;
+
+            FString Warnings;
+            if (T.bBrownoutActive) Warnings += TEXT("[BROWNOUT] ");
+            if (T.bOverheatWarning) Warnings += TEXT("[OVERHEAT] ");
+            if (T.bOxygenWarning) Warnings += TEXT("[OXYGEN LOW] ");
+            if (!Warnings.IsEmpty())
+            {
+                DrawText(Warnings, AlertRed, 30.0f, Sy, Font, 1.05f);
+            }
+        }
+
+        // Top-right panel: Objective & Keybinds
+        const float Rx = Canvas->ClipX - 418.0f;
+        DrawRect(PanelBg, Rx, 18.0f, 400.0f, 152.0f);
+        float Ry = 28.0f;
+        if (Ship->ExplorationComponent)
+        {
+            DrawText(TEXT("ACT I OBJECTIVE"), Amber, Rx + 12.0f, Ry, Font, 1.05f); Ry += 18.0f;
+            DrawText(Ship->ExplorationComponent->GetActiveObjectiveTitle(), Teal, Rx + 12.0f, Ry, Font, 1.0f); Ry += 20.0f;
+            DrawText(FString::Printf(TEXT("DISCOVERED: %d  |  SCANNED: %d  |  DATA: %d CR"),
+                Ship->ExplorationComponent->GetDiscoveredCount(),
+                Ship->ExplorationComponent->GetScannedCount(),
+                Ship->ExplorationComponent->GetExplorationDataCredits()), Teal, Rx + 12.0f, Ry, Font, 0.95f); Ry += 24.0f;
+        }
+        DrawText(TEXT("WASD/Space/Ctrl: Thrust | Q/E: Roll | V: Cam | Z: Assist"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f); Ry += 16.0f;
+        DrawText(TEXT("F: Seat | 1-4: Rooms | R: Repair | Tab: Scan | M: Map"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f);
+
+        // Bottom-right panel: Nearest hostile target telemetry
+        if (UWorld* World = GetWorld())
+        {
+            ASpacewarEnemyShipActor* NearestEnemy = nullptr;
+            double BestDist = TNumericLimits<double>::Max();
+            for (TActorIterator<ASpacewarEnemyShipActor> It(World); It; ++It)
+            {
+                const double D = FVector::Dist(Ship->GetActorLocation(), It->GetActorLocation());
+                if (D < BestDist)
+                {
+                    BestDist = D;
+                    NearestEnemy = *It;
+                }
+            }
+            if (NearestEnemy)
+            {
+                const float Ex = Canvas->ClipX - 360.0f;
+                const float Ey = Canvas->ClipY - 122.0f;
+                DrawRect(PanelBg, Ex, Ey, 342.0f, 104.0f);
+                DrawText(FString::Printf(TEXT("TARGET // %s [%s]"), *NearestEnemy->GetCallsign(), *NearestEnemy->GetStatusText()), AlertRed, Ex + 12.0f, Ey + 10.0f, Font, 1.0f);
+                DrawText(FString::Printf(TEXT("RANGE: %.0f m"), BestDist / 100.0), Teal, Ex + 12.0f, Ey + 34.0f, Font, 1.0f);
+                DrawText(FString::Printf(TEXT("SHIELDS: %.0f%%  |  HULL: %.0f%%"), NearestEnemy->GetAverageShieldCharge() * 100.0, NearestEnemy->GetHullIntegrity() * 100.0), Amber, Ex + 12.0f, Ey + 56.0f, Font, 1.0f);
+            }
+        }
+
+        if (Ship->IsStarSystemMapVisible())
+        {
+            DrawStarSystemMap(Canvas->ClipX * 0.5f, Canvas->ClipY * 0.5f, FMath::Min(Canvas->ClipX, Canvas->ClipY) * 0.34f);
+        }
+    }
+}
+
+void ASpacewarHUD::DrawStarSystemMap(float CenterX, float CenterY, float RadiusPx)
+{
+    UGameInstance* GI = GetGameInstance();
+    USpacewarUniverseSubsystem* Univ = GI ? GI->GetSubsystem<USpacewarUniverseSubsystem>() : nullptr;
+    if (!Univ) return;
+
+    const auto& Sys = Univ->GetActiveSystem();
+    const FLinearColor Bg(0.01f, 0.02f, 0.04f, 0.86f);
+    const FLinearColor Teal(0.28f, 0.90f, 0.84f, 0.85f);
+    const FLinearColor Amber(0.95f, 0.67f, 0.25f, 1.0f);
+    const FLinearColor DimLine(0.22f, 0.55f, 0.58f, 0.35f);
+    UFont* Font = GEngine->GetSmallFont();
+
+    DrawRect(Bg, CenterX - RadiusPx - 24.0f, CenterY - RadiusPx - 44.0f, (RadiusPx + 24.0f) * 2.0f, (RadiusPx + 38.0f) * 2.0f);
+    DrawText(FString::Printf(TEXT("STAR-SYSTEM MAP  //  %s"), UTF8_TO_TCHAR(Sys.name.c_str())), Amber, CenterX - RadiusPx, CenterY - RadiusPx - 32.0f, Font, 1.1f);
+
+    double MaxAU = 2.0;
+    for (const auto& P : Sys.planets)
+    {
+        MaxAU = FMath::Max(MaxAU, P.orbit.semiMajorAxisAU * 1.1);
+    }
+
+    // Primary star center
+    DrawRect(FLinearColor(1.0f, 0.92f, 0.65f, 1.0f), CenterX - 5.0f, CenterY - 5.0f, 10.0f, 10.0f);
+
+    // Companion stars (e.g., Dorvi-293 B Pulsar)
+    for (size_t s = 1; s < Sys.stars.size(); ++s)
+    {
+        const auto& CS = Sys.stars[s];
+        const float Cx = CenterX + static_cast<float>((SpacewarCore::MetersToAU(CS.localPositionMeters.x) / MaxAU) * RadiusPx);
+        const float Cy = CenterY + static_cast<float>((SpacewarCore::MetersToAU(CS.localPositionMeters.y) / MaxAU) * RadiusPx);
+        DrawRect(FLinearColor(0.45f, 0.88f, 1.0f, 1.0f), Cx - 4.0f, Cy - 4.0f, 8.0f, 8.0f);
+        DrawText(UTF8_TO_TCHAR(CS.name.c_str()), FLinearColor(0.45f, 0.88f, 1.0f, 1.0f), Cx + 6.0f, Cy - 6.0f, Font, 0.85f);
+    }
+
+    // Tidal Lattice Beacon marker
+    if (Sys.hasLatticeBeacon)
+    {
+        const uint64_t EncSeed = SpacewarCore::DeriveSeed(Sys.universeSeed.value, SpacewarCore::EntityKind::Station, Sys.systemId.value, Sys.generationVersion, SpacewarCore::StreamCategory::Encounter);
+        SpacewarCore::PCG32 Rng(EncSeed);
+        const double Angle = Rng.NextRangeDouble(0.0, SpacewarCore::kTwoPi);
+        const double DistAU = FMath::Max(0.8, Sys.habitableZoneOuterAU * 1.15);
+        const float Bx = CenterX + static_cast<float>((FMath::Cos(Angle) * DistAU / MaxAU) * RadiusPx);
+        const float By = CenterY + static_cast<float>((FMath::Sin(Angle) * DistAU / MaxAU) * RadiusPx);
+        DrawRect(FLinearColor(1.0f, 0.68f, 0.18f, 1.0f), Bx - 4.0f, By - 4.0f, 8.0f, 8.0f);
+        DrawText(TEXT("Lattice Beacon"), Amber, Bx + 6.0f, By - 6.0f, Font, 0.85f);
+    }
+
+    // Draw planets & rough polygonal orbital rings
+    for (const auto& P : Sys.planets)
+    {
+        const float OrbitR = static_cast<float>((P.orbit.semiMajorAxisAU / MaxAU) * RadiusPx);
+        const int32 Segs = 40;
+        for (int32 s = 0; s < Segs; ++s)
+        {
+            const float A0 = (static_cast<float>(s) / Segs) * PI * 2.0f;
+            const float A1 = (static_cast<float>(s + 1) / Segs) * PI * 2.0f;
+            DrawLine(CenterX + FMath::Cos(A0) * OrbitR, CenterY + FMath::Sin(A0) * OrbitR,
+                     CenterX + FMath::Cos(A1) * OrbitR, CenterY + FMath::Sin(A1) * OrbitR, DimLine, 1.0f);
+        }
+
+        const SpacewarCore::SystemCoordMeters PosM = SpacewarCore::StarSystemGenerator::EvaluatePlanetPositionMeters(P, 0.0);
+        const float Px = CenterX + static_cast<float>((SpacewarCore::MetersToAU(PosM.value.x) / MaxAU) * RadiusPx);
+        const float Py = CenterY + static_cast<float>((SpacewarCore::MetersToAU(PosM.value.y) / MaxAU) * RadiusPx);
+        const FLinearColor PlanetCol(
+            static_cast<float>(FMath::Clamp(P.surfacePrimaryRgb.r + 0.25, 0.2, 1.0)),
+            static_cast<float>(FMath::Clamp(P.surfacePrimaryRgb.g + 0.25, 0.2, 1.0)),
+            static_cast<float>(FMath::Clamp(P.surfacePrimaryRgb.b + 0.25, 0.2, 1.0)), 1.0f);
+        DrawRect(PlanetCol, Px - 3.5f, Py - 3.5f, 7.0f, 7.0f);
+        DrawText(UTF8_TO_TCHAR(P.name.c_str()), Teal, Px + 6.0f, Py - 6.0f, Font, 0.85f);
+    }
+
+    // Player marker
+    if (ASpacewarShipPawn* Ship = Cast<ASpacewarShipPawn>(GetOwningPawn()))
+    {
+        if (Ship->FlightComponent)
+        {
+            const auto& Pos = Ship->FlightComponent->GetFlightState().position.value;
+            const float Sx = CenterX + static_cast<float>((SpacewarCore::MetersToAU(Pos.x) / MaxAU) * RadiusPx);
+            const float Sy = CenterY + static_cast<float>((SpacewarCore::MetersToAU(Pos.y) / MaxAU) * RadiusPx);
+            DrawRect(Amber, Sx - 4.0f, Sy - 4.0f, 8.0f, 8.0f);
+            DrawText(TEXT("MV Kestrel-7"), Amber, Sx + 7.0f, Sy - 6.0f, Font, 0.9f);
+        }
+    }
+}

@@ -14,7 +14,7 @@ int32 USpacewarExplorationComponent::RunPassiveSensorSweep(USpacewarFlightCompon
 {
     if (!FlightComponent || !ShipSystems) return 0;
     return Exploration.UpdatePassiveSensors(
-        FlightComponent->GetState().position,
+        FlightComponent->GetFlightState().position,
         ShipSystems->GetMutableManager().GetSensorRangeMultiplier());
 }
 

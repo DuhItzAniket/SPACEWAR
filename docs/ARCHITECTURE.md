@@ -20,16 +20,18 @@ flowchart TB
         Save["PersistenceManager\nVersioned Delta SaveArchive"]
     end
 
-    subgraph UE59["Tier 2: Unreal Engine 5.9 Modules (Awaiting UBT Build)"]
+    subgraph UE59["Tier 2: Unreal Engine 5.9.0 Modules (SPACEWAR.exe Built & Linked)"]
         Sub["USpacewarUniverseSubsystem"]
-        StarActor["ASpacewarStarSystemActor"]
+        StarActor["ASpacewarStarSystemActor\nBinary Stars, Planets, Rings, Beacon"]
         Starfield["USpacewarStarfieldComponent"]
         FlightComp["USpacewarFlightComponent"]
         ShipComp["USpacewarShipSystemsComponent"]
         IntComp["USpacewarInteriorComponent"]
         CbtComp["USpacewarCombatComponent"]
         ExpComp["USpacewarExplorationComponent"]
-        Pawn["ASpacewarShipPawn\n1P Cockpit <-> 3P Chase"]
+        Enemy["ASpacewarEnemyShipActor\nAI Raider (Vespera Raider-4)"]
+        HUD["ASpacewarHUD\nTactical HUD + System Map"]
+        Pawn["ASpacewarShipPawn\n1P/3P, Runtime EnhancedInput"]
         SaveUE["USpacewarSaveGame\nAsyncSaveGameToSlot"]
     end
 

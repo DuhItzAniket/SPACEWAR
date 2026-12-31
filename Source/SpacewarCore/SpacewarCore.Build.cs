@@ -10,6 +10,7 @@ public class SpacewarCore : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         CppStandard = CppStandardVersion.Cpp20;
         bUseUnity = false;
+        bEnableExceptions = true;
 
         PublicDependencyModuleNames.AddRange(new string[]
         {

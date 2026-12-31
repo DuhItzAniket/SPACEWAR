@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white" alt="C++20" />
   <img src="https://img.shields.io/badge/Determinism-GCC%20%3D%3D%20Clang%20%3D%3D%20MSVC-2EA043" alt="3-Way Determinism" />
   <img src="https://img.shields.io/badge/HLSL-DXC%20SM6.0%20Verified-6F42C1" alt="DXC SM6.0 Verified" />
-  <img src="https://img.shields.io/badge/Release-v0.2.0--alpha-E89D3C" alt="Release v0.2.0-alpha" />
+  <img src="https://img.shields.io/badge/Release-v0.3.0--alpha-E89D3C" alt="Release v0.3.0-alpha" />
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
 
@@ -40,16 +40,16 @@ Set in **2389 CE** across the Heliospheric Diaspora, you captain the **MV *Kestr
 
 ## Build & Verification Status (Honest Reporting)
 
-We verified `SpacewarCore` and our HLSL shaders on both a **headless Linux x86_64 VM** and a **Windows 11 RTX 4050 PC workstation**. Because **Unreal Engine 5.9 is not installed** on either machine yet, we report verified results separately from authored UE 5.9 wrapper code:
+We verified `SpacewarCore`, HLSL shaders, and **real Unreal Engine 5.9.0 (`CL 61469031`) Win64 UBT compilation** on a Windows 11 RTX 4050 PC workstation (plus Linux GCC/Clang CI). We keep every verified result clearly separated from pending steps:
 
 | Component | Target | Status | Measured Verification |
 | --- | --- | --- | --- |
-| **`SpacewarCore`** (Pure C++20) | Linux GCC 13.3 / Clang 18.1 / Windows MSVC 14.44 | **Built & Verified (`-Werror` / `/W4 /WX`)** | **10/10 CTest suites pass** (0.09 s MSVC Release) |
-| **Vertical Slice CLI Loop** | `--vertical-slice` (`Dorvi-293`) | **Verified PASS** | Flight → helm handoff → combat (`driveEff` `0.597`) → Engineering repair (`1.000`) → Beacon scan (`250` cr) → Act I complete → save/reload (`1,209 B`, `0.178 ms`) |
-| **3-Way Determinism** | GCC 13.3 == Clang 18.1 == MSVC 14.44 | **Verified** | `Dorvi-293`: `0xf060e6997f7dc62e` (3-way exact) · 1,000-sys `structuralXor`: `0x59099a6ca29b7a6b` (3-way CI check) · Raw IEEE-754 `rollingXor`: `0x9a36dffc90492acf` (GCC==Clang glibc) vs `0xafb9e94f3c005d97` (MSVC UCRT, 1-ULP libm note below) |
-| **Generation Benchmark** | `spacewar_sim_cli` (`Release`) | **Measured (CPU)** | **9.336 ms** (Windows MSVC i7-14650HX) / **10.086 ms** (Linux GCC) / **10.928 ms** (Linux Clang) for 1,000 systems (5,399 planets); `112,144 B` for 124 sectors |
-| **HLSL Shaders (`Shaders/Private/`)** | DXC SM 6.0 (`ps_6_0`, `-WX`) | **Compiled & Verified (DXIL)** | All 4 `.usf` libraries compiled via Windows SDK `dxc.exe` (`ShaderCompileHarness.hlsl` → `8,532 B` DXIL, 0 warnings/errors). UE 5.9 material graph integration pending ([#4](https://github.com/DuhItzAniket/SPACEWAR/issues/4)) |
-| **`SpacewarRendering` & `Spacewar`** | Unreal Engine 5.9 (Win64 UBT) | **Authored — Awaiting UBT Build** | Not yet compiled/launched (tracked in [Issue #1](https://github.com/DuhItzAniket/SPACEWAR/issues/1)) |
+| **`SpacewarCore`** (Pure C++20) | Linux GCC 13.3 / Clang 18.1 / Windows MSVC 14.44 | **Built & Verified (`-Werror` / `/W4 /WX`)** | **10/10 CTest suites pass** (0.19 s MSVC Release) |
+| **Vertical Slice CLI Loop** | `--vertical-slice` (`Dorvi-293`) | **Verified PASS** | Flight → helm handoff → combat (`driveEff` `0.597`) → Engineering repair (`1.000`) → Beacon scan (`250` cr) → Act I complete → save/reload (`1,209 B`, `0.193 ms`) |
+| **3-Way Determinism** | GCC 13.3 == Clang 18.1 == MSVC 14.44 | **Verified** | `Dorvi-293`: `0xf060e6997f7dc62e` (3-way exact) · 1,000-sys `structuralXor`: `0x59099a6ca29b7a6b` (3-way exact) · Raw IEEE-754 `rollingXor`: `0x9a36dffc90492acf` (GCC==Clang glibc) vs `0xafb9e94f3c005d97` (MSVC UCRT, ADR-007) |
+| **HLSL Shaders (`Shaders/Private/`)** | DXC SM 6.0 (`ps_6_0`, `-WX`) | **Compiled & Verified (DXIL)** | All 4 `.usf` libraries compile cleanly (`ShaderCompileHarness.hlsl` → `8,532 B` DXIL, 0 warnings/errors). UE 5.9 shader path `/Project/SPACEWAR` verified mounted at runtime |
+| **UE 5.9.0 Game Target (`SPACEWAR`)** | `SPACEWAR Win64 Development` (UBT) | **Compiled & Linked (`UBT_EXIT=0`)** | `Binaries/Win64/SPACEWAR.exe` (`367,565,824 B`) built across `SpacewarCore`, `SpacewarRendering`, and `Spacewar` (`ASpacewarStarSystemActor`, `ASpacewarShipPawn`, `ASpacewarEnemyShipActor`, `ASpacewarHUD`, 6 automation tests). Uncooked Game stops at `FlushAsyncLoading` missing cooked `AssetRegistry.bin` (expected) |
+| **UE 5.9.0 Editor Target (`SPACEWAREditor`)** | `SPACEWAREditor Win64 Development` (UBT) | **Awaiting `NetFxSDK` (1 Admin Cmd)** | Blocked solely on `.NET Framework SDK >= 4.6.0` required by UE 5.9 `SwarmInterface`. Run [`Tools/build_ue59_editor.ps1`](Tools/build_ue59_editor.ps1) in an elevated PowerShell to build & run all 6 UE 5.9 automation tests on DX12 RTX 4050 (Issue [#1](https://github.com/DuhItzAniket/SPACEWAR/issues/1)) |
 
 > **Cross-OS Floating-Point Note (ADR-007):** Across 1,000 generated systems (5,399 planets), raw IEEE-754 bit hashes (`rollingXor`) match bit-for-bit on glibc (`GCC == Clang = 0x9a36dffc90492acf`), while MSVC/UCRT produces `0xafb9e94f3c005d97` due to 1-ULP transcendental differences (`std::pow`/`std::log`/`std::sin`/`std::cos`). We preserve canonical `ComputeSystemDigest` unchanged (where `Dorvi-293` matches all 3 compilers: `0xf060e6997f7dc62e`) and enforce `ComputeCanonicalStructuralDigest` 3-way across all 1,000 systems in CI.
 
@@ -73,16 +73,18 @@ flowchart TB
         Save["PersistenceManager\nVersioned Delta SaveArchive"]
     end
 
-    subgraph UE59["Tier 2: Unreal Engine 5.9 Modules (Awaiting UBT Build)"]
+    subgraph UE59["Tier 2: Unreal Engine 5.9.0 Modules (SPACEWAR.exe Built & Linked)"]
         Sub["USpacewarUniverseSubsystem"]
-        StarActor["ASpacewarStarSystemActor"]
+        StarActor["ASpacewarStarSystemActor\nBinary Stars, Planets, Rings, Beacon"]
         Starfield["USpacewarStarfieldComponent"]
         FlightComp["USpacewarFlightComponent"]
         ShipComp["USpacewarShipSystemsComponent"]
         IntComp["USpacewarInteriorComponent"]
         CbtComp["USpacewarCombatComponent"]
         ExpComp["USpacewarExplorationComponent"]
-        Pawn["ASpacewarShipPawn\n1P Cockpit <-> 3P Chase"]
+        Enemy["ASpacewarEnemyShipActor\nAI Raider (Vespera Raider-4)"]
+        HUD["ASpacewarHUD\nTactical HUD + System Map"]
+        Pawn["ASpacewarShipPawn\n1P/3P, Runtime EnhancedInput"]
         SaveUE["USpacewarSaveGame\nAsyncSaveGameToSlot"]
     end
 
@@ -185,12 +187,14 @@ ctest --test-dir build-gcc --output-on-failure
 ./build-gcc/spacewar_sim_cli --vertical-slice
 ```
 
-### 3. Open on Windows with Unreal Engine 5.9
+### 3. Build & Test UE 5.9.0 Editor (One-Command Admin Bootstrap)
 
-1. Install **Unreal Engine 5.9** (VS 2022 Build Tools 17.14+ already verified on workstation).
-2. Right-click `SPACEWAR.uproject` → **Generate Visual Studio project files**.
-3. Open `SPACEWAR.sln` and build `SPACEWAREditor` (`Development Editor | Win64`).
-4. Launch Unreal Editor, verify `LogSpacewar` prints `Generated debug system 'Dorvi-293' (8 planets, digest=0xf060e6997f7dc62e)`, and report findings on [Issue #1](https://github.com/DuhItzAniket/SPACEWAR/issues/1).
+Unreal Engine 5.9.0 (`$env:USERPROFILE\Epic Games\UE_5.9`, CL `61469031`) is installed and `SPACEWAR Win64 Development` (`SPACEWAR.exe`) already builds cleanly. To compile `SPACEWAREditor` (which requires `.NET Framework SDK >= 4.6.0` for `SwarmInterface`) and run all 6 UE 5.9 automation tests on DX12 RTX 4050:
+
+```powershell
+# Run in an Administrator PowerShell:
+.\Tools\build_ue59_editor.ps1
+```
 
 ---
 

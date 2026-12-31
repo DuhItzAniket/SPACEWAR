@@ -4,7 +4,8 @@
 | --- | --- | --- | --- | --- |
 | Environment & Repo Audit (Linux + Windows) | Agent 1 (Director) | Complete | `docs/ENVIRONMENT_AUDIT.md` | Verified MSVC 14.44 + DXC + RTX 4050; UE 5.9 absent |
 | Branding Art & Drive Hierarchy | Agent 1 / Agent 3 | Complete | `assets/banner.png`, Drive `SPACEWAR/` | Uploaded & manifest updated |
-| UE 5.9 Project Descriptor & Configs | Agent 1 | In Review | `SPACEWAR.uproject`, `Config/*.ini`, `Source/*.Target.cs` | Awaiting Windows UE 5.9 UBT build (#1) |
+| UE 5.9.0 Game Build & Gameplay Actors | Agent 1 / Agent 3 / Agent 8 | Complete (Game Target) | `Binaries/Win64/SPACEWAR.exe`, `ASpacewarStarSystemActor` (binary+rings+beacon), `ASpacewarEnemyShipActor`, `ASpacewarHUD`, `ASpacewarShipPawn`, 6 automation tests | `UBT_EXIT=0` (`367.5 MB`); `/Project/SPACEWAR` mount verified at runtime |
+| UE 5.9.0 Editor Build & DX12 Automation | Agent 1 / Agent 10 | Blocked (`NetFxSDK`) | `Tools/build_ue59_editor.ps1` | Needs elevated install of `.NET Framework 4.8.1 Developer Pack` (#1) |
 | Deterministic RNG & Universe Generator | Agent 2 | Complete (Core) | `CoreTypes.h`, `DeterministicRng.*`, `UniverseGenerator.*` | `Dorvi-293` 3-way exact (`0xf060e6997f7dc62e`); `structuralXor` 3-way |
 | 6-Layer Coordinates & Streaming | Agent 4 | Complete (Core) | `Coordinates.*`, `StreamingSystem.*` | 5/5 tests pass |
 | Flight Physics & Gravity | Agent 5 | Complete (Core) | `FlightSimulation.*`, `SpacewarFlightComponent.*` | 3/3 tests pass (`<1e-8` orbital drift) |

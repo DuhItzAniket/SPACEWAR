@@ -32,5 +32,14 @@
 - Command: `dxc.exe -T ps_6_0 -E MainPS -I Shaders/Private -WX -Fo build-msvc\ShaderCompileHarness.dxil Tests\ShaderCompileHarness.hlsl`
 - Result: Exit code `0`, zero warnings/errors, `8,532 B` DXIL output.
 
-## Pending Workstation Tests (Requires UE 5.9 Install)
-UE 5.9 UBT compilation, Editor startup, PIE flight/camera visual verification, Unreal material graph shader compilation, and GPU frame-time profiling.
+## Unreal Engine 5.9.0 Compilation & Runtime Verification
+- **`SPACEWAR Win64 Development` (`CL 61469031`):** `UBT_EXIT=0` (`Binaries/Win64/SPACEWAR.exe`, `367,565,824 B`, 56.33 s incremental UBA).
+- **Runtime Shader Path Mount:** Launching `SPACEWAR.exe -NullRHI` verified `LogSpacewarRendering: Mapped virtual shader path /Project/SPACEWAR -> .../Downloads/SPACEWAR/Shaders`.
+- **6 Authored UE 5.9 Automation Tests (`Source/Spacewar/Private/SpacewarAutomationTests.cpp`):**
+  1. `Spacewar.Core.DebugSystemDeterminism`
+  2. `Spacewar.Rendering.VirtualShaderMapping`
+  3. `Spacewar.Gameplay.StarSystemActorAssembly`
+  4. `Spacewar.Gameplay.ShipPawnFlightCameraAndInterior`
+  5. `Spacewar.Gameplay.CombatAndExploration`
+  6. `Spacewar.Gameplay.EnemyShipAndBinarySystem`
+- **Pending Editor Execution (`NetFxSDK`):** `SPACEWAREditor` requires `.NET Framework SDK >= 4.6.0` (`SwarmInterface.Build.cs`). Run `Tools/build_ue59_editor.ps1` in an Administrator PowerShell to compile `SPACEWAREditor` and execute all 6 UE 5.9 automation tests on DX12 RTX 4050. Uncooked `SPACEWAR.exe` stops at `FlushAsyncLoading(8)` missing cooked `AssetRegistry.bin` (expected UE5 behavior).
