@@ -2,7 +2,7 @@
   "FileVersion": 3,
   "EngineAssociation": "5.9",
   "Category": "Games",
-  "Description": "SPACEWAR: Meridian Drift — Procedural 3D Space Exploration, Ship Survival & Tactical Combat",
+  "Description": "Space War — Procedural 3D Space Exploration, Ship Survival & Tactical Combat",
   "Modules": [
     {
       "Name": "SpacewarCore",

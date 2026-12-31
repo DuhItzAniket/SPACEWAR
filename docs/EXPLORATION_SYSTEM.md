@@ -7,7 +7,7 @@ Every astronomical entity carries a stable `EntityUID` mapped to one of five sta
 1. `Undiscovered` — Deterministically generated, absent from player database.
 2. `Discovered` — Detected on star-system sensors / passive lidar sweep.
 3. `Scanned` — Active spectrometer/gravimetric scan completed (scaled by `GetSensorRangeMultiplier()`).
-4. `StoryRelevant` — Tied to authored *Meridian Drift* campaign beats or Tidal Lattice Beacons.
+4. `StoryRelevant` — Tied to authored *Space War* campaign beats or Tidal Lattice Beacons.
 5. `PlayerModified` — Entity carries one or more persistent `EntityDelta` mutations (salvaged, repaired, depleted, activated).
 
 ## Meaningful Rarity Over Clutter

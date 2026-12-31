@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
-// SPACEWAR: Meridian Drift — Bruneton-Inspired Analytical Atmospheric Scattering (HLSL / UE 5.9)
+// Space War — Bruneton-Inspired Analytical Atmospheric Scattering (HLSL / UE 5.9)
 // NOTE: Authored for UE 5.9 SM6 — awaiting GPU shader compilation on target workstation.
 
 #pragma once

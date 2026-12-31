@@ -8,6 +8,6 @@
 | **Phase 3** | Ship Maintenance | Planned (Core logic ready) | Physical compartment repair panels, breaker isolation UI, live warning feedback |
 | **Phase 4** | Flight & Combat | Planned | Weapons, targeting, shields, enemy ship AI, component damage, destruction |
 | **Phase 5** | Multi-System Universe | Planned (Core streaming ready) | Galaxy Map UI, Lattice Transit jumps, async UE background streaming |
-| **Phase 6** | Exploration & Story | Planned | Scanner, discovery database, distress signals, *Meridian Drift* authored campaign |
+| **Phase 6** | Exploration & Story | Planned | Scanner, discovery database, distress signals, *Space War* authored campaign |
 | **Phase 7** | Advanced Visuals & Audio | Planned | Volumetric nebulae, Bruneton atmospheric LUTs, black-hole lensing pass, MetaSounds |
 | **Phase 8** | Expansion | Planned | Additional galaxies, ship classes, planetary surface exploration, advanced NPC traffic |

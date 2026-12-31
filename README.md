@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/banner.png" alt="SPACEWAR: Meridian Drift Banner" width="100%" />
+  <img src="assets/banner.png" alt="Space War Banner" width="100%" />
 </p>
 
-<h1 align="center">SPACEWAR: Meridian Drift</h1>
+<h1 align="center">Space War</h1>
 
 <p align="center">
   <strong>Original Procedural 3D Hard-Sci-Fi Space Exploration, Ship Survival &amp; Tactical Combat</strong><br/>
@@ -22,7 +22,7 @@
 
 ## Vision
 
-**SPACEWAR: Meridian Drift** pays historical homage to the 1962 *Spacewar!* interplay of orbital gravity and thruster inertia while reimagining the experience as a 100% original single-player 3D universe. Rather than loading hand-authored levels or holding galaxies in memory, the game combines a **deterministic, zero-dependency C++20 simulation engine (`SpacewarCore`)** with an **Unreal Engine 5.9** renderer and custom HLSL shaders.
+**Space War** pays historical homage to the 1962 *Spacewar!* interplay of orbital gravity and thruster inertia while reimagining the experience as a 100% original single-player 3D universe. Rather than loading hand-authored levels or holding galaxies in memory, the game combines a **deterministic, zero-dependency C++20 simulation engine (`SpacewarCore`)** with an **Unreal Engine 5.9** renderer and custom HLSL shaders.
 
 > **The spaceship is the player's home, exploration vehicle, survival system, and primary gameplay environment.**
 
@@ -33,7 +33,7 @@ Set in **2389 CE** across the Heliospheric Diaspora, you captain the **MV *Kestr
 - **Spaceflight** — True 6-DOF Newtonian inertia, optional toggleable Flight Assist damping, propellant burn, and symplectic Velocity-Verlet orbital gravity.
 - **Ship Survival & Maintenance** — Damage to `Reactor`, `MainDrive`, `ThermalRadiators`, `LifeSupport`, `Sensors`, or `ShieldGenerator` causes real power brownouts, overheating, oxygen drain, and thrust loss — repaired physically across 4 interior compartments.
 - **Tactical Combat** — Gravity-aware maneuvering, projectile & energy weapons, shields, directional vulnerability, and component damage (Phase 4).
-- **Original Narrative** — Authored *Meridian Drift* campaign integrated with hard-sci-fi procedural encounters (Phase 6).
+- **Original Narrative** — Authored *Space War* campaign integrated with hard-sci-fi procedural encounters (Phase 6).
 
 ---
 
@@ -199,7 +199,7 @@ SPACEWAR/
 | **Phase 3** | Physical Ship Maintenance & Repairs | Core logic ready &middot; Interior panels planned |
 | **Phase 4** | Tactical Space Combat & AI | Planned |
 | **Phase 5** | Multi-System Universe & Lattice Transit | Streaming core ready &middot; Galaxy UI planned |
-| **Phase 6** | Exploration Scanner & *Meridian Drift* Narrative | Planned |
+| **Phase 6** | Exploration Scanner & *Space War* Narrative | Planned |
 | **Phase 7** | Volumetric Nebulae, Atmospheric LUTs, Black-Hole Lensing & MetaSounds | Shader foundations authored &middot; Polish planned |
 | **Phase 8** | Multi-Galaxy & Planetary Surface Expansion | Planned |
 

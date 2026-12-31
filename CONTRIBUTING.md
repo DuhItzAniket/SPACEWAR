@@ -1,4 +1,4 @@
-# Contributing to SPACEWAR: Meridian Drift
+# Contributing to Space War
 
 This project follows a **multi-agent modular development methodology** designed to let specialized contributors work in parallel across well-defined module boundaries without destabilizing simulation determinism or Unreal Engine integration.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper CLI wrapping `gdrive` for SPACEWAR: Meridian Drift binary & snapshot storage."""
+"""Helper CLI wrapping `gdrive` for Space War binary & snapshot storage."""
 
 import argparse
 import subprocess

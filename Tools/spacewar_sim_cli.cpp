@@ -160,7 +160,7 @@ int main(int argc, char** argv)
     const StarSystemData sys = StarSystemGenerator::GenerateDebugStarSystem();
     const uint64_t digest = StarSystemGenerator::ComputeSystemDigest(sys);
 
-    std::cout << "SPACEWAR: Meridian Drift — SpacewarCore CLI Simulator\n";
+    std::cout << "Space War — SpacewarCore CLI Simulator\n";
     std::cout << "Seed: 0x" << std::hex << std::setw(16) << std::setfill('0') << kDebugUniverseSeed
               << std::dec << std::setfill(' ') << " (Gen v" << kCurrentGenerationVersion << ")\n";
     std::cout << "Debug System: " << sys.name

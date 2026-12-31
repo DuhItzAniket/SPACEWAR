@@ -1,4 +1,4 @@
-# Story Bible — *Meridian Drift*
+# Story Bible — Space War
 
 **Status:** Original IP Baseline (`v0.1.0-alpha`)
 
