@@ -29,11 +29,12 @@ FSWBlackHoleSample SW_EvaluateBlackHoleLensing(
     // Event horizon & photon sphere masks
     float normR = r / rs;
     Out.ShadowMask = 1.0 - smoothstep(0.96, 1.04, normR);
-    Out.PhotonRing = exp(-pow((normR - 1.48) * 14.0, 2.0));
+    float ringDelta = (normR - 1.48) * 14.0;
+    Out.PhotonRing = exp(-(ringDelta * ringDelta));
 
     // Weak-field Einstein deflection approximation
     float deflection = (rs * rs * 1.15) / max(r * r, rs * rs * 0.4);
-    Out.DistortedUV = ScreenUV - normalize(delta) * deflection * rs * 1.6;
+    Out.DistortedUV = ScreenUV - (delta / r) * deflection * rs * 1.6;
 
     // Inclined accretion disk coordinates
     float2 diskCoord = float2(delta.x, delta.y / max(DiskTiltY, 0.08));

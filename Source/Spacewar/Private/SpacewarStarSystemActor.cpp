@@ -10,6 +10,7 @@
 #include "Spacewar.h"
 #include "SpacewarCore/DeterministicRng.h"
 #include "SpacewarCore/UniverseGenerator.h"
+#include "SpacewarMaterialLibrary.h"
 #include "SpacewarStarfieldComponent.h"
 #include "SpacewarUniverseSubsystem.h"
 #include "UObject/ConstructorHelpers.h"
@@ -52,6 +53,12 @@ ASpacewarStarSystemActor::ASpacewarStarSystemActor()
     {
         RingMeshAsset = DefaultCyl.Object;
     }
+
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> DefaultPlane(TEXT("/Engine/BasicShapes/Plane.Plane"));
+    if (DefaultPlane.Succeeded())
+    {
+        PlaneMeshAsset = DefaultPlane.Object;
+    }
 }
 
 void ASpacewarStarSystemActor::BeginPlay()
@@ -89,17 +96,23 @@ void ASpacewarStarSystemActor::BuildFromData(
     }
     CompanionStarMeshes.Empty();
 
-    for (UStaticMeshComponent* OldMesh : PlanetMeshes)
+    for (UStaticMeshComponent* OldMesh : AtmosphereMeshes)
     {
         if (OldMesh) OldMesh->DestroyComponent();
     }
-    PlanetMeshes.Empty();
+    AtmosphereMeshes.Empty();
 
     for (UStaticMeshComponent* OldMesh : RingMeshes)
     {
         if (OldMesh) OldMesh->DestroyComponent();
     }
     RingMeshes.Empty();
+
+    for (UStaticMeshComponent* OldMesh : PlanetMeshes)
+    {
+        if (OldMesh) OldMesh->DestroyComponent();
+    }
+    PlanetMeshes.Empty();
 
     if (BeaconMesh)
     {
@@ -109,54 +122,131 @@ void ASpacewarStarSystemActor::BuildFromData(
 
     AsteroidBeltISM->ClearInstances();
     BuiltStarCount = 0;
+    bUsingAuthoredMaterials = false;
 
-    UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+    if (StarfieldComponent)
+    {
+        StarfieldComponent->EnsureStarfieldMaterialLoaded();
+    }
+
+    bool bAnyAuthoredMaterial = false;
+    FVector PrimaryStarLocationCm = FVector::ZeroVector;
+    UMaterialInterface* FallbackMat = LoadObject<UMaterialInterface>(nullptr, USpacewarMaterialLibrary::FallbackBasicMaterialPath);
 
     // 1. Primary star & any companion stars (e.g., Dorvi-293 B Pulsar)
     for (int32 sIdx = 0; sIdx < static_cast<int32>(SystemData.stars.size()); ++sIdx)
     {
         const SpacewarCore::StarData& Star = SystemData.stars[sIdx];
+        const SpacewarCore::SystemCoordMeters StarPosM{{Star.localPositionMeters.x, Star.localPositionMeters.y, Star.localPositionMeters.z}};
+        const SpacewarCore::UnrealRenderCoordCm StarPosCm = OriginFrame.SystemToUnrealCm(StarPosM, Scale);
+        const FVector StarLocCm(StarPosCm.value.x, StarPosCm.value.y, StarPosCm.value.z);
+        const bool bIsBlackHole = (Star.spectralClass == SpacewarCore::SpectralClass::BlackHole);
+        const bool bCompactRemnant = (Star.spectralClass == SpacewarCore::SpectralClass::Pulsar ||
+                                      Star.spectralClass == SpacewarCore::SpectralClass::NeutronStar ||
+                                      bIsBlackHole);
+        const ESpacewarMaterialSlot StarSlot = bIsBlackHole ? ESpacewarMaterialSlot::BlackHole : ESpacewarMaterialSlot::Star;
+
         if (sIdx == 0)
         {
-            const double StarRadiusCm = FMath::Max(500.0, Star.radiusSolar * 695700.0 * 1000.0 * Scale.bodyRadiusCompression * 0.05);
-            PrimaryStarMesh->SetWorldScale3D(FVector(StarRadiusCm / 50.0));
+            PrimaryStarLocationCm = StarLocCm;
+            PrimaryStarMesh->SetRelativeLocation(StarLocCm);
+            if (bIsBlackHole && PlaneMeshAsset)
+            {
+                PrimaryStarMesh->SetStaticMesh(PlaneMeshAsset);
+            }
+            else if (SphereMeshAsset)
+            {
+                PrimaryStarMesh->SetStaticMesh(SphereMeshAsset);
+            }
+
+            const double StarRadiusCm = bCompactRemnant
+                ? 750.0
+                : FMath::Max(500.0, Star.radiusSolar * 695700.0 * 1000.0 * Scale.bodyRadiusCompression * 0.05);
+            PrimaryStarMesh->SetRelativeScale3D(FVector(StarRadiusCm / 50.0));
             PrimaryStarLight->SetLightColor(FLinearColor(
                 static_cast<float>(Star.colorRGB.r),
                 static_cast<float>(Star.colorRGB.g),
                 static_cast<float>(Star.colorRGB.b)));
-            if (BaseMat)
+
+            bool bFallback = true;
+            if (UMaterialInstanceDynamic* StarMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(this, StarSlot, true, bFallback))
             {
-                UMaterialInstanceDynamic* StarMID = UMaterialInstanceDynamic::Create(BaseMat, this);
-                StarMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(
-                    static_cast<float>(Star.colorRGB.r * 2.5),
-                    static_cast<float>(Star.colorRGB.g * 2.5),
-                    static_cast<float>(Star.colorRGB.b * 2.5)));
+                if (!bFallback)
+                {
+                    bAnyAuthoredMaterial = true;
+                    if (bIsBlackHole)
+                    {
+                        StarMID->SetScalarParameterValue(TEXT("SchwarzschildRadiusUV"), 0.14f);
+                        StarMID->SetScalarParameterValue(TEXT("DiskTiltY"), 0.28f);
+                        StarMID->SetScalarParameterValue(TEXT("Intensity"), 2.6f);
+                    }
+                    else
+                    {
+                        StarMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(
+                            static_cast<float>(Star.colorRGB.r),
+                            static_cast<float>(Star.colorRGB.g),
+                            static_cast<float>(Star.colorRGB.b),
+                            1.0f));
+                        StarMID->SetScalarParameterValue(TEXT("TemperatureK"), static_cast<float>(Star.temperatureK));
+                        StarMID->SetScalarParameterValue(TEXT("UseTemperature"), 0.0f);
+                        StarMID->SetScalarParameterValue(TEXT("EmissiveIntensity"), bCompactRemnant ? 6.0f : 4.5f);
+                        StarMID->SetScalarParameterValue(TEXT("GranulationScale"), bCompactRemnant ? 10.0f : 5.5f);
+                    }
+                }
+                else
+                {
+                    StarMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(
+                        static_cast<float>(Star.colorRGB.r * 2.5),
+                        static_cast<float>(Star.colorRGB.g * 2.5),
+                        static_cast<float>(Star.colorRGB.b * 2.5),
+                        1.0f));
+                }
                 PrimaryStarMesh->SetMaterial(0, StarMID);
             }
             ++BuiltStarCount;
         }
         else if (SphereMeshAsset)
         {
-            const SpacewarCore::SystemCoordMeters StarPosM{{Star.localPositionMeters.x, Star.localPositionMeters.y, Star.localPositionMeters.z}};
-            const SpacewarCore::UnrealRenderCoordCm StarPosCm = OriginFrame.SystemToUnrealCm(StarPosM, Scale);
             const FName CompName(*FString::Printf(TEXT("CompanionStarMesh_%d"), sIdx));
             UStaticMeshComponent* CompMesh = NewObject<UStaticMeshComponent>(this, CompName);
             CompMesh->SetupAttachment(SystemRoot);
-            CompMesh->SetStaticMesh(SphereMeshAsset);
+            CompMesh->SetStaticMesh((bIsBlackHole && PlaneMeshAsset) ? PlaneMeshAsset.Get() : SphereMeshAsset.Get());
             CompMesh->SetCastShadow(false);
-            CompMesh->SetRelativeLocation(FVector(StarPosCm.value.x, StarPosCm.value.y, StarPosCm.value.z));
-            const bool bCompactRemnant = (Star.spectralClass == SpacewarCore::SpectralClass::Pulsar ||
-                                          Star.spectralClass == SpacewarCore::SpectralClass::NeutronStar ||
-                                          Star.spectralClass == SpacewarCore::SpectralClass::BlackHole);
+            CompMesh->SetRelativeLocation(StarLocCm);
             const double RadiusCm = bCompactRemnant ? 650.0 : FMath::Max(450.0, Star.radiusSolar * 695700.0 * 1000.0 * Scale.bodyRadiusCompression * 0.04);
             CompMesh->SetRelativeScale3D(FVector(RadiusCm / 50.0));
-            if (BaseMat)
+
+            bool bFallback = true;
+            if (UMaterialInstanceDynamic* CompMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(this, StarSlot, true, bFallback))
             {
-                UMaterialInstanceDynamic* CompMID = UMaterialInstanceDynamic::Create(BaseMat, this);
-                const FLinearColor Tint = bCompactRemnant
-                    ? FLinearColor(0.45f, 0.85f, 1.0f)
-                    : FLinearColor(static_cast<float>(Star.colorRGB.r * 2.0), static_cast<float>(Star.colorRGB.g * 2.0), static_cast<float>(Star.colorRGB.b * 2.0));
-                CompMID->SetVectorParameterValue(TEXT("Color"), Tint);
+                if (!bFallback)
+                {
+                    bAnyAuthoredMaterial = true;
+                    if (bIsBlackHole)
+                    {
+                        CompMID->SetScalarParameterValue(TEXT("SchwarzschildRadiusUV"), 0.14f);
+                        CompMID->SetScalarParameterValue(TEXT("DiskTiltY"), 0.28f);
+                        CompMID->SetScalarParameterValue(TEXT("Intensity"), 2.6f);
+                    }
+                    else
+                    {
+                        const FLinearColor StarCol = bCompactRemnant
+                            ? FLinearColor(0.38f, 0.85f, 1.0f, 1.0f)
+                            : FLinearColor(static_cast<float>(Star.colorRGB.r), static_cast<float>(Star.colorRGB.g), static_cast<float>(Star.colorRGB.b), 1.0f);
+                        CompMID->SetVectorParameterValue(TEXT("Color"), StarCol);
+                        CompMID->SetScalarParameterValue(TEXT("TemperatureK"), static_cast<float>(Star.temperatureK));
+                        CompMID->SetScalarParameterValue(TEXT("UseTemperature"), 0.0f);
+                        CompMID->SetScalarParameterValue(TEXT("EmissiveIntensity"), bCompactRemnant ? 6.5f : 4.2f);
+                        CompMID->SetScalarParameterValue(TEXT("GranulationScale"), bCompactRemnant ? 11.0f : 6.0f);
+                    }
+                }
+                else
+                {
+                    const FLinearColor Tint = bCompactRemnant
+                        ? FLinearColor(0.45f, 0.85f, 1.0f, 1.0f)
+                        : FLinearColor(static_cast<float>(Star.colorRGB.r * 2.0), static_cast<float>(Star.colorRGB.g * 2.0), static_cast<float>(Star.colorRGB.b * 2.0), 1.0f);
+                    CompMID->SetVectorParameterValue(TEXT("Color"), Tint);
+                }
                 CompMesh->SetMaterial(0, CompMID);
             }
             CompMesh->RegisterComponent();
@@ -165,7 +255,7 @@ void ASpacewarStarSystemActor::BuildFromData(
         }
     }
 
-    // 2. Planets and optional planetary ring discs
+    // 2. Planets, optional atmospheric scattering shells, and planetary ring discs
     for (int32 i = 0; i < static_cast<int32>(SystemData.planets.size()); ++i)
     {
         const SpacewarCore::PlanetData& P = SystemData.planets[i];
@@ -173,20 +263,57 @@ void ASpacewarStarSystemActor::BuildFromData(
 
         const SpacewarCore::SystemCoordMeters PosM = SpacewarCore::StarSystemGenerator::EvaluatePlanetPositionMeters(P, 0.0);
         const SpacewarCore::UnrealRenderCoordCm PosCm = OriginFrame.SystemToUnrealCm(PosM, Scale);
+        const FVector PlanetLocCm(PosCm.value.x, PosCm.value.y, PosCm.value.z);
 
         const FName CompName(*FString::Printf(TEXT("PlanetMesh_%d"), i));
         UStaticMeshComponent* MeshComp = NewObject<UStaticMeshComponent>(this, CompName);
         MeshComp->SetupAttachment(SystemRoot);
         MeshComp->SetStaticMesh(SphereMeshAsset);
-        MeshComp->SetRelativeLocation(FVector(PosCm.value.x, PosCm.value.y, PosCm.value.z));
+        MeshComp->SetRelativeLocation(PlanetLocCm);
 
-        if (BaseMat)
+        bool bPlanetFallback = true;
+        if (UMaterialInstanceDynamic* PlanetMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(this, ESpacewarMaterialSlot::Planet, true, bPlanetFallback))
         {
-            UMaterialInstanceDynamic* PlanetMID = UMaterialInstanceDynamic::Create(BaseMat, this);
-            PlanetMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(
-                static_cast<float>(P.surfacePrimaryRgb.r),
-                static_cast<float>(P.surfacePrimaryRgb.g),
-                static_cast<float>(P.surfacePrimaryRgb.b)));
+            if (!bPlanetFallback)
+            {
+                bAnyAuthoredMaterial = true;
+                PlanetMID->SetVectorParameterValue(TEXT("PrimaryColor"), FLinearColor(
+                    static_cast<float>(P.surfacePrimaryRgb.r),
+                    static_cast<float>(P.surfacePrimaryRgb.g),
+                    static_cast<float>(P.surfacePrimaryRgb.b),
+                    1.0f));
+                PlanetMID->SetVectorParameterValue(TEXT("SecondaryColor"), FLinearColor(
+                    static_cast<float>(P.surfaceSecondaryRgb.r),
+                    static_cast<float>(P.surfaceSecondaryRgb.g),
+                    static_cast<float>(P.surfaceSecondaryRgb.b),
+                    1.0f));
+                PlanetMID->SetScalarParameterValue(TEXT("SeedOffset"), static_cast<float>((P.id.value % 997ULL) * 0.17 + 1.3));
+
+                const float CraterStrength = (P.archetype == SpacewarCore::PlanetArchetype::Airless) ? 0.55f
+                    : (P.archetype == SpacewarCore::PlanetArchetype::Rocky || P.archetype == SpacewarCore::PlanetArchetype::Frozen) ? 0.30f
+                    : (P.archetype == SpacewarCore::PlanetArchetype::Volcanic) ? 0.40f
+                    : 0.08f;
+                const float OceanLevel = (P.archetype == SpacewarCore::PlanetArchetype::Ocean) ? 0.65f
+                    : (P.archetype == SpacewarCore::PlanetArchetype::Anomalous) ? 0.48f
+                    : (P.archetype == SpacewarCore::PlanetArchetype::Rocky && P.atmosphere.hasAtmosphere) ? 0.38f
+                    : 0.0f;
+                const float VolcanicEmission = (P.archetype == SpacewarCore::PlanetArchetype::Volcanic) ? 2.1f
+                    : (P.archetype == SpacewarCore::PlanetArchetype::Anomalous) ? 0.45f
+                    : 0.0f;
+
+                PlanetMID->SetScalarParameterValue(TEXT("CraterStrength"), CraterStrength);
+                PlanetMID->SetScalarParameterValue(TEXT("OceanLevel"), OceanLevel);
+                PlanetMID->SetScalarParameterValue(TEXT("VolcanicEmission"), VolcanicEmission);
+                PlanetMID->SetScalarParameterValue(TEXT("Metallic"), (P.archetype == SpacewarCore::PlanetArchetype::Anomalous) ? 0.18f : 0.02f);
+            }
+            else
+            {
+                PlanetMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(
+                    static_cast<float>(P.surfacePrimaryRgb.r),
+                    static_cast<float>(P.surfacePrimaryRgb.g),
+                    static_cast<float>(P.surfacePrimaryRgb.b),
+                    1.0f));
+            }
             MeshComp->SetMaterial(0, PlanetMID);
         }
 
@@ -195,24 +322,83 @@ void ASpacewarStarSystemActor::BuildFromData(
         MeshComp->RegisterComponent();
         PlanetMeshes.Add(MeshComp);
 
-        if (P.rings.hasRings && RingMeshAsset)
+        // Attach additive Rayleigh/Mie atmosphere rim only when authored M_SpacewarAtmosphere exists
+        if (P.atmosphere.hasAtmosphere)
+        {
+            bool bAtmoFallback = true;
+            if (UMaterialInstanceDynamic* AtmoMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(this, ESpacewarMaterialSlot::Atmosphere, false, bAtmoFallback))
+            {
+                if (!bAtmoFallback)
+                {
+                    bAnyAuthoredMaterial = true;
+                    const FVector SunDir = (PrimaryStarLocationCm - PlanetLocCm).GetSafeNormal();
+                    AtmoMID->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(SunDir.X, SunDir.Y, SunDir.Z, 1.0f));
+                    AtmoMID->SetVectorParameterValue(TEXT("RayleighColor"), FLinearColor(
+                        static_cast<float>(P.atmosphere.rayleighRgb.r),
+                        static_cast<float>(P.atmosphere.rayleighRgb.g),
+                        static_cast<float>(P.atmosphere.rayleighRgb.b),
+                        1.0f));
+                    AtmoMID->SetScalarParameterValue(TEXT("OpticalDepth"), FMath::Clamp(static_cast<float>(P.atmosphere.surfacePressureAtm * 0.8 + 0.8), 0.6f, 2.4f));
+                    AtmoMID->SetScalarParameterValue(TEXT("MieFactor"), FMath::Clamp(static_cast<float>(P.atmosphere.mieFactor + 0.25), 0.15f, 0.85f));
+                    AtmoMID->SetScalarParameterValue(TEXT("Intensity"), 2.2f);
+
+                    const FName AtmoName(*FString::Printf(TEXT("PlanetAtmosphere_%d"), i));
+                    UStaticMeshComponent* AtmoComp = NewObject<UStaticMeshComponent>(this, AtmoName);
+                    AtmoComp->SetupAttachment(MeshComp);
+                    AtmoComp->SetStaticMesh(SphereMeshAsset);
+                    AtmoComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                    AtmoComp->SetCastShadow(false);
+                    AtmoComp->SetRelativeScale3D(FVector(1.055f));
+                    AtmoComp->SetMaterial(0, AtmoMID);
+                    AtmoComp->RegisterComponent();
+                    AtmosphereMeshes.Add(AtmoComp);
+                }
+            }
+        }
+
+        if (P.rings.hasRings && (PlaneMeshAsset || RingMeshAsset))
         {
             const FName RingName(*FString::Printf(TEXT("PlanetRing_%d"), i));
             UStaticMeshComponent* RingComp = NewObject<UStaticMeshComponent>(this, RingName);
             RingComp->SetupAttachment(MeshComp);
-            RingComp->SetStaticMesh(RingMeshAsset);
             RingComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             RingComp->SetCastShadow(false);
             const double OuterScale = FMath::Max(2.2, P.rings.outerRadiusKm / FMath::Max(1.0, P.radiusKm));
-            RingComp->SetRelativeScale3D(FVector(OuterScale, OuterScale, 0.02));
-            if (BaseMat)
+
+            bool bRingFallback = true;
+            if (UMaterialInstanceDynamic* RingMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(this, ESpacewarMaterialSlot::Ring, true, bRingFallback))
             {
-                UMaterialInstanceDynamic* RingMID = UMaterialInstanceDynamic::Create(BaseMat, this);
                 RingMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(
                     static_cast<float>(P.rings.tintRgb.r),
                     static_cast<float>(P.rings.tintRgb.g),
-                    static_cast<float>(P.rings.tintRgb.b)));
+                    static_cast<float>(P.rings.tintRgb.b),
+                    1.0f));
+                if (!bRingFallback)
+                {
+                    bAnyAuthoredMaterial = true;
+                    // Use planar UV BasicShapes/Plane so M_SpacewarRing renders a seamless 360-deg disc.
+                    RingComp->SetStaticMesh(PlaneMeshAsset ? PlaneMeshAsset.Get() : RingMeshAsset.Get());
+                    RingComp->SetRelativeScale3D(FVector(OuterScale, OuterScale, 1.0));
+                    const float InnerRatio = FMath::Clamp(
+                        static_cast<float>(P.rings.innerRadiusKm / FMath::Max(1.0, P.rings.outerRadiusKm)),
+                        0.25f,
+                        0.75f);
+                    RingMID->SetScalarParameterValue(TEXT("InnerRadiusRatio"), InnerRatio);
+                    RingMID->SetScalarParameterValue(TEXT("OuterRadiusRatio"), 0.98f);
+                    RingMID->SetScalarParameterValue(TEXT("OpticalDepth"), FMath::Clamp(static_cast<float>(P.rings.opticalDepth), 0.25f, 0.95f));
+                    RingMID->SetScalarParameterValue(TEXT("SeedOffset"), static_cast<float>((P.id.value % 97ULL) * 0.37 + 1.1));
+                }
+                else
+                {
+                    RingComp->SetStaticMesh(RingMeshAsset ? RingMeshAsset.Get() : PlaneMeshAsset.Get());
+                    RingComp->SetRelativeScale3D(FVector(OuterScale, OuterScale, 0.02));
+                }
                 RingComp->SetMaterial(0, RingMID);
+            }
+            else
+            {
+                RingComp->SetStaticMesh(RingMeshAsset ? RingMeshAsset.Get() : PlaneMeshAsset.Get());
+                RingComp->SetRelativeScale3D(FVector(OuterScale, OuterScale, 0.02));
             }
             RingComp->RegisterComponent();
             RingMeshes.Add(RingComp);
@@ -239,10 +425,10 @@ void ASpacewarStarSystemActor::BuildFromData(
         BeaconMesh->SetStaticMesh(RingMeshAsset);
         BeaconMesh->SetRelativeLocation(FVector(BeaconCm.value.x, BeaconCm.value.y, BeaconCm.value.z));
         BeaconMesh->SetRelativeScale3D(FVector(4.0, 4.0, 12.0));
-        if (BaseMat)
+        if (FallbackMat)
         {
-            UMaterialInstanceDynamic* BeaconMID = UMaterialInstanceDynamic::Create(BaseMat, this);
-            BeaconMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.0f, 0.68f, 0.18f));
+            UMaterialInstanceDynamic* BeaconMID = UMaterialInstanceDynamic::Create(FallbackMat, this);
+            BeaconMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.0f, 0.68f, 0.18f, 1.0f));
             BeaconMesh->SetMaterial(0, BeaconMID);
         }
         BeaconMesh->RegisterComponent();
@@ -272,13 +458,17 @@ void ASpacewarStarSystemActor::BuildFromData(
         break;
     }
 
-    UE_LOG(LogSpacewar, Log, TEXT("Built StarSystemActor '%s' (%d stars, %d planets, %d rings, beacon=%s, %d asteroids)"),
+    bUsingAuthoredMaterials = bAnyAuthoredMaterial;
+
+    UE_LOG(LogSpacewar, Log, TEXT("Built StarSystemActor '%s' (%d stars, %d planets, %d atmospheres, %d rings, beacon=%s, %d asteroids, authoredMats=%s)"),
         UTF8_TO_TCHAR(SystemData.name.c_str()),
         BuiltStarCount,
         PlanetMeshes.Num(),
+        AtmosphereMeshes.Num(),
         RingMeshes.Num(),
         BeaconMesh ? TEXT("yes") : TEXT("no"),
-        AsteroidBeltISM->GetInstanceCount());
+        AsteroidBeltISM->GetInstanceCount(),
+        bUsingAuthoredMaterials ? TEXT("yes") : TEXT("fallback"));
 }
 
 int32 ASpacewarStarSystemActor::GetAsteroidInstanceCount() const

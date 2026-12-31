@@ -60,7 +60,8 @@ float SW_CraterField(float3 UnitNormal, float Scale, float Depth)
     float3 center = (float3(rnd, frac(rnd * 17.3), frac(rnd * 43.1)) - 0.5) * 0.45;
     float d = length(f - center);
     float bowl = smoothstep(0.32, 0.05, d);
-    float rim = exp(-pow((d - 0.31) * 14.0, 2.0)) * 0.32;
+    float rimDelta = (d - 0.31) * 14.0;
+    float rim = exp(-(rimDelta * rimDelta)) * 0.32;
     return (rim - bowl) * Depth * step(0.45, rnd);
 }
 

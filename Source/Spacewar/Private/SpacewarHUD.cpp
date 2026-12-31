@@ -6,6 +6,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "SpacewarCombatComponent.h"
+#include "SpacewarCrewCharacter.h"
 #include "SpacewarEnemyShipActor.h"
 #include "SpacewarCore/Coordinates.h"
 #include "SpacewarCore/DeterministicRng.h"
@@ -13,9 +14,11 @@
 #include "SpacewarCore/UniverseGenerator.h"
 #include "SpacewarExplorationComponent.h"
 #include "SpacewarFlightComponent.h"
+#include "SpacewarGalaxyMapRenderer.h"
 #include "SpacewarInteriorComponent.h"
 #include "SpacewarShipPawn.h"
 #include "SpacewarShipSystemsComponent.h"
+#include "SpacewarTransitController.h"
 #include "SpacewarUniverseSubsystem.h"
 
 void ASpacewarHUD::DrawHUD()
@@ -31,7 +34,8 @@ void ASpacewarHUD::DrawHUD()
 
     UGameInstance* GI = GetGameInstance();
     USpacewarUniverseSubsystem* Univ = GI ? GI->GetSubsystem<USpacewarUniverseSubsystem>() : nullptr;
-    ASpacewarShipPawn* Ship = Cast<ASpacewarShipPawn>(GetOwningPawn());
+    ASpacewarCrewCharacter* Crew = Cast<ASpacewarCrewCharacter>(GetOwningPawn());
+    ASpacewarShipPawn* Ship = Crew ? Crew->GetOwningShip() : Cast<ASpacewarShipPawn>(GetOwningPawn());
 
     // Top-left panel: Navigation & Flight telemetry
     DrawRect(PanelBg, 18.0f, 18.0f, 390.0f, 150.0f);
@@ -86,8 +90,8 @@ void ASpacewarHUD::DrawHUD()
         }
 
         // Top-right panel: Objective & Keybinds
-        const float Rx = Canvas->ClipX - 418.0f;
-        DrawRect(PanelBg, Rx, 18.0f, 400.0f, 152.0f);
+        const float Rx = Canvas->ClipX - 442.0f;
+        DrawRect(PanelBg, Rx, 18.0f, 424.0f, 166.0f);
         float Ry = 28.0f;
         if (Ship->ExplorationComponent)
         {
@@ -98,8 +102,45 @@ void ASpacewarHUD::DrawHUD()
                 Ship->ExplorationComponent->GetScannedCount(),
                 Ship->ExplorationComponent->GetExplorationDataCredits()), Teal, Rx + 12.0f, Ry, Font, 0.95f); Ry += 24.0f;
         }
-        DrawText(TEXT("WASD/Space/Ctrl: Thrust | Q/E: Roll | V: Cam | Z: Assist"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f); Ry += 16.0f;
-        DrawText(TEXT("F: Seat | 1-4: Rooms | R: Repair | Tab: Scan | M: Map"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f);
+        if (Crew && Crew->IsActiveInInterior())
+        {
+            DrawText(TEXT("WASD: Walk | Mouse: Look | E: Interact | I: Isolate | R: Repair"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f); Ry += 16.0f;
+            DrawText(TEXT("F: Pilot Seat | 1-4: Compartments | L: Helmet Light"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f);
+        }
+        else
+        {
+            DrawText(TEXT("WASD/Space/Ctrl: Thrust | Q/E: Roll | V: Cam | Z: Assist"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f); Ry += 16.0f;
+            DrawText(TEXT("F: Seat | Tab: Scan | M: System Map | G: Galaxy | [/]: Target | J: Jump"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f);
+        }
+
+        // On-foot reticle & diegetic station/bulkhead interaction prompt
+        if (Crew && Crew->IsActiveInInterior())
+        {
+            const float Cx = Canvas->ClipX * 0.5f;
+            const float Cy = Canvas->ClipY * 0.5f;
+            DrawLine(Cx - 7.0f, Cy, Cx + 7.0f, Cy, Teal, 1.5f);
+            DrawLine(Cx, Cy - 7.0f, Cx, Cy + 7.0f, Teal, 1.5f);
+
+            const FString Prompt = Crew->GetFocusedInteractionPrompt();
+            if (!Prompt.IsEmpty())
+            {
+                const float BoxW = 460.0f;
+                const float BoxX = Cx - BoxW * 0.5f;
+                const float BoxY = Cy + 36.0f;
+                DrawRect(PanelBg, BoxX, BoxY, BoxW, 34.0f);
+                DrawText(Prompt, Amber, BoxX + 14.0f, BoxY + 9.0f, Font, 1.05f);
+            }
+
+            const FString StatusMsg = Crew->GetLastInteractionStatus();
+            if (!StatusMsg.IsEmpty())
+            {
+                const float BoxW = 460.0f;
+                const float BoxX = Cx - BoxW * 0.5f;
+                const float BoxY = Cy + 78.0f;
+                DrawRect(PanelBg, BoxX, BoxY, BoxW, 28.0f);
+                DrawText(StatusMsg, Teal, BoxX + 14.0f, BoxY + 6.0f, Font, 0.95f);
+            }
+        }
 
         // Bottom-right panel: Nearest hostile target telemetry
         if (UWorld* World = GetWorld())
@@ -126,7 +167,15 @@ void ASpacewarHUD::DrawHUD()
             }
         }
 
-        if (Ship->IsStarSystemMapVisible())
+        if (Ship->TransitController && Ship->TransitController->IsGalaxyMapVisible())
+        {
+            FSpacewarGalaxyMapRenderer::DrawGalaxyMap(
+                Canvas,
+                Font,
+                FBox2D(FVector2D::ZeroVector, FVector2D(Canvas->ClipX, Canvas->ClipY)),
+                Ship->TransitController);
+        }
+        else if (Ship->IsStarSystemMapVisible())
         {
             DrawStarSystemMap(Canvas->ClipX * 0.5f, Canvas->ClipY * 0.5f, FMath::Min(Canvas->ClipX, Canvas->ClipY) * 0.34f);
         }

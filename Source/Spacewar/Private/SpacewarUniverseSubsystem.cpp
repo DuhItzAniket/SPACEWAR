@@ -4,14 +4,21 @@
 #include "SpacewarUniverseSubsystem.h"
 #include "Spacewar.h"
 
+void USpacewarUniverseSubsystem::EnsureStreamingManager()
+{
+    if (!StreamingManager.IsValid())
+    {
+        ActiveGalaxyConfig = SpacewarCore::GalaxyConfig{};
+        SpacewarCore::StreamingConfig StreamCfg;
+        StreamingManager = MakeUnique<SpacewarCore::SpatialStreamingManager>(ActiveGalaxyConfig, StreamCfg);
+    }
+}
+
 void USpacewarUniverseSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
 
-    ActiveGalaxyConfig = SpacewarCore::GalaxyConfig{};
-    SpacewarCore::StreamingConfig StreamCfg;
-    StreamingManager = MakeUnique<SpacewarCore::SpatialStreamingManager>(ActiveGalaxyConfig, StreamCfg);
-
+    EnsureStreamingManager();
     GenerateDebugStarSystem();
 }
 
@@ -27,6 +34,7 @@ void USpacewarUniverseSubsystem::Deinitialize()
 
 FString USpacewarUniverseSubsystem::GenerateDebugStarSystem()
 {
+    EnsureStreamingManager();
     ActiveSystem = SpacewarCore::StarSystemGenerator::GenerateDebugStarSystem();
     SpacewarCore::PersistenceManager::ApplyDeltasToSystem(ActiveSystem, ActiveArchive);
 
@@ -42,6 +50,24 @@ FString USpacewarUniverseSubsystem::GenerateDebugStarSystem()
         static_cast<unsigned long long>(Digest));
 
     return UTF8_TO_TCHAR(ActiveSystem.name.c_str());
+}
+
+void USpacewarUniverseSubsystem::SetActiveSystem(const SpacewarCore::StarSystemData& NewSystem)
+{
+    EnsureStreamingManager();
+    ActiveSystem = NewSystem;
+    SpacewarCore::PersistenceManager::ApplyDeltasToSystem(ActiveSystem, ActiveArchive);
+
+    if (StreamingManager.IsValid())
+    {
+        StreamingManager->GetOrLoadSectorSync(ActiveSystem.sectorIndex);
+    }
+
+    const uint64_t Digest = SpacewarCore::StarSystemGenerator::ComputeSystemDigest(ActiveSystem);
+    UE_LOG(LogSpacewar, Log, TEXT("Activated star system '%s' (%d planets, digest=0x%016llx)"),
+        UTF8_TO_TCHAR(ActiveSystem.name.c_str()),
+        static_cast<int32>(ActiveSystem.planets.size()),
+        static_cast<unsigned long long>(Digest));
 }
 
 FString USpacewarUniverseSubsystem::GetActiveSystemName() const

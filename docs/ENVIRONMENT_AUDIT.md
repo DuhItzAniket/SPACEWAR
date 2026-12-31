@@ -31,10 +31,11 @@
 | **Unreal Engine 5.9** | **Not Installed** | Requires UE 5.9 installation |
 
 ## Verification Summary
-- `SpacewarCore` C++20 static library, 10 CTest suites, and `spacewar_sim_cli` (`--verify`, `--benchmark 1000`, `--vertical-slice`) verified on Linux GCC 13.3, Linux Clang 18.1, and Windows MSVC 14.44.
-- All four custom HLSL `.usf` shader libraries compiled via Windows SDK `dxc.exe` (`ps_6_0`, `-WX`) to valid DXIL (`8,532 B`).
+- `SpacewarCore` C++20 static library, 10 CTest suites, and `spacewar_sim_cli` (`--verify`, `--benchmark 1000`, `--vertical-slice`) verified on Linux GCC 13.3, Linux Clang 18.1, and Windows MSVC 14.44 (`10/10` CTest PASS in `0.29 s`).
+- All four custom HLSL `.usf` shader libraries compiled via Windows SDK `dxc.exe` (`ps_6_0`, `-WX`) to valid DXIL (`8,608 B`, 0 warnings/errors).
 - **Unreal Engine 5.9.0 (`CL 61469031`):**
-  - `SPACEWAR Win64 Development` compiled & linked (`UBT_EXIT=0`, `Binaries/Win64/SPACEWAR.exe` = `367,565,824 B`).
-  - `SPACEWAREditor Win64 Development` compiled & linked (`UBT_EDITOR_EXIT=0`, 3 Editor DLLs, `144.65 s`) + `SPACEWAR.sln` generated (`PROJFILES_EXIT=0`).
-  - **6/6 UE 5.9 Automation Tests PASSED** on both `-NullRHI` (`0.153 s`) and `-d3d12 -PreferNvidia` (`NVIDIA GeForce RTX 4050 Laptop GPU`, `Adapter Id 0`, `D3D12 (SM6)`, `0.192 s`, 0 warnings, 0 errors).
-  - Live `-game -d3d12` launch exited `0`, logged `Generated debug system 'Dorvi-293' (8 planets, digest=0xf060e6997f7dc62e)`, built `StarSystemActor` (`2 stars, 8 planets, 4 rings, beacon=yes, 1010 asteroids`), spawned `ASpacewarEnemyShipActor`, and mounted `/Project/SPACEWAR`.
+  - `SPACEWAR Win64 Development` compiled & linked (`UBT_GAME_EXIT=0`, `Binaries/Win64/SPACEWAR.exe` = `367,855,616 B`).
+  - `SPACEWAREditor Win64 Development` compiled & linked (`UBT_EDITOR_EXIT=0`, 3 Editor DLLs, `PythonScriptPlugin` & `EditorScriptingUtilities` scoped to `TargetAllowList=["Editor"]`).
+  - `Tools/ue59_generate_assets.py` (`-AllowCommandletRendering -d3d12 -PreferNvidia`, `UE59_ASSETS_EXIT=0`): compiled **6/6** custom-HLSL materials (`M_SpacewarStar`, `M_SpacewarPlanet`, `M_SpacewarAtmosphere`, `M_SpacewarBlackHole`, `M_SpacewarStarfield`, `M_SpacewarRing`) as `custom-hlsl-verified` (0 fallbacks) + authored dark deep-space `/Game/Spacewar/Maps/L_Dorvi293.umap` (`118,097 B` total across 7 assets) and captured 3 live 1920×1080 RTX 4050 frames.
+  - **9/9 UE 5.9.0 Automation Tests PASSED** on `-d3d12 -PreferNvidia` (`LogD3D12RHI` `Adapter Id 0` = `NVIDIA GeForce RTX 4050 Laptop GPU`, `D3D12 (SM6)`, `0.416 s`, 0 warnings, 0 errors; UE `index.json` `devices[0].gPU` lists Windows primary display iGPU `Intel(R) UHD Graphics`).
+  - Live `-game -d3d12 -PreferNvidia` launch on `/Game/Spacewar/Maps/L_Dorvi293` exited `0`, loaded `L_Dorvi293` (`0.158 s`), built `StarSystemActor` (`2 stars, 8 planets, 7 atmospheres, 4 rings, beacon=yes, 1010 asteroids, authoredMats=yes`, `M_SpacewarStarfield fallback=no`), spawned `ASpacewarInteriorActor` (`4 compartments, 3 doors, 12 stations, 132 meshes` using procedural BasicShapes + tinted `BasicShapeMaterial` placeholder surfaces) and `ASpacewarEnemyShipActor`.

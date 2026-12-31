@@ -24,7 +24,7 @@ float3 SW_KelvinToLinearRGB(float TemperatureK)
     }
 
     float3 srgb = saturate(rgb / 255.0);
-    return pow(srgb, 2.2);
+    return pow(max(srgb, 1e-6), 2.2) * step(1e-5, srgb);
 }
 
 // Evaluates point-splat star emissive radiance from centered billboard UV in [-1, 1]^2.

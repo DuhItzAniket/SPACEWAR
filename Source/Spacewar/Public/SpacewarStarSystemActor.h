@@ -48,6 +48,12 @@ public:
     int32 GetBuiltRingCount() const { return RingMeshes.Num(); }
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
+    int32 GetBuiltAtmosphereCount() const { return AtmosphereMeshes.Num(); }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
+    bool IsUsingAuthoredMaterials() const { return bUsingAuthoredMaterials; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
     bool HasBuiltBeaconMarker() const { return BeaconMesh != nullptr; }
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
@@ -61,6 +67,9 @@ public:
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Assets")
     TObjectPtr<UStaticMesh> AsteroidMeshAsset;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Assets")
+    TObjectPtr<UStaticMesh> PlaneMeshAsset;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Scale")
     double OrbitalDistanceCompression = 1.0e-5;
@@ -88,12 +97,16 @@ protected:
 
 private:
     int32 BuiltStarCount = 0;
+    bool bUsingAuthoredMaterials = false;
 
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> CompanionStarMeshes;
 
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> PlanetMeshes;
+
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> AtmosphereMeshes;
 
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> RingMeshes;

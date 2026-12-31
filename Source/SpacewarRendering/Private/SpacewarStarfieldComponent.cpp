@@ -1,8 +1,11 @@
 // Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
-// NOTE: Authored for Unreal Engine 5.9 — awaiting UBT verification on Windows UE 5.9 workstation.
 
 #include "SpacewarStarfieldComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "SpacewarCore/UniverseGenerator.h"
+#include "SpacewarMaterialLibrary.h"
+#include "SpacewarRendering.h"
 
 USpacewarStarfieldComponent::USpacewarStarfieldComponent()
 {
@@ -14,10 +17,74 @@ USpacewarStarfieldComponent::USpacewarStarfieldComponent()
     NumCustomDataFloats = 4;
 }
 
+void USpacewarStarfieldComponent::BeginPlay()
+{
+    Super::BeginPlay();
+    EnsureStarfieldMaterialLoaded();
+}
+
+UMaterialInterface* USpacewarStarfieldComponent::EnsureStarfieldMaterialLoaded()
+{
+    bool bUsedFallback = false;
+    UMaterialInterface* BaseMat = StarfieldMaterialOverride.Get();
+    if (!BaseMat)
+    {
+        BaseMat = USpacewarMaterialLibrary::LoadSpacewarMaterialWithStatus(
+            ESpacewarMaterialSlot::Starfield,
+            /*bAllowFallback=*/true,
+            bUsedFallback);
+    }
+
+    if (!BaseMat)
+    {
+        bUsingFallbackMaterial = true;
+        return nullptr;
+    }
+
+    bUsingFallbackMaterial = bUsedFallback;
+
+    if (!StarfieldMaterialInstance || StarfieldMaterialInstance->Parent != BaseMat)
+    {
+        StarfieldMaterialInstance = UMaterialInstanceDynamic::Create(BaseMat, this);
+        UE_LOG(LogSpacewarRendering, Log,
+            TEXT("USpacewarStarfieldComponent bound material '%s' (fallback=%s)"),
+            *BaseMat->GetPathName(),
+            bUsingFallbackMaterial ? TEXT("yes") : TEXT("no"));
+    }
+
+    if (StarfieldMaterialInstance)
+    {
+        if (!bUsingFallbackMaterial)
+        {
+            StarfieldMaterialInstance->SetScalarParameterValue(TEXT("BrightnessScale"), BrightnessScale);
+            StarfieldMaterialInstance->SetScalarParameterValue(
+                TEXT("Scintillate"), bEnableSubtleScintillation ? 1.0f : 0.0f);
+        }
+        else
+        {
+            StarfieldMaterialInstance->SetVectorParameterValue(
+                TEXT("Color"), FLinearColor(1.8f, 1.85f, 2.0f, 1.0f));
+        }
+
+        if (GetMaterial(0) != StarfieldMaterialInstance)
+        {
+            SetMaterial(0, StarfieldMaterialInstance);
+        }
+        return StarfieldMaterialInstance;
+    }
+
+    if (GetMaterial(0) != BaseMat)
+    {
+        SetMaterial(0, BaseMat);
+    }
+    return BaseMat;
+}
+
 void USpacewarStarfieldComponent::PopulateFromSector(
     const SpacewarCore::SectorSummary& Sector,
     const SpacewarCore::GalaxyCoordLy& ViewerPosLy)
 {
+    EnsureStarfieldMaterialLoaded();
     ClearInstances();
     RenderedStarCount = 0;
 

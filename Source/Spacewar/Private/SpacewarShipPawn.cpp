@@ -16,11 +16,14 @@
 #include "EngineUtils.h"
 #include "Spacewar.h"
 #include "SpacewarCombatComponent.h"
+#include "SpacewarCrewCharacter.h"
 #include "SpacewarEnemyShipActor.h"
 #include "SpacewarExplorationComponent.h"
 #include "SpacewarFlightComponent.h"
+#include "SpacewarInteriorActor.h"
 #include "SpacewarInteriorComponent.h"
 #include "SpacewarShipSystemsComponent.h"
+#include "SpacewarTransitController.h"
 #include "SpacewarUniverseSubsystem.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -66,6 +69,7 @@ ASpacewarShipPawn::ASpacewarShipPawn()
     InteriorComponent = CreateDefaultSubobject<USpacewarInteriorComponent>(TEXT("InteriorComponent"));
     CombatComponent = CreateDefaultSubobject<USpacewarCombatComponent>(TEXT("CombatComponent"));
     ExplorationComponent = CreateDefaultSubobject<USpacewarExplorationComponent>(TEXT("ExplorationComponent"));
+    TransitController = CreateDefaultSubobject<USpacewarTransitController>(TEXT("TransitController"));
 
     SetCameraMode(ESpacewarCameraMode::ThirdPersonExternal);
 }
@@ -116,6 +120,16 @@ void ASpacewarShipPawn::EnsureRuntimeInputAssets()
     {
         QuickRepairAction = NewObject<UInputAction>(this, TEXT("IA_SpacewarQuickRepair"));
         QuickRepairAction->ValueType = EInputActionValueType::Boolean;
+    }
+    if (!ToggleGalaxyMapAction)
+    {
+        ToggleGalaxyMapAction = NewObject<UInputAction>(this, TEXT("IA_SpacewarToggleGalaxyMap"));
+        ToggleGalaxyMapAction->ValueType = EInputActionValueType::Boolean;
+    }
+    if (!LatticeTransitJumpAction)
+    {
+        LatticeTransitJumpAction = NewObject<UInputAction>(this, TEXT("IA_SpacewarLatticeTransitJump"));
+        LatticeTransitJumpAction->ValueType = EInputActionValueType::Boolean;
     }
 
     if (!FlightMappingContext && !RuntimeMappingContext)
@@ -172,6 +186,8 @@ void ASpacewarShipPawn::EnsureRuntimeInputAssets()
         RuntimeMappingContext->MapKey(FireWeaponAction, EKeys::LeftMouseButton);
         RuntimeMappingContext->MapKey(SensorScanAction, EKeys::Tab);
         RuntimeMappingContext->MapKey(QuickRepairAction, EKeys::R);
+        RuntimeMappingContext->MapKey(ToggleGalaxyMapAction, EKeys::G);
+        RuntimeMappingContext->MapKey(LatticeTransitJumpAction, EKeys::J);
     }
 }
 
@@ -179,6 +195,7 @@ void ASpacewarShipPawn::BeginPlay()
 {
     Super::BeginPlay();
     EnsureRuntimeInputAssets();
+    EnsureInteriorSpawned();
 
     if (UGameInstance* GI = GetGameInstance())
     {
@@ -188,6 +205,10 @@ void ASpacewarShipPawn::BeginPlay()
             {
                 ExplorationComponent->GetMutableExploration().PopulateFromStarSystem(
                     Univ->GetActiveSystem(), SpacewarCore::kDebugUniverseSeed);
+            }
+            if (TransitController)
+            {
+                TransitController->RefreshGalaxyCatalog(Univ);
             }
         }
     }
@@ -253,7 +274,19 @@ void ASpacewarShipPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
         {
             EIC->BindAction(QuickRepairAction, ETriggerEvent::Started, this, &ASpacewarShipPawn::HandleQuickRepair);
         }
+        if (ToggleGalaxyMapAction)
+        {
+            EIC->BindAction(ToggleGalaxyMapAction, ETriggerEvent::Started, this, &ASpacewarShipPawn::HandleToggleGalaxyMap);
+        }
+        if (LatticeTransitJumpAction)
+        {
+            EIC->BindAction(LatticeTransitJumpAction, ETriggerEvent::Started, this, &ASpacewarShipPawn::HandleLatticeTransitJump);
+        }
     }
+
+    // Galaxy Map target cycling ([ / ])
+    PlayerInputComponent->BindKey(EKeys::LeftBracket,  IE_Pressed, this, &ASpacewarShipPawn::HandleCycleJumpTargetPrev);
+    PlayerInputComponent->BindKey(EKeys::RightBracket, IE_Pressed, this, &ASpacewarShipPawn::HandleCycleJumpTargetNext);
 
     // Direct compartment shortcuts when walking on foot (1-4)
     PlayerInputComponent->BindKey(EKeys::One,   IE_Pressed, this, &ASpacewarShipPawn::HandleSelectCompartment0);
@@ -282,6 +315,91 @@ void ASpacewarShipPawn::SetCameraMode(ESpacewarCameraMode NewMode)
 void ASpacewarShipPawn::ToggleStarSystemMap()
 {
     bShowStarSystemMap = !bShowStarSystemMap;
+    if (bShowStarSystemMap && TransitController)
+    {
+        TransitController->SetGalaxyMapVisible(false);
+    }
+}
+
+void ASpacewarShipPawn::ToggleGalaxyMap()
+{
+    if (!TransitController) return;
+    TransitController->ToggleGalaxyMap();
+    if (TransitController->IsGalaxyMapVisible())
+    {
+        bShowStarSystemMap = false;
+    }
+}
+
+bool ASpacewarShipPawn::IsGalaxyMapVisible() const
+{
+    return TransitController && TransitController->IsGalaxyMapVisible();
+}
+
+int32 ASpacewarShipPawn::CycleJumpTarget(int32 Delta)
+{
+    if (!TransitController || !TransitController->IsGalaxyMapVisible())
+    {
+        return INDEX_NONE;
+    }
+    return TransitController->CycleJumpTarget(Delta);
+}
+
+bool ASpacewarShipPawn::ExecuteLatticeTransitJump()
+{
+    if (!TransitController) return false;
+    USpacewarUniverseSubsystem* Univ = nullptr;
+    if (UGameInstance* GI = GetGameInstance())
+    {
+        Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>();
+    }
+    return TransitController->ExecuteLatticeTransitJump(Univ, nullptr, ShipSystemsComponent, FlightComponent);
+}
+
+ASpacewarInteriorActor* ASpacewarShipPawn::EnsureInteriorSpawned()
+{
+    if (IsValid(InteriorActor))
+    {
+        return InteriorActor;
+    }
+
+    if (UWorld* World = GetWorld())
+    {
+        FActorSpawnParameters SpawnParams;
+        SpawnParams.Owner = this;
+        SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        InteriorActor = World->SpawnActor<ASpacewarInteriorActor>(
+            ASpacewarInteriorActor::StaticClass(),
+            GetActorLocation(),
+            GetActorRotation(),
+            SpawnParams);
+        if (InteriorActor)
+        {
+            InteriorActor->AttachToShip(this);
+        }
+    }
+    return InteriorActor;
+}
+
+ASpacewarCrewCharacter* ASpacewarShipPawn::EnsureCrewCharacterSpawned()
+{
+    if (IsValid(CrewCharacter))
+    {
+        return CrewCharacter;
+    }
+
+    if (UWorld* World = GetWorld())
+    {
+        FActorSpawnParameters SpawnParams;
+        SpawnParams.Owner = this;
+        SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        CrewCharacter = World->SpawnActor<ASpacewarCrewCharacter>(
+            ASpacewarCrewCharacter::StaticClass(),
+            GetActorLocation(),
+            GetActorRotation(),
+            SpawnParams);
+    }
+    return CrewCharacter;
 }
 
 void ASpacewarShipPawn::TogglePilotSeat()
@@ -289,12 +407,28 @@ void ASpacewarShipPawn::TogglePilotSeat()
     if (!InteriorComponent || !FlightComponent) return;
     if (InteriorComponent->GetControlMode() == ESpacewarControlMode::Piloting)
     {
-        InteriorComponent->ExitPilotSeat(FlightComponent, true);
+        ASpacewarInteriorActor* Interior = EnsureInteriorSpawned();
+        ASpacewarCrewCharacter* Crew = EnsureCrewCharacterSpawned();
+        if (Interior && Crew)
+        {
+            Crew->EnterInteriorFromShip(this, Interior, Cast<APlayerController>(GetController()), true);
+        }
+        else
+        {
+            InteriorComponent->ExitPilotSeat(FlightComponent, true);
+        }
     }
     else
     {
-        InteriorComponent->MoveToCompartment(ESpacewarCompartment::Cockpit);
-        InteriorComponent->EnterPilotSeat(FlightComponent);
+        if (IsValid(CrewCharacter) && CrewCharacter->IsActiveInInterior())
+        {
+            CrewCharacter->RequestReturnToPilotSeat(true);
+        }
+        else
+        {
+            InteriorComponent->MoveToCompartment(ESpacewarCompartment::Cockpit);
+            InteriorComponent->EnterPilotSeat(FlightComponent);
+        }
     }
 }
 
@@ -389,6 +523,10 @@ void ASpacewarShipPawn::HandleLookTorque(const FInputActionValue& Value)
 void ASpacewarShipPawn::HandleToggleCamera() { ToggleCameraMode(); }
 void ASpacewarShipPawn::HandleToggleAssist() { if (FlightComponent) FlightComponent->ToggleFlightAssist(); }
 void ASpacewarShipPawn::HandleToggleMap() { ToggleStarSystemMap(); }
+void ASpacewarShipPawn::HandleToggleGalaxyMap() { ToggleGalaxyMap(); }
+void ASpacewarShipPawn::HandleCycleJumpTargetPrev() { CycleJumpTarget(-1); }
+void ASpacewarShipPawn::HandleCycleJumpTargetNext() { CycleJumpTarget(1); }
+void ASpacewarShipPawn::HandleLatticeTransitJump() { ExecuteLatticeTransitJump(); }
 void ASpacewarShipPawn::HandleToggleSeat() { TogglePilotSeat(); }
 void ASpacewarShipPawn::HandleFireWeapon() { FirePrimaryWeapon(); }
 void ASpacewarShipPawn::HandleSensorScan() { TriggerSensorScan(); }

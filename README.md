@@ -15,8 +15,8 @@
   <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white" alt="C++20" />
   <img src="https://img.shields.io/badge/Determinism-GCC%20%3D%3D%20Clang%20%3D%3D%20MSVC-2EA043" alt="3-Way Determinism" />
   <img src="https://img.shields.io/badge/HLSL-DXC%20SM6.0%20Verified-6F42C1" alt="DXC SM6.0 Verified" />
-  <img src="https://img.shields.io/badge/UE%205.9%20Editor-6%2F6%20DX12%20Pass-2EA043" alt="UE 5.9 Editor 6/6 DX12 Pass" />
-  <img src="https://img.shields.io/badge/Release-v0.4.0--alpha-E89D3C" alt="Release v0.4.0-alpha" />
+  <img src="https://img.shields.io/badge/UE%205.9%20Editor-9%2F9%20DX12%20Pass-2EA043" alt="UE 5.9 Editor 9/9 DX12 Pass" />
+  <img src="https://img.shields.io/badge/Release-v0.5.0--alpha-E89D3C" alt="Release v0.5.0-alpha" />
   <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
 </p>
 
@@ -45,14 +45,17 @@ We verified `SpacewarCore`, HLSL shaders, and **real Unreal Engine 5.9.0 (`CL 61
 
 | Component | Target | Status | Measured Verification |
 | --- | --- | --- | --- |
-| **`SpacewarCore`** (Pure C++20) | Linux GCC 13.3 / Clang 18.1 / Windows MSVC 14.44 | **Built & Verified (`-Werror` / `/W4 /WX`)** | **10/10 CTest suites pass** (0.19 s MSVC Release) |
-| **Vertical Slice CLI Loop** | `--vertical-slice` (`Dorvi-293`) | **Verified PASS** | Flight → helm handoff → combat (`driveEff` `0.597`) → Engineering repair (`1.000`) → Beacon scan (`250` cr) → Act I complete → save/reload (`1,209 B`, `0.193 ms`) |
+| **`SpacewarCore`** (Pure C++20) | Linux GCC 13.3 / Clang 18.1 / Windows MSVC 14.44 | **Built & Verified (`-Werror` / `/W4 /WX`)** | **10/10 CTest suites pass** (0.29 s MSVC Release) |
+| **Vertical Slice CLI Loop** | `--vertical-slice` (`Dorvi-293`) | **Verified PASS** | Flight → helm handoff → combat (`driveEff` `0.597`) → Engineering repair (`1.000`) → Beacon scan (`250` cr) → Act I complete → save/reload (`1,209 B`, `0.403 ms`) |
 | **3-Way Determinism** | GCC 13.3 == Clang 18.1 == MSVC 14.44 | **Verified** | `Dorvi-293`: `0xf060e6997f7dc62e` (3-way exact) · 1,000-sys `structuralXor`: `0x59099a6ca29b7a6b` (3-way exact) · Raw IEEE-754 `rollingXor`: `0x9a36dffc90492acf` (GCC==Clang glibc) vs `0xafb9e94f3c005d97` (MSVC UCRT, ADR-007) |
-| **HLSL Shaders (`Shaders/Private/`)** | DXC SM 6.0 (`ps_6_0`, `-WX`) | **Compiled & Verified (DXIL)** | All 4 `.usf` libraries compile cleanly (`ShaderCompileHarness.hlsl` → `8,532 B` DXIL, 0 warnings/errors). UE 5.9 shader path `/Project/SPACEWAR` verified mounted at runtime |
-| **UE 5.9.0 Game Target (`SPACEWAR`)** | `SPACEWAR Win64 Development` (UBT) | **Compiled & Linked (`UBT_EXIT=0`)** | `Binaries/Win64/SPACEWAR.exe` (`367,565,824 B`) built across `SpacewarCore`, `SpacewarRendering`, and `Spacewar` |
-| **UE 5.9.0 Editor Target (`SPACEWAREditor`)** | `SPACEWAREditor Win64 Development` (UBT) | **Built & Verified (`UBT_EDITOR_EXIT=0`)** | All 3 Editor DLLs compiled (`144.65 s`, 44 actions); `SPACEWAR.sln` generated (`PROJFILES_EXIT=0`) |
-| **UE 5.9.0 Automation Suite** | `-NullRHI` & `-d3d12` (**RTX 4050, SM6**) | **6/6 PASS (0 Warnings, 0 Errors)** | `0.153 s` (`NullRHI`) / `0.192 s` (`D3D12 SM6`, `Adapter Id 0`, 5,920 MB VRAM) |
-| **UE 5.9.0 Live `-game` Launch** | `-game -d3d12 -PreferNvidia` | **Verified (`GAMEMODE_EXIT=0`)** | Logged `Generated debug system 'Dorvi-293' (8 planets, digest=0xf060e6997f7dc62e)`, `Built StarSystemActor 'Dorvi-293' (2 stars, 8 planets, 4 rings, beacon=yes, 1010 asteroids)`, spawned `ASpacewarEnemyShipActor`, mapped `/Project/SPACEWAR` |
+| **HLSL Shaders (`Shaders/Private/`)** | DXC SM 6.0 (`ps_6_0`, `-WX`) | **Compiled & Verified (DXIL)** | All 4 `.usf` libraries compile cleanly (`ShaderCompileHarness.hlsl` → `8,608 B` DXIL, 0 warnings/errors). UE 5.9 shader path `/Project/SPACEWAR` verified mounted at runtime |
+| **UE 5.9.0 Procedural Materials & Map** | `/Game/Spacewar/Materials/*` & `Maps/L_Dorvi293` | **Authored & DX12 SM6 Verified (`118 KB`)** | `Tools/ue59_generate_assets.py` compiled **6/6** custom-HLSL materials (`M_SpacewarStar`, `M_SpacewarPlanet`, `M_SpacewarAtmosphere`, `M_SpacewarBlackHole`, `M_SpacewarStarfield`, `M_SpacewarRing`) as `custom-hlsl-verified` (0 fallbacks) + dark deep-space `L_Dorvi293.umap` set as default startup map |
+| **UE 5.9.0 Game Target (`SPACEWAR`)** | `SPACEWAR Win64 Development` (UBT) | **Compiled & Linked (`UBT_GAME_EXIT=0`)** | `Binaries/Win64/SPACEWAR.exe` built across `SpacewarCore`, `SpacewarRendering`, and `Spacewar` |
+| **UE 5.9.0 Editor Target (`SPACEWAREditor`)** | `SPACEWAREditor Win64 Development` (UBT) | **Built & Verified (`UBT_EDITOR_EXIT=0`)** | All 3 Editor DLLs compiled cleanly with `PythonScriptPlugin` & `EditorScriptingUtilities` scoped to `TargetAllowList=["Editor"]` |
+| **UE 5.9.0 Automation Suite** | `-d3d12 -PreferNvidia` (**RTX 4050, SM6**) | **9/9 PASS (0 Warnings, 0 Errors)** | `0.416 s` on `D3D12 (SM6)` (`LogD3D12RHI` `Adapter Id 0` = `NVIDIA GeForce RTX 4050 Laptop GPU`; note UE's `index.json` `devices[0].gPU` reports Windows primary display iGPU `Intel(R) UHD Graphics`). Covers determinism, shader mapping, star system assembly, authored assets/map, flight/camera/interior, physical crew walk & repair, combat/exploration, enemy AI, and Galaxy Map + Lattice Transit jump (`Dorvi-293` → `Aetvi-306`) |
+| **UE 5.9.0 Live `-game` Launch** | `-game -d3d12 -PreferNvidia` (`/Game/Spacewar/Maps/L_Dorvi293`) | **Verified (`GAMEMODE_EXIT=0`)** | Loaded `L_Dorvi293` (`0.158 s`), built `Dorvi-293` (`2` stars, `8` planets, `7` atmospheres, `4` rings, `beacon=yes`, `1,010` asteroids, `authoredMats=yes`, `M_SpacewarStarfield fallback=no`), spawned `ASpacewarInteriorActor` (`4` compartments, `3` sliding doors, `12` stations, `132` procedural BasicShapes placeholder meshes) & `ASpacewarEnemyShipActor` |
+
+> **Honest Art & Visual Scope Note:** The 6 celestial `.uasset` materials (`M_Spacewar*`) compile and render live custom HLSL shaders on DX12 SM6 RTX 4050, while the walkable 4-compartment *MV Kestrel-7* interior (`ASpacewarInteriorActor`) currently uses procedural Engine BasicShapes geometry with tinted `BasicShapeMaterial` (checker-patterned placeholder surfaces) rather than sculpted static-mesh art assets. High-resolution live RTX 4050 1920×1080 captures are archived in private Google Drive (`SPACEWAR/06_Test_Reports_And_Profiles/`).
 
 > **Cross-OS Floating-Point Note (ADR-007):** Across 1,000 generated systems (5,399 planets), raw IEEE-754 bit hashes (`rollingXor`) match bit-for-bit on glibc (`GCC == Clang = 0x9a36dffc90492acf`), while MSVC/UCRT produces `0xafb9e94f3c005d97` due to 1-ULP transcendental differences (`std::pow`/`std::log`/`std::sin`/`std::cos`). We preserve canonical `ComputeSystemDigest` unchanged (where `Dorvi-293` matches all 3 compilers: `0xf060e6997f7dc62e`) and enforce `ComputeCanonicalStructuralDigest` 3-way across all 1,000 systems in CI.
 
@@ -76,26 +79,29 @@ flowchart TB
         Save["PersistenceManager\nVersioned Delta SaveArchive"]
     end
 
-    subgraph UE59["Tier 2: Unreal Engine 5.9.0 Modules (Editor & Game Built — 6/6 DX12 Pass)"]
+    subgraph UE59["Tier 2: Unreal Engine 5.9.0 Modules (Editor & Game Built — 9/9 DX12 Pass)"]
         Sub["USpacewarUniverseSubsystem"]
-        StarActor["ASpacewarStarSystemActor\nBinary Stars, Planets, Rings, Beacon"]
+        StarActor["ASpacewarStarSystemActor\nBinary Stars, Planets, Atmospheres, Rings, Beacon"]
+        MatLib["USpacewarMaterialLibrary\n6 Authored M_Spacewar* + Safe Fallback"]
         Starfield["USpacewarStarfieldComponent"]
         FlightComp["USpacewarFlightComponent"]
         ShipComp["USpacewarShipSystemsComponent"]
         IntComp["USpacewarInteriorComponent"]
+        IntActor["ASpacewarInteriorActor & ASpacewarCrewCharacter\nWalkable 4-Room Kestrel-7 (BasicShapes) + E-Key Repair"]
         CbtComp["USpacewarCombatComponent"]
         ExpComp["USpacewarExplorationComponent"]
+        Transit["USpacewarTransitController & FSpacewarGalaxyMapRenderer\nG-Key Galaxy Map + J-Key Lattice Transit"]
         Enemy["ASpacewarEnemyShipActor\nAI Raider (Vespera Raider-4)"]
-        HUD["ASpacewarHUD\nTactical HUD + System Map"]
-        Pawn["ASpacewarShipPawn\n1P/3P, Runtime EnhancedInput"]
+        HUD["ASpacewarHUD\nTactical HUD + System Map + Galaxy Map"]
+        Pawn["ASpacewarShipPawn\n1P/3P, Seat Handoff, EnhancedInput"]
         SaveUE["USpacewarSaveGame\nAsyncSaveGameToSlot"]
     end
 
-    subgraph GPU["Custom HLSL Shaders (DXC SM 6.0 Verified)"]
-        S1["ProceduralStarfield.usf"]
-        S2["ProceduralPlanetSurface.usf"]
-        S3["AtmosphericScattering.usf"]
-        S4["BlackHoleLensing.usf"]
+    subgraph GPU["Custom HLSL Shaders & UE Materials (DXC SM 6.0 + RTX 4050 Verified)"]
+        S1["ProceduralStarfield.usf -> M_SpacewarStar / M_SpacewarStarfield"]
+        S2["ProceduralPlanetSurface.usf -> M_SpacewarPlanet / M_SpacewarRing"]
+        S3["AtmosphericScattering.usf -> M_SpacewarAtmosphere"]
+        S4["BlackHoleLensing.usf -> M_SpacewarBlackHole"]
     end
 
     Types --> RNG --> Coords --> Gen
@@ -116,15 +122,18 @@ flowchart TB
     Stream --> Sub
     Save --> Sub
     Coords --> Sub
-    Sub --> StarActor --> Starfield --> S1
-    StarActor --> S2
-    StarActor --> S3
-    StarActor --> S4
+    Sub --> StarActor --> MatLib
+    StarActor --> Starfield --> S1
+    MatLib --> S2
+    MatLib --> S3
+    MatLib --> S4
     Flight --> FlightComp --> Pawn
     Ship --> ShipComp --> Pawn
-    Interior --> IntComp --> Pawn
+    Interior --> IntComp --> IntActor --> Pawn
     Combat --> CbtComp --> Pawn
     ExpNar --> ExpComp --> Pawn
+    Stream --> Transit --> HUD
+    Transit --> Pawn
     Save --> SaveUE
 ```
 
@@ -190,12 +199,15 @@ ctest --test-dir build-gcc --output-on-failure
 ./build-gcc/spacewar_sim_cli --vertical-slice
 ```
 
-### 3. Build & Test UE 5.9.0 Editor
+### 3. Build, Generate Assets & Test UE 5.9.0
 
-Unreal Engine 5.9.0 (`$env:USERPROFILE\Epic Games\UE_5.9`, CL `61469031`) and `.NET Framework SDK 4.8.1` are verified. To rebuild `SPACEWAREditor` and run all 6 UE 5.9 automation tests on DX12 RTX 4050:
+Unreal Engine 5.9.0 (`$env:USERPROFILE\Epic Games\UE_5.9`, CL `61469031`) and `.NET Framework SDK 4.8.1` are verified. To build both targets, regenerate the 6 custom-HLSL materials + `/Game/Spacewar/Maps/L_Dorvi293`, and run all 9 UE 5.9 automation tests on DX12 RTX 4050:
 
 ```powershell
-.\Tools\build_ue59_editor.ps1
+& "$env:USERPROFILE\Epic Games\UE_5.9\Engine\Build\BatchFiles\Build.bat" SPACEWAREditor Win64 Development -Project="$PWD\SPACEWAR.uproject" -WaitMutex -NoHotReloadFromIDE
+& "$env:USERPROFILE\Epic Games\UE_5.9\Engine\Build\BatchFiles\Build.bat" SPACEWAR Win64 Development -Project="$PWD\SPACEWAR.uproject" -WaitMutex -NoHotReloadFromIDE
+& "$env:USERPROFILE\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\SPACEWAR.uproject" "-ExecutePythonScript=$PWD\Tools\ue59_generate_assets.py" -AllowCommandletRendering -unattended -nopause -d3d12 -PreferNvidia
+& "$env:USERPROFILE\Epic Games\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\SPACEWAR.uproject" -ExecCmds="Automation RunTests Spacewar.;Quit" -TestExit="Automation Test Queue Empty" -unattended -nopause -d3d12 -PreferNvidia
 ```
 
 ---
@@ -207,16 +219,17 @@ SPACEWAR/
 ├── SPACEWAR.uproject               # Unreal Engine 5.9 project descriptor
 ├── CMakeLists.txt                  # Pure C++20 SpacewarCore build (GCC/Clang/MSVC)
 ├── assets/banner.png               # Original hero banner key art
-├── Config/                         # DefaultEngine.ini, DefaultGame.ini, DefaultInput.ini
+├── Config/                         # DefaultEngine.ini (L_Dorvi293), DefaultGame.ini, DefaultInput.ini
+├── Content/Spacewar/               # Lean (~115 KB) UE 5.9 L_Dorvi293.umap & 6 M_Spacewar* materials
 ├── Source/
 │   ├── SPACEWAR.Target.cs          # UE 5.9 Game target
 │   ├── SPACEWAREditor.Target.cs    # UE 5.9 Editor target
 │   ├── SpacewarCore/               # Tier 1: Pure C++20 deterministic simulation library
-│   ├── SpacewarRendering/          # Tier 2: Shader mapping & GPU starfield component
-│   └── Spacewar/                   # Tier 2: UE subsystem, actor, ship pawn, gameplay wrappers
-├── Shaders/Private/                # Custom HLSL (.usf) libraries (DXC SM 6.0 verified)
+│   ├── SpacewarRendering/          # Tier 2: Shader mapping, material loader & GPU starfield
+│   └── Spacewar/                   # Tier 2: UE subsystem, star system, ship/interior/crew, transit & Galaxy Map HUD
+├── Shaders/Private/                # Custom HLSL (.usf) libraries (DXC SM 6.0 & UE 5.9 DX12 verified)
 ├── Tests/                          # 10 automated C++20 test suites + HLSL compile harness
-├── Tools/                          # spacewar_sim_cli.cpp & drive_sync.py
+├── Tools/                          # spacewar_sim_cli.cpp, ue59_generate_assets.py & drive_sync.py
 └── docs/                           # 25 architecture, design, lore & verification docs
 ```
 
@@ -226,14 +239,14 @@ SPACEWAR/
 
 | Phase | Milestone | Status |
 | --- | --- | --- |
-| **Phase 0** | Project Foundation | **COMPLETE** (UE 5.9.0 Editor + Game + 6/6 DX12 Tests Pass; [#1](https://github.com/DuhItzAniket/SPACEWAR/issues/1) closed) |
-| **Phase 1** | First Procedural Star System (`Dorvi-293`) | **Verified In-Engine** (`2` stars, `8` planets, `4` rings, Beacon, `1,010` asteroids, HUD + Nav Map; visual shader polish pending [#4](https://github.com/DuhItzAniket/SPACEWAR/issues/4)) |
-| **Phase 2** | Walkable *MV Kestrel-7* Interior | **Core Complete** (`InteriorSystem` + UE wrapper) &middot; UE mesh/rooms pending ([#6](https://github.com/DuhItzAniket/SPACEWAR/issues/6), [#7](https://github.com/DuhItzAniket/SPACEWAR/issues/7)) |
-| **Phase 3** | Physical Ship Maintenance & Repairs | **Core Complete** (compartment-gated repair) &middot; Interior UI panels pending ([#8](https://github.com/DuhItzAniket/SPACEWAR/issues/8)) |
-| **Phase 4** | Tactical Space Combat & AI | **Core Complete** (`CombatSystem` + UE wrapper) &middot; UE VFX/HUD pending ([#9](https://github.com/DuhItzAniket/SPACEWAR/issues/9)) |
-| **Phase 5** | Multi-System Universe & Lattice Transit | Streaming core ready &middot; Galaxy UI pending ([#10](https://github.com/DuhItzAniket/SPACEWAR/issues/10)) |
-| **Phase 6** | Exploration Scanner & *Space War* Narrative | **Core Complete** (`ExplorationNarrative` + Act I + UE wrapper) &middot; UE UI pending ([#11](https://github.com/DuhItzAniket/SPACEWAR/issues/11)) |
-| **Phase 7** | Volumetric Nebulae, Atmospheric LUTs, Black-Hole Lensing & MetaSounds | Shader foundations DXC SM6-verified &middot; UE polish pending ([#12](https://github.com/DuhItzAniket/SPACEWAR/issues/12)) |
+| **Phase 0** | Project Foundation | **COMPLETE** (UE 5.9.0 Editor + Game + 9/9 DX12 Tests Pass; [#1](https://github.com/DuhItzAniket/SPACEWAR/issues/1) closed) |
+| **Phase 1** | First Procedural Star System (`Dorvi-293`) | **COMPLETE (Vertical Slice)** (`L_Dorvi293.umap`, 6/6 DX12 SM6 custom-HLSL materials, binary stars, 8 planets, 7 atmospheres, 4 rings, Beacon, 1,010 asteroids, 6-DOF flight, 1P/3P, tactical HUD + System Map; [#2](https://github.com/DuhItzAniket/SPACEWAR/issues/2)–[#5](https://github.com/DuhItzAniket/SPACEWAR/issues/5)) |
+| **Phase 2** | Walkable *MV Kestrel-7* Interior | **Playable (BasicShapes Placeholder)** (`ASpacewarInteriorActor` 4 rooms/3 sliding doors/12 stations + `ASpacewarCrewCharacter` F-key seat handoff preserving flight; sculpted mesh art pass pending; [#6](https://github.com/DuhItzAniket/SPACEWAR/issues/6), [#7](https://github.com/DuhItzAniket/SPACEWAR/issues/7)) |
+| **Phase 3** | Physical Ship Maintenance & Repairs | **Playable (BasicShapes Consoles)** (`E`/`I`/`R` diagnose → isolate → repair → re-enable + emergency brownout/overheat lighting verified; diegetic UMG console polish pending; [#8](https://github.com/DuhItzAniket/SPACEWAR/issues/8)) |
+| **Phase 4** | Tactical Space Combat & AI | **Core + Actor Complete** (`CombatSystem`, `ASpacewarEnemyShipActor`, directional shields, HUD target telemetry; projectile VFX/audio pending; [#9](https://github.com/DuhItzAniket/SPACEWAR/issues/9)) |
+| **Phase 5** | Multi-System Universe & Lattice Transit | **Playable In-Engine** (`USpacewarTransitController` non-blocking 50-ly sector streaming, `G`-key Vector Glass Galaxy Map, `J`-key Lattice Transit jump `Dorvi-293` → `Aetvi-306` + async save verified; warp VFX/audio pending; [#10](https://github.com/DuhItzAniket/SPACEWAR/issues/10)) |
+| **Phase 6** | Exploration Scanner & *Space War* Narrative | **Playable (HUD Integrated)** (`ExplorationNarrative` + Act I + Discovery/Mission Log panels inside Galaxy Map overlay; dialogue audio/cinematics pending; [#11](https://github.com/DuhItzAniket/SPACEWAR/issues/11)) |
+| **Phase 7** | Volumetric Nebulae, Atmospheric LUTs, Black-Hole Lensing & MetaSounds | Custom HLSL materials DX12-verified; volumetric nebulae & MetaSounds audio pending ([#12](https://github.com/DuhItzAniket/SPACEWAR/issues/12)) |
 | **Phase 8** | Multi-Galaxy & Planetary Surface Expansion | Planned |
 
 ---

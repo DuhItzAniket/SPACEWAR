@@ -7,6 +7,8 @@
 #include "InputActionValue.h"
 #include "SpacewarShipPawn.generated.h"
 
+class ASpacewarCrewCharacter;
+class ASpacewarInteriorActor;
 class UCameraComponent;
 class UInputAction;
 class UInputMappingContext;
@@ -17,6 +19,7 @@ class USpacewarExplorationComponent;
 class USpacewarFlightComponent;
 class USpacewarInteriorComponent;
 class USpacewarShipSystemsComponent;
+class USpacewarTransitController;
 class UStaticMeshComponent;
 
 UENUM(BlueprintType)
@@ -56,6 +59,24 @@ public:
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|HUD")
     bool IsStarSystemMapVisible() const { return bShowStarSystemMap; }
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Transit")
+    void ToggleGalaxyMap();
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Transit")
+    bool IsGalaxyMapVisible() const;
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Transit")
+    int32 CycleJumpTarget(int32 Delta = 1);
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Transit")
+    bool ExecuteLatticeTransitJump();
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Interior")
+    ASpacewarInteriorActor* EnsureInteriorSpawned();
+
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Interior")
+    ASpacewarCrewCharacter* EnsureCrewCharacterSpawned();
 
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Interior")
     void TogglePilotSeat();
@@ -102,6 +123,15 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Components")
     TObjectPtr<USpacewarExplorationComponent> ExplorationComponent;
 
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Components")
+    TObjectPtr<USpacewarTransitController> TransitController;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Interior")
+    TObjectPtr<ASpacewarInteriorActor> InteriorActor;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Interior")
+    TObjectPtr<ASpacewarCrewCharacter> CrewCharacter;
+
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="SPACEWAR|Input")
     TObjectPtr<UInputMappingContext> FlightMappingContext;
 
@@ -132,6 +162,12 @@ public:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="SPACEWAR|Input")
     TObjectPtr<UInputAction> QuickRepairAction;
 
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="SPACEWAR|Input")
+    TObjectPtr<UInputAction> ToggleGalaxyMapAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="SPACEWAR|Input")
+    TObjectPtr<UInputAction> LatticeTransitJumpAction;
+
 protected:
     virtual void BeginPlay() override;
 
@@ -142,6 +178,10 @@ private:
     void HandleToggleCamera();
     void HandleToggleAssist();
     void HandleToggleMap();
+    void HandleToggleGalaxyMap();
+    void HandleCycleJumpTargetPrev();
+    void HandleCycleJumpTargetNext();
+    void HandleLatticeTransitJump();
     void HandleToggleSeat();
     void HandleFireWeapon();
     void HandleSensorScan();

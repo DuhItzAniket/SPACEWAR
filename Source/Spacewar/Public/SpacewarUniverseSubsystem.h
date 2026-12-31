@@ -42,12 +42,20 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Save")
     FString ExportActiveSaveArchive(int32 SpareParts) const;
 
+    // Swaps the active star system cleanly (used by Lattice Transit jump & tests).
+    void SetActiveSystem(const SpacewarCore::StarSystemData& NewSystem);
+
+    const SpacewarCore::GalaxyConfig& GetGalaxyConfig() const { return ActiveGalaxyConfig; }
     const SpacewarCore::StarSystemData& GetActiveSystem() const { return ActiveSystem; }
+    SpacewarCore::SaveArchive& GetMutableArchive() { return ActiveArchive; }
+    const SpacewarCore::SaveArchive& GetArchive() const { return ActiveArchive; }
     SpacewarCore::OriginShiftFrame& GetOriginFrame() { return OriginFrame; }
     const SpacewarCore::OriginShiftFrame& GetOriginFrame() const { return OriginFrame; }
     SpacewarCore::SpatialStreamingManager* GetStreamingManager() const { return StreamingManager.Get(); }
 
 private:
+    void EnsureStreamingManager();
+
     SpacewarCore::GalaxyConfig ActiveGalaxyConfig{};
     SpacewarCore::StarSystemData ActiveSystem{};
     SpacewarCore::OriginShiftFrame OriginFrame{SpacewarCore::kDefaultOriginShiftThresholdMeters};
