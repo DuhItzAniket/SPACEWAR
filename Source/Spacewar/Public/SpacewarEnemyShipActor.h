@@ -62,6 +62,9 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Combat")
     void SetExplicitTargetShip(ASpacewarShipPawn* InTargetShip);
 
+    /** Floating-origin rebase: shifts render location and mirrored CombatVessel position by ShiftCm. */
+    void ApplyOriginShiftCm(const FVector& ShiftCm);
+
     /**
      * Replaces the default placeholder cone hull with external multi-part hull geometry
      * attached to HullRoot (e.g., USpacewarHullAssembler::BuildVesperaRaiderExterior)

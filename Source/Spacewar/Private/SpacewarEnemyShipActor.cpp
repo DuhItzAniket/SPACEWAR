@@ -431,6 +431,14 @@ void ASpacewarEnemyShipActor::SetExplicitTargetShip(ASpacewarShipPawn* InTargetS
     ExplicitTargetShip = InTargetShip;
 }
 
+void ASpacewarEnemyShipActor::ApplyOriginShiftCm(const FVector& ShiftCm)
+{
+    SyncVesselTransformFromActorIfNeeded();
+    const FVector NewLocCm = GetActorLocation() + ShiftCm;
+    SetActorLocation(NewLocCm, false, nullptr, ETeleportType::TeleportPhysics);
+    Vessel.flight.position = {{NewLocCm.X / 100.0, NewLocCm.Y / 100.0, NewLocCm.Z / 100.0}};
+}
+
 FString ASpacewarEnemyShipActor::GetCallsign() const
 {
     return UTF8_TO_TCHAR(Vessel.callsign.c_str());

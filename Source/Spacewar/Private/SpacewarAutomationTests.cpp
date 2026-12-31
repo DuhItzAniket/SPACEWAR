@@ -9,6 +9,9 @@
 #include "Engine/GameInstance.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
 #include "ShaderCore.h"
@@ -917,8 +920,8 @@ bool FSpacewarMenuWaypointsAndCockpitHudTest::RunTest(const FString& Parameters)
     // 2. Verify Star-System 2.5D Map waypoint catalog, cycling, ETA formatting & zoom/tilt clamping
     const TArray<FSpacewarSystemWaypointInfo> Waypoints =
         FSpacewarTacticalHudRenderer::BuildSystemWaypointCatalog(Univ, Pawn, 0.0f);
-    // Dorvi-293 has 8 planets + 1 companion pulsar + 1 Lattice Beacon + 1 primary star = 11 waypoints
-    TestEqual(TEXT("Dorvi-293 waypoint catalog contains 11 navigable targets"), Waypoints.Num(), 11);
+    // Dorvi-293 has 8 planets + 1 companion pulsar + 3 phenomena (Belt, Comet, Resonance Shear) + 1 Lattice Beacon + 1 primary star = 14 waypoints
+    TestEqual(TEXT("Dorvi-293 waypoint catalog contains 14 navigable targets"), Waypoints.Num(), 14);
 
     const int32 FirstWp = FSpacewarTacticalHudRenderer::CycleSystemWaypoint(Univ, INDEX_NONE, 1);
     TestEqual(TEXT("First cycled waypoint index is 0"), FirstWp, 0);
@@ -939,6 +942,249 @@ bool FSpacewarMenuWaypointsAndCockpitHudTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Star-System Map tilt clamps at 75 deg"), Pawn->GetSystemMapViewState().TiltDeg, 75.0f);
     Pawn->AdjustStarSystemMapTilt(-100.0f);
     TestEqual(TEXT("Star-System Map tilt clamps at 25 deg"), Pawn->GetSystemMapViewState().TiltDeg, 25.0f);
+
+    TempWorld->DestroyWorld(false);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarSixDofInputAssetsAndOriginShiftTest,
+    "Spacewar.Flight.SixDofInputAssetsAndOriginShift",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarSixDofInputAssetsAndOriginShiftTest::RunTest(const FString& Parameters)
+{
+    // 1. Verify all 5 authored UE 5.9 Enhanced Input assets under /Game/Spacewar/Input/ exist and load cleanly
+    const TCHAR* InputPackages[] = {
+        TEXT("/Game/Spacewar/Input/IMC_Flight"),
+        TEXT("/Game/Spacewar/Input/IA_MoveThrottle"),
+        TEXT("/Game/Spacewar/Input/IA_LookTorque"),
+        TEXT("/Game/Spacewar/Input/IA_ToggleCamera"),
+        TEXT("/Game/Spacewar/Input/IA_ToggleAssist")
+    };
+    for (const TCHAR* Pkg : InputPackages)
+    {
+        TestTrue(FString::Printf(TEXT("Authored Enhanced Input asset exists: %s"), Pkg),
+            FPackageName::DoesPackageExist(Pkg));
+    }
+
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_Origin6Dof"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (!TempWorld) return false;
+
+    UGameInstance* TempGI = NewObject<UGameInstance>(GetTransientPackage());
+    USpacewarUniverseSubsystem* Univ = NewObject<USpacewarUniverseSubsystem>(TempGI);
+    Univ->GenerateDebugStarSystem();
+
+    ASpacewarStarSystemActor* SysActor = TempWorld->SpawnActor<ASpacewarStarSystemActor>();
+    ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>();
+    ASpacewarEnemyShipActor* Raider = TempWorld->SpawnActor<ASpacewarEnemyShipActor>(FVector(12000.0, 4000.0, 0.0), FRotator::ZeroRotator);
+    TestNotNull(TEXT("Spawned ASpacewarStarSystemActor"), SysActor);
+    TestNotNull(TEXT("Spawned ASpacewarShipPawn"), Pawn);
+    TestNotNull(TEXT("Spawned ASpacewarEnemyShipActor"), Raider);
+    if (!SysActor || !Pawn || !Raider)
+    {
+        TempWorld->DestroyWorld(false);
+        return false;
+    }
+
+    TestTrue(TEXT("ShipPawn loaded authored /Game/Spacewar/Input/* assets"), Pawn->LoadAuthoredFlightInputAssets());
+    TestTrue(TEXT("ShipPawn reports authored flight input assets active"), Pawn->IsUsingAuthoredFlightInputAssets());
+    TestNotNull(TEXT("FlightMappingContext loaded"), Pawn->FlightMappingContext.Get());
+    if (Pawn->FlightMappingContext)
+    {
+        TestTrue(TEXT("IMC_Flight contains >= 14 mappings (6-DOF + Mouse/Arrows + V/Z)"),
+            Pawn->FlightMappingContext->GetMappings().Num() >= 14);
+    }
+    TestEqual(TEXT("IA_MoveThrottle is Axis3D"), Pawn->MoveThrottleAction->ValueType, EInputActionValueType::Axis3D);
+    TestEqual(TEXT("IA_LookTorque is Axis3D"), Pawn->LookTorqueAction->ValueType, EInputActionValueType::Axis3D);
+    TestEqual(TEXT("IA_ToggleCamera is Boolean"), Pawn->ToggleCameraAction->ValueType, EInputActionValueType::Boolean);
+    TestEqual(TEXT("IA_ToggleAssist is Boolean"), Pawn->ToggleFlightAssistAction->ValueType, EInputActionValueType::Boolean);
+
+    // 2. Verify 6-DOF translation (+X/+Y/+Z), 3-axis rotational torque (Roll/Pitch/Yaw), and Flight Assist damping toggle
+    const SpacewarCore::ScaleModel Scale{SysActor->OrbitalDistanceCompression, SysActor->BodyRadiusCompression};
+    Univ->GetOriginFrame().ForceOrigin({{SpacewarCore::AUToMeters(1.0), 0.0, 0.0}});
+    SysActor->BuildFromData(Univ->GetActiveSystem(), Univ->GetOriginFrame(), Scale);
+
+    Pawn->FlightComponent->GetMutableFlightState().position = {{SpacewarCore::AUToMeters(1.0), 0.0, 0.0}};
+    Pawn->FlightComponent->GetMutableFlightState().velocityMps = {0.0, 0.0, 0.0};
+    Pawn->FlightComponent->GetMutableFlightState().angularVelocityRadPs = {0.0, 0.0, 0.0};
+
+    // Disable Flight Assist -> verify pure inertial translation + 3-axis torque response
+    if (Pawn->FlightComponent->IsFlightAssistEnabled())
+    {
+        Pawn->FlightComponent->ToggleFlightAssist();
+    }
+    TestFalse(TEXT("Flight Assist disabled"), Pawn->FlightComponent->IsFlightAssistEnabled());
+    Pawn->FlightComponent->SetLinearThrottle(FVector(1.0, 0.6, 0.4));
+    Pawn->FlightComponent->SetAngularInput(FVector(0.5, 0.7, -0.6));
+    Pawn->FlightComponent->StepFlight(0.25f, Univ);
+    const SpacewarCore::FlightState& PostThrust = Pawn->FlightComponent->GetFlightState();
+    TestTrue(TEXT("6-DOF forward/lateral/vertical velocity accumulated"),
+        PostThrust.velocityMps.x > 1.0 && PostThrust.velocityMps.y > 0.2 && PostThrust.velocityMps.z > 0.2);
+    TestTrue(TEXT("3-axis roll/pitch/yaw angular velocity accumulated"),
+        FMath::Abs(PostThrust.angularVelocityRadPs.x) > 0.01 &&
+        FMath::Abs(PostThrust.angularVelocityRadPs.y) > 0.01 &&
+        FMath::Abs(PostThrust.angularVelocityRadPs.z) > 0.01);
+
+    // Re-enable Flight Assist with zero stick -> verify damping decelerates velocity & rotation
+    Pawn->FlightComponent->ToggleFlightAssist();
+    TestTrue(TEXT("Flight Assist re-enabled"), Pawn->FlightComponent->IsFlightAssistEnabled());
+    const double SpeedBeforeDamp = Pawn->FlightComponent->GetCurrentSpeedMps();
+    const double AngBeforeDamp = Pawn->FlightComponent->GetFlightState().angularVelocityRadPs.Length();
+    Pawn->FlightComponent->SetLinearThrottle(FVector::ZeroVector);
+    Pawn->FlightComponent->SetAngularInput(FVector::ZeroVector);
+    for (int32 i = 0; i < 6; ++i)
+    {
+        Pawn->FlightComponent->StepFlight(0.10f, Univ);
+    }
+    TestTrue(TEXT("Flight Assist damped linear speed"), Pawn->FlightComponent->GetCurrentSpeedMps() < SpeedBeforeDamp);
+    TestTrue(TEXT("Flight Assist damped angular rate"),
+        Pawn->FlightComponent->GetFlightState().angularVelocityRadPs.Length() < AngBeforeDamp);
+
+    // 3. Cross kDefaultOriginShiftThresholdMeters (50,000 m) and verify ZERO visible teleport pop
+    Pawn->SetCameraMode(ESpacewarCameraMode::ThirdPersonExternal);
+    Pawn->FlightComponent->ToggleFlightAssist(); // pure inertia for exact single-step prediction
+    Pawn->FlightComponent->GetMutableFlightState().orientation = SpacewarCore::Quatd::Identity();
+    Pawn->FlightComponent->GetMutableFlightState().angularVelocityRadPs = {0.0, 0.0, 0.0};
+    const SpacewarCore::Vec3d BaseOrigin = Univ->GetOriginFrame().GetOrigin().value;
+    Pawn->FlightComponent->GetMutableFlightState().position = {{BaseOrigin.x + 49500.0, BaseOrigin.y, BaseOrigin.z}};
+    Pawn->FlightComponent->GetMutableFlightState().velocityMps = {12000.0, 0.0, 0.0};
+
+    // Sync pawn & settle chase camera at PrePawnCm BEFORE crossing the 50,000 m threshold,
+    // then re-enable bEnableCameraLag so the rebase step genuinely exercises lagged spring-arm shift.
+    const SpacewarCore::UnrealRenderCoordCm PrePawnCm = Univ->GetOriginFrame().SystemToUnrealCm(
+        Pawn->FlightComponent->GetFlightState().position, Scale);
+    Pawn->SetActorLocationAndRotation(
+        FVector(PrePawnCm.value.x, PrePawnCm.value.y, PrePawnCm.value.z),
+        FQuat::Identity,
+        false,
+        nullptr,
+        ETeleportType::TeleportPhysics);
+    Pawn->ExternalSpringArm->bEnableCameraLag = false;
+    Pawn->ExternalSpringArm->TickComponent(0.016f, LEVELTICK_All, nullptr);
+    Pawn->ExternalSpringArm->bEnableCameraLag = true;
+    Pawn->ExternalSpringArm->TickComponent(0.016f, LEVELTICK_All, nullptr);
+
+    UStaticMeshComponent* Planet0 = SysActor->GetPlanetMeshComponent(0);
+    TestNotNull(TEXT("Planet 0 mesh valid"), Planet0);
+    const FVector PreRelPlanet = Planet0 ? (Planet0->GetComponentLocation() - Pawn->GetActiveCameraWorldLocation()) : FVector::ZeroVector;
+    const FVector PreRelRaider = Raider->GetActorLocation() - Pawn->GetActorLocation();
+    const SpacewarCore::Vec3d PreShipPosM = Pawn->FlightComponent->GetFlightState().position.value;
+    const int32 ShiftsBefore = Pawn->FlightComponent->GetOriginShiftCount();
+
+    // Single 0.1s step moves +1,200 m -> +50,700 m from origin -> triggers floating-origin rebase!
+    Pawn->FlightComponent->StepFlight(0.10f, Univ);
+    Pawn->ExternalSpringArm->TickComponent(0.10f, LEVELTICK_All, nullptr);
+
+    const SpacewarCore::Vec3d PostShipPosM = Pawn->FlightComponent->GetFlightState().position.value;
+    const SpacewarCore::Vec3d SingleStepMeters = PostShipPosM - PreShipPosM;
+    const double CmPerMeter = Pawn->FlightComponent->OrbitalDistanceCompression * SpacewarCore::kUnrealCmPerMeter;
+    const FVector ExpectedShipStepCm(SingleStepMeters.x * CmPerMeter, SingleStepMeters.y * CmPerMeter, SingleStepMeters.z * CmPerMeter);
+
+    const FVector PostRelPlanet = Planet0 ? (Planet0->GetComponentLocation() - Pawn->GetActiveCameraWorldLocation()) : FVector::ZeroVector;
+    const FVector PostRelRaider = Raider->GetActorLocation() - Pawn->GetActorLocation();
+
+    TestTrue(TEXT("OriginShiftCount incremented on threshold crossing"),
+        Pawn->FlightComponent->GetOriginShiftCount() >= ShiftsBefore + 1);
+    TestTrue(TEXT("StarSystemActor refreshed transforms without tearing down meshes"),
+        SysActor->GetOriginRefreshCount() >= 1 && SysActor->GetBuiltPlanetCount() == 8);
+    // Relative celestial offset changes ONLY by -ExpectedShipStepCm (zero ~50 cm rebase jump!)
+    const double PlanetPopErrorCm = ((PostRelPlanet - PreRelPlanet) + ExpectedShipStepCm).Size();
+    const double RaiderPopErrorCm = ((PostRelRaider - PreRelRaider) + ExpectedShipStepCm).Size();
+    TestTrue(FString::Printf(TEXT("Zero camera teleport pop vs Planet0 across >50 km rebase (err=%.3f cm < 2.0 cm)"), PlanetPopErrorCm),
+        PlanetPopErrorCm < 2.0);
+    TestTrue(FString::Printf(TEXT("Zero relative pop vs hostile Raider across >50 km rebase (err=%.3f cm < 2.0 cm)"), RaiderPopErrorCm),
+        RaiderPopErrorCm < 2.0);
+
+    TempWorld->DestroyWorld(false);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarOrbitalTelemetryAndPhenomenaMapTest,
+    "Spacewar.UI.OrbitalTelemetryAndPhenomenaMap",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarOrbitalTelemetryAndPhenomenaMapTest::RunTest(const FString& Parameters)
+{
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_OrbitalPhenom"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (!TempWorld) return false;
+
+    UGameInstance* TempGI = NewObject<UGameInstance>(GetTransientPackage());
+    USpacewarUniverseSubsystem* Univ = NewObject<USpacewarUniverseSubsystem>(TempGI);
+    Univ->GenerateDebugStarSystem();
+
+    ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>();
+    TestNotNull(TEXT("Spawned ASpacewarShipPawn"), Pawn);
+    if (!Pawn)
+    {
+        TempWorld->DestroyWorld(false);
+        return false;
+    }
+
+    // 1. Bound elliptical orbit at 1.0 AU around Dorvi-293 A (~29,000 m/s tangential -> e ~ 0.13)
+    Pawn->FlightComponent->GetMutableFlightState().position = {{SpacewarCore::AUToMeters(1.0), 0.0, 0.0}};
+    Pawn->FlightComponent->GetMutableFlightState().velocityMps = {0.0, 29000.0, 0.0};
+
+    const SpacewarCore::OrbitalTelemetry CoreOrb = Pawn->FlightComponent->ComputeCurrentOrbitalTelemetry(Univ);
+    TestTrue(TEXT("Core orbital telemetry valid"), CoreOrb.valid);
+    TestTrue(TEXT("Core orbital telemetry bound"), CoreOrb.boundOrbit);
+
+    const FSpacewarTacticalHudState HudState = Pawn->BuildTacticalHudState(Univ);
+    TestTrue(TEXT("HUD OrbitalTelemetry valid"), HudState.Orbital.bValid);
+    TestTrue(TEXT("HUD OrbitalTelemetry reports bound elliptical orbit"), HudState.Orbital.bBoundOrbit);
+    TestTrue(TEXT("HUD PrimaryBodyName references Dorvi-293"), HudState.Orbital.PrimaryBodyName.Contains(TEXT("Dorvi-293")));
+    TestTrue(TEXT("HUD ApoapsisAU >= PeriapsisAU > 0.5"),
+        HudState.Orbital.ApoapsisAU >= HudState.Orbital.PeriapsisAU && HudState.Orbital.PeriapsisAU > 0.5);
+    TestTrue(TEXT("HUD Eccentricity in [0, 1)"),
+        HudState.Orbital.Eccentricity >= 0.0 && HudState.Orbital.Eccentricity < 1.0);
+    TestTrue(TEXT("HUD EscapeVelocityMps > 30 km/s"), HudState.Orbital.EscapeVelocityMps > 30000.0);
+    TestTrue(TEXT("HUD OrbitalPeriodDays > 100 days"), HudState.Orbital.OrbitalPeriodDays > 100.0);
+
+    // Verify Cockpit MFD 3 reflects orbital APO/PER/e telemetry
+    ASpacewarInteriorActor* Interior = Pawn->EnsureInteriorSpawned();
+    TestNotNull(TEXT("Interior spawned for MFD orbital telemetry check"), Interior);
+    if (Interior)
+    {
+        Interior->RefreshCockpitMFDsFromAttachedShip();
+        const FString NavMfd = Interior->GetCockpitMfdText(2);
+        TestTrue(TEXT("Cockpit MFD 3 displays live APO/PER orbital elements"),
+            NavMfd.Contains(TEXT("APO")) && NavMfd.Contains(TEXT("PER")));
+    }
+
+    // Verify hyperbolic escape velocity toggles bBoundOrbit == false and e > 1
+    Pawn->FlightComponent->GetMutableFlightState().velocityMps = {0.0, 60000.0, 0.0};
+    const FSpacewarTacticalHudState EscapeState = Pawn->BuildTacticalHudState(Univ);
+    TestTrue(TEXT("Hyperbolic escape telemetry valid"), EscapeState.Orbital.bValid);
+    TestFalse(TEXT("Hyperbolic trajectory reports unbound"), EscapeState.Orbital.bBoundOrbit);
+    TestTrue(TEXT("Hyperbolic eccentricity > 1.0"), EscapeState.Orbital.Eccentricity > 1.0);
+
+    // 2. Verify canonical BuildSystemWaypoints for Dorvi-293 contains all 8 planets + Belt + Comet + Resonance Shear + Beacon + 2 stars
+    TArray<FSpacewarSystemWaypointEntry> Entries;
+    FSpacewarTacticalHudRenderer::BuildSystemWaypoints(Univ->GetActiveSystem(), Entries);
+    TestEqual(TEXT("Dorvi-293 unified waypoint list contains 14 targets"), Entries.Num(), 14);
+
+    int32 PlanetCount = 0;
+    bool bHasBelt = false;
+    bool bHasComet = false;
+    bool bHasShear = false;
+    bool bHasBeacon = false;
+    for (const FSpacewarSystemWaypointEntry& E : Entries)
+    {
+        if (E.bIsPlanet) ++PlanetCount;
+        if (E.bIsPhenomenon && E.Name == TEXT("Dorvi-293 Belt")) bHasBelt = true;
+        if (E.bIsPhenomenon && E.Name == TEXT("Dorvi-293 Comet")) bHasComet = true;
+        if (E.bIsPhenomenon && E.Name == TEXT("Resonance Shear Dorvi-293")) bHasShear = true;
+        if (E.bIsBeacon && E.Name == TEXT("Dorvi-293 Tidal Lattice Beacon")) bHasBeacon = true;
+    }
+
+    TestEqual(TEXT("All 8 Dorvi-293 planets present in waypoint catalog"), PlanetCount, 8);
+    TestTrue(TEXT("Dorvi-293 Belt phenomenon present in 2.5D map waypoints"), bHasBelt);
+    TestTrue(TEXT("Dorvi-293 Comet phenomenon present in 2.5D map waypoints"), bHasComet);
+    TestTrue(TEXT("Resonance Shear Dorvi-293 anomaly present in 2.5D map waypoints"), bHasShear);
+    TestTrue(TEXT("Dorvi-293 Tidal Lattice Beacon present in 2.5D map waypoints"), bHasBeacon);
 
     TempWorld->DestroyWorld(false);
     return true;

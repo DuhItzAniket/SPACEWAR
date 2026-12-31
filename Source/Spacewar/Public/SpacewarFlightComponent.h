@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
-// NOTE: Authored for Unreal Engine 5.9 — awaiting UBT verification on Windows UE 5.9 workstation.
 
 #pragma once
 
@@ -8,9 +7,17 @@
 #include "SpacewarCore/FlightSimulation.h"
 #include "SpacewarFlightComponent.generated.h"
 
+class USpacewarUniverseSubsystem;
+
 /**
  * Actor component bridging SpacewarCore::FlightSimulator (6-DOF symplectic physics)
  * onto an Unreal Engine APawn without resetting momentum on camera/mode changes.
+ *
+ * Owns the zero-pop floating-origin rebase: whenever USpacewarUniverseSubsystem's
+ * OriginShiftFrame recenters on the ship, every ASpacewarStarSystemActor, hostile
+ * ASpacewarEnemyShipActor, live ASpacewarProjectileActor, and the owning pawn's chase
+ * camera lag history are shifted by the exact same render-space delta in the same frame,
+ * so relative (celestial - camera) positions never jump.
  */
 UCLASS(ClassGroup=(SPACEWAR), meta=(BlueprintSpawnableComponent))
 class SPACEWAR_API USpacewarFlightComponent : public UActorComponent
@@ -21,6 +28,22 @@ public:
     USpacewarFlightComponent();
 
     virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+    /**
+     * Advances 6-DOF flight + primary-star gravity, performs the floating-origin rebase
+     * (propagating the shift to all world actors), and updates the owner's render transform.
+     * Called by TickComponent; directly callable from headless automation tests.
+     */
+    void StepFlight(float DeltaTime, USpacewarUniverseSubsystem* UniverseSubsystem);
+
+    /**
+     * Live Keplerian orbital elements relative to the active primary star. Uses the supplied
+     * subsystem, else the owner's GameInstance subsystem, else the canonical Dorvi-293 debug system.
+     */
+    SpacewarCore::OrbitalTelemetry ComputeCurrentOrbitalTelemetry(const USpacewarUniverseSubsystem* UniverseSubsystem = nullptr) const;
+
+    /** Display name of the primary gravity body used by ComputeCurrentOrbitalTelemetry. */
+    FString GetPrimaryBodyName(const USpacewarUniverseSubsystem* UniverseSubsystem = nullptr) const;
 
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Flight")
     void SetLinearThrottle(FVector Throttle);
@@ -40,6 +63,12 @@ public:
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Flight")
     double GetRemainingPropellantKg() const { return FlightState.propellantKg; }
 
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Origin")
+    int32 GetOriginShiftCount() const { return OriginShiftCount; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Origin")
+    FVector GetLastOriginShiftCm() const { return LastOriginShiftCm; }
+
     SpacewarCore::FlightState& GetMutableFlightState() { return FlightState; }
     const SpacewarCore::FlightState& GetFlightState() const { return FlightState; }
 
@@ -47,7 +76,12 @@ public:
     double OrbitalDistanceCompression = 1.0e-5;
 
 private:
+    void PropagateOriginShift(USpacewarUniverseSubsystem* UniverseSubsystem, const FVector& ShiftCm);
+
     SpacewarCore::FlightConfig FlightConfig{};
     SpacewarCore::FlightState FlightState{};
     SpacewarCore::FlightInput CurrentInput{};
+
+    int32 OriginShiftCount = 0;
+    FVector LastOriginShiftCm = FVector::ZeroVector;
 };

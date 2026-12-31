@@ -1,10 +1,52 @@
 // Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
-// NOTE: Authored for Unreal Engine 5.9 — awaiting UBT verification on Windows UE 5.9 workstation.
 
 #include "SpacewarFlightComponent.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/Actor.h"
+#include "SpacewarCore/UniverseGenerator.h"
+#include "SpacewarEnemyShipActor.h"
+#include "SpacewarProjectileActor.h"
+#include "SpacewarShipPawn.h"
 #include "SpacewarShipSystemsComponent.h"
+#include "SpacewarStarSystemActor.h"
 #include "SpacewarUniverseSubsystem.h"
+
+namespace
+{
+SpacewarCore::GravitySource MakePrimaryGravitySource(const SpacewarCore::StarData& Primary)
+{
+    SpacewarCore::GravitySource Src;
+    Src.position = {Primary.localPositionMeters};
+    Src.muM3PerS2 = Primary.muM3PerS2;
+    Src.sphereOfInfluenceMeters = SpacewarCore::AUToMeters(50.0);
+    Src.surfaceRadiusMeters = FMath::Max(1.0e7, Primary.radiusSolar * 695700.0 * 1000.0);
+    return Src;
+}
+
+const SpacewarCore::StarSystemData& GetFallbackDebugSystem()
+{
+    static const SpacewarCore::StarSystemData DebugSystem = SpacewarCore::StarSystemGenerator::GenerateDebugStarSystem();
+    return DebugSystem;
+}
+
+const SpacewarCore::StarSystemData& ResolveActiveSystem(const AActor* Owner, const USpacewarUniverseSubsystem* Univ)
+{
+    if (!Univ && Owner)
+    {
+        if (UGameInstance* GI = Owner->GetGameInstance())
+        {
+            Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>();
+        }
+    }
+    if (Univ && !Univ->GetActiveSystem().stars.empty())
+    {
+        return Univ->GetActiveSystem();
+    }
+    return GetFallbackDebugSystem();
+}
+} // namespace
 
 USpacewarFlightComponent::USpacewarFlightComponent()
 {
@@ -34,6 +76,16 @@ void USpacewarFlightComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
     AActor* Owner = GetOwner();
     if (!Owner) return;
 
+    UGameInstance* GI = Owner->GetGameInstance();
+    USpacewarUniverseSubsystem* Univ = GI ? GI->GetSubsystem<USpacewarUniverseSubsystem>() : nullptr;
+    StepFlight(DeltaTime, Univ);
+}
+
+void USpacewarFlightComponent::StepFlight(float DeltaTime, USpacewarUniverseSubsystem* Univ)
+{
+    AActor* Owner = GetOwner();
+    if (!Owner) return;
+
     double EngineEff = 1.0;
     double RcsEff = 1.0;
     if (USpacewarShipSystemsComponent* ShipSys = Owner->FindComponentByClass<USpacewarShipSystemsComponent>())
@@ -43,17 +95,9 @@ void USpacewarFlightComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
     }
 
     std::vector<SpacewarCore::GravitySource> Sources;
-    UGameInstance* GI = Owner->GetGameInstance();
-    USpacewarUniverseSubsystem* Univ = GI ? GI->GetSubsystem<USpacewarUniverseSubsystem>() : nullptr;
     if (Univ && !Univ->GetActiveSystem().stars.empty())
     {
-        const SpacewarCore::StarData& Primary = Univ->GetActiveSystem().stars[0];
-        SpacewarCore::GravitySource Src;
-        Src.position = {Primary.localPositionMeters};
-        Src.muM3PerS2 = Primary.muM3PerS2;
-        Src.sphereOfInfluenceMeters = SpacewarCore::AUToMeters(50.0);
-        Src.surfaceRadiusMeters = FMath::Max(1.0e7, Primary.radiusSolar * 695700.0 * 1000.0);
-        Sources.push_back(Src);
+        Sources.push_back(MakePrimaryGravitySource(Univ->GetActiveSystem().stars[0]));
     }
 
     SpacewarCore::FlightSimulator::Step(
@@ -68,10 +112,18 @@ void USpacewarFlightComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
     if (Univ)
     {
         SpacewarCore::Vec3d ShiftDelta{};
-        Univ->GetOriginFrame().UpdateOriginIfNeeded(FlightState.position, ShiftDelta);
+        if (Univ->GetOriginFrame().UpdateOriginIfNeeded(FlightState.position, ShiftDelta))
+        {
+            // Every fixed system-space object moves by -ShiftDelta in render space.
+            const double CmPerMeter = OrbitalDistanceCompression * SpacewarCore::kUnrealCmPerMeter;
+            LastOriginShiftCm = FVector(-ShiftDelta.x * CmPerMeter, -ShiftDelta.y * CmPerMeter, -ShiftDelta.z * CmPerMeter);
+            ++OriginShiftCount;
+            PropagateOriginShift(Univ, LastOriginShiftCm);
+        }
+
         const SpacewarCore::ScaleModel Scale{OrbitalDistanceCompression, 1.0e-3};
         const SpacewarCore::UnrealRenderCoordCm RenderCm = Univ->GetOriginFrame().SystemToUnrealCm(FlightState.position, Scale);
-        Owner->SetActorLocation(FVector(RenderCm.value.x, RenderCm.value.y, RenderCm.value.z), false);
+        Owner->SetActorLocation(FVector(RenderCm.value.x, RenderCm.value.y, RenderCm.value.z), false, nullptr, ETeleportType::TeleportPhysics);
     }
 
     const FQuat NewQuat(
@@ -80,4 +132,47 @@ void USpacewarFlightComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
         FlightState.orientation.z,
         FlightState.orientation.w);
     Owner->SetActorRotation(NewQuat);
+}
+
+void USpacewarFlightComponent::PropagateOriginShift(USpacewarUniverseSubsystem* Univ, const FVector& ShiftCm)
+{
+    UWorld* World = GetWorld();
+    if (World && Univ)
+    {
+        for (TActorIterator<ASpacewarStarSystemActor> It(World); It; ++It)
+        {
+            It->RefreshTransformsFromOrigin(Univ->GetOriginFrame());
+        }
+        for (TActorIterator<ASpacewarEnemyShipActor> It(World); It; ++It)
+        {
+            It->ApplyOriginShiftCm(ShiftCm);
+        }
+        for (TActorIterator<ASpacewarProjectileActor> It(World); It; ++It)
+        {
+            It->ApplyOriginShiftCm(ShiftCm);
+        }
+    }
+
+    // Shift the chase-camera lag history BEFORE the owner is relocated so the lagged camera
+    // keeps its exact relative offset across the rebase frame (zero teleport pop).
+    if (ASpacewarShipPawn* ShipPawn = Cast<ASpacewarShipPawn>(GetOwner()))
+    {
+        ShipPawn->HandleOriginShifted(ShiftCm);
+    }
+}
+
+SpacewarCore::OrbitalTelemetry USpacewarFlightComponent::ComputeCurrentOrbitalTelemetry(const USpacewarUniverseSubsystem* Univ) const
+{
+    const SpacewarCore::StarSystemData& Sys = ResolveActiveSystem(GetOwner(), Univ);
+    if (Sys.stars.empty())
+    {
+        return SpacewarCore::OrbitalTelemetry{};
+    }
+    return SpacewarCore::FlightSimulator::ComputeOrbitalTelemetry(FlightState, MakePrimaryGravitySource(Sys.stars[0]));
+}
+
+FString USpacewarFlightComponent::GetPrimaryBodyName(const USpacewarUniverseSubsystem* Univ) const
+{
+    const SpacewarCore::StarSystemData& Sys = ResolveActiveSystem(GetOwner(), Univ);
+    return Sys.stars.empty() ? FString() : FString(UTF8_TO_TCHAR(Sys.stars[0].name.c_str()));
 }

@@ -90,6 +90,20 @@ void ASpacewarStarSystemActor::BuildFromData(
     const SpacewarCore::OriginShiftFrame& OriginFrame,
     const SpacewarCore::ScaleModel& Scale)
 {
+    // Record the origin this assembly is expressed in so later floating-origin rebases can
+    // re-anchor the whole system by moving only the actor root.
+    if (!bBaseActorLocationCaptured)
+    {
+        BaseActorLocationCm = GetActorLocation();
+        bBaseActorLocationCaptured = true;
+    }
+    else
+    {
+        SetActorLocation(BaseActorLocationCm, false, nullptr, ETeleportType::TeleportPhysics);
+    }
+    BuildOriginMeters = OriginFrame.GetOrigin().value;
+    BuildDistanceCompression = Scale.distanceCompression;
+
     for (UStaticMeshComponent* OldMesh : CompanionStarMeshes)
     {
         if (OldMesh) OldMesh->DestroyComponent();
@@ -534,4 +548,23 @@ void ASpacewarStarSystemActor::BuildFromData(
 int32 ASpacewarStarSystemActor::GetAsteroidInstanceCount() const
 {
     return AsteroidBeltISM ? AsteroidBeltISM->GetInstanceCount() : 0;
+}
+
+void ASpacewarStarSystemActor::RefreshTransformsFromOrigin(const SpacewarCore::OriginShiftFrame& OriginFrame)
+{
+    if (!bBaseActorLocationCaptured)
+    {
+        BaseActorLocationCm = GetActorLocation();
+        bBaseActorLocationCaptured = true;
+    }
+
+    const SpacewarCore::Vec3d& CurrentOrigin = OriginFrame.GetOrigin().value;
+    const double CmPerMeter = BuildDistanceCompression * SpacewarCore::kUnrealCmPerMeter;
+    const FVector OffsetCm(
+        (BuildOriginMeters.x - CurrentOrigin.x) * CmPerMeter,
+        (BuildOriginMeters.y - CurrentOrigin.y) * CmPerMeter,
+        (BuildOriginMeters.z - CurrentOrigin.z) * CmPerMeter);
+
+    SetActorLocation(BaseActorLocationCm + OffsetCm, false, nullptr, ETeleportType::TeleportPhysics);
+    ++OriginRefreshCount;
 }

@@ -13,6 +13,7 @@
 #include "InputCoreTypes.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "Misc/PackageName.h"
 #include "EngineUtils.h"
 #include "Spacewar.h"
 #include "SpacewarAudioComponent.h"
@@ -195,8 +196,65 @@ void ASpacewarShipPawn::Tick(float DeltaTime)
     }
 }
 
+bool ASpacewarShipPawn::LoadAuthoredFlightInputAssets()
+{
+    auto TryLoadAction = [](const TCHAR* PkgPath, const TCHAR* ObjPath, TObjectPtr<UInputAction>& Target) -> bool
+    {
+        if (Target && Target->GetOutermost()->GetName() == PkgPath)
+        {
+            return true;
+        }
+        if (FPackageName::DoesPackageExist(PkgPath))
+        {
+            if (UInputAction* Loaded = LoadObject<UInputAction>(nullptr, ObjPath))
+            {
+                Target = Loaded;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    const bool bThrottle = TryLoadAction(
+        TEXT("/Game/Spacewar/Input/IA_MoveThrottle"),
+        TEXT("/Game/Spacewar/Input/IA_MoveThrottle.IA_MoveThrottle"),
+        MoveThrottleAction);
+    const bool bTorque = TryLoadAction(
+        TEXT("/Game/Spacewar/Input/IA_LookTorque"),
+        TEXT("/Game/Spacewar/Input/IA_LookTorque.IA_LookTorque"),
+        LookTorqueAction);
+    const bool bCam = TryLoadAction(
+        TEXT("/Game/Spacewar/Input/IA_ToggleCamera"),
+        TEXT("/Game/Spacewar/Input/IA_ToggleCamera.IA_ToggleCamera"),
+        ToggleCameraAction);
+    const bool bAssist = TryLoadAction(
+        TEXT("/Game/Spacewar/Input/IA_ToggleAssist"),
+        TEXT("/Game/Spacewar/Input/IA_ToggleAssist.IA_ToggleAssist"),
+        ToggleFlightAssistAction);
+
+    bool bImc = false;
+    const TCHAR* ImcPkg = TEXT("/Game/Spacewar/Input/IMC_Flight");
+    if (FlightMappingContext && FlightMappingContext->GetOutermost()->GetName() == ImcPkg)
+    {
+        bImc = true;
+    }
+    else if (FPackageName::DoesPackageExist(ImcPkg))
+    {
+        if (UInputMappingContext* LoadedImc = LoadObject<UInputMappingContext>(nullptr, TEXT("/Game/Spacewar/Input/IMC_Flight.IMC_Flight")))
+        {
+            FlightMappingContext = LoadedImc;
+            bImc = true;
+        }
+    }
+
+    bUsingAuthoredFlightInputAssets = bThrottle && bTorque && bCam && bAssist && bImc;
+    return bUsingAuthoredFlightInputAssets;
+}
+
 void ASpacewarShipPawn::EnsureRuntimeInputAssets()
 {
+    LoadAuthoredFlightInputAssets();
+
     if (!MoveThrottleAction)
     {
         MoveThrottleAction = NewObject<UInputAction>(this, TEXT("IA_SpacewarMoveThrottle"));
@@ -253,55 +311,101 @@ void ASpacewarShipPawn::EnsureRuntimeInputAssets()
         LatticeTransitJumpAction->ValueType = EInputActionValueType::Boolean;
     }
 
-    if (!FlightMappingContext && !RuntimeMappingContext)
+    if (!RuntimeMappingContext)
     {
         RuntimeMappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_SpacewarRuntime"));
 
-        auto MapNegated = [&](UInputAction* Action, FKey Key) -> FEnhancedActionKeyMapping&
+        // If authored /Game/Spacewar/Input/IMC_Flight is absent, map the 4 core 6-DOF flight actions
+        // (including MouseX yaw, MouseY pitch, and Arrow keys) into RuntimeMappingContext as fallback.
+        if (!FlightMappingContext)
         {
-            FEnhancedActionKeyMapping& M = RuntimeMappingContext->MapKey(Action, Key);
-            M.Modifiers.Add(NewObject<UInputModifierNegate>(RuntimeMappingContext));
-            return M;
-        };
+            auto MapNegated = [&](UInputAction* Action, FKey Key) -> FEnhancedActionKeyMapping&
+            {
+                FEnhancedActionKeyMapping& M = RuntimeMappingContext->MapKey(Action, Key);
+                M.Modifiers.Add(NewObject<UInputModifierNegate>(RuntimeMappingContext));
+                return M;
+            };
 
-        // W/S = +X/-X forward/reverse
-        RuntimeMappingContext->MapKey(MoveThrottleAction, EKeys::W);
-        MapNegated(MoveThrottleAction, EKeys::S);
+            // W/S = +X/-X forward/reverse
+            RuntimeMappingContext->MapKey(MoveThrottleAction, EKeys::W);
+            MapNegated(MoveThrottleAction, EKeys::S);
 
-        // D/A = +Y/-Y right/left
-        {
-            FEnhancedActionKeyMapping& RightMap = RuntimeMappingContext->MapKey(MoveThrottleAction, EKeys::D);
-            UInputModifierSwizzleAxis* Swiz = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
-            Swiz->Order = EInputAxisSwizzle::YXZ;
-            RightMap.Modifiers.Add(Swiz);
+            // D/A = +Y/-Y right/left
+            {
+                FEnhancedActionKeyMapping& RightMap = RuntimeMappingContext->MapKey(MoveThrottleAction, EKeys::D);
+                UInputModifierSwizzleAxis* Swiz = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
+                Swiz->Order = EInputAxisSwizzle::YXZ;
+                RightMap.Modifiers.Add(Swiz);
 
-            FEnhancedActionKeyMapping& LeftMap = RuntimeMappingContext->MapKey(MoveThrottleAction, EKeys::A);
-            UInputModifierSwizzleAxis* SwizL = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
-            SwizL->Order = EInputAxisSwizzle::YXZ;
-            LeftMap.Modifiers.Add(SwizL);
-            LeftMap.Modifiers.Add(NewObject<UInputModifierNegate>(RuntimeMappingContext));
+                FEnhancedActionKeyMapping& LeftMap = RuntimeMappingContext->MapKey(MoveThrottleAction, EKeys::A);
+                UInputModifierSwizzleAxis* SwizL = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
+                SwizL->Order = EInputAxisSwizzle::YXZ;
+                LeftMap.Modifiers.Add(SwizL);
+                LeftMap.Modifiers.Add(NewObject<UInputModifierNegate>(RuntimeMappingContext));
+            }
+
+            // Space/LeftControl = +Z/-Z up/down
+            {
+                FEnhancedActionKeyMapping& UpMap = RuntimeMappingContext->MapKey(MoveThrottleAction, EKeys::SpaceBar);
+                UInputModifierSwizzleAxis* SwizU = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
+                SwizU->Order = EInputAxisSwizzle::ZYX;
+                UpMap.Modifiers.Add(SwizU);
+
+                FEnhancedActionKeyMapping& DownMap = RuntimeMappingContext->MapKey(MoveThrottleAction, EKeys::LeftControl);
+                UInputModifierSwizzleAxis* SwizD = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
+                SwizD->Order = EInputAxisSwizzle::ZYX;
+                DownMap.Modifiers.Add(SwizD);
+                DownMap.Modifiers.Add(NewObject<UInputModifierNegate>(RuntimeMappingContext));
+            }
+
+            // Q/E = roll (-X/+X), MouseY & Up/Down = pitch (Y), MouseX & Right/Left = yaw (Z)
+            RuntimeMappingContext->MapKey(LookTorqueAction, EKeys::E);
+            MapNegated(LookTorqueAction, EKeys::Q);
+            {
+                FEnhancedActionKeyMapping& PitchMouse = RuntimeMappingContext->MapKey(LookTorqueAction, EKeys::MouseY);
+                UInputModifierSwizzleAxis* SwizPM = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
+                SwizPM->Order = EInputAxisSwizzle::YXZ;
+                UInputModifierScalar* ScalePM = NewObject<UInputModifierScalar>(RuntimeMappingContext);
+                ScalePM->Scalar = FVector(0.65, 0.65, 0.65);
+                PitchMouse.Modifiers.Add(SwizPM);
+                PitchMouse.Modifiers.Add(ScalePM);
+
+                FEnhancedActionKeyMapping& PitchUp = RuntimeMappingContext->MapKey(LookTorqueAction, EKeys::Up);
+                UInputModifierSwizzleAxis* SwizPU = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
+                SwizPU->Order = EInputAxisSwizzle::YXZ;
+                PitchUp.Modifiers.Add(SwizPU);
+
+                FEnhancedActionKeyMapping& PitchDown = RuntimeMappingContext->MapKey(LookTorqueAction, EKeys::Down);
+                UInputModifierSwizzleAxis* SwizPD = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
+                SwizPD->Order = EInputAxisSwizzle::YXZ;
+                PitchDown.Modifiers.Add(SwizPD);
+                PitchDown.Modifiers.Add(NewObject<UInputModifierNegate>(RuntimeMappingContext));
+
+                FEnhancedActionKeyMapping& YawMouse = RuntimeMappingContext->MapKey(LookTorqueAction, EKeys::MouseX);
+                UInputModifierSwizzleAxis* SwizYM = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
+                SwizYM->Order = EInputAxisSwizzle::ZYX;
+                UInputModifierScalar* ScaleYM = NewObject<UInputModifierScalar>(RuntimeMappingContext);
+                ScaleYM->Scalar = FVector(0.65, 0.65, 0.65);
+                YawMouse.Modifiers.Add(SwizYM);
+                YawMouse.Modifiers.Add(ScaleYM);
+
+                FEnhancedActionKeyMapping& YawRight = RuntimeMappingContext->MapKey(LookTorqueAction, EKeys::Right);
+                UInputModifierSwizzleAxis* SwizYR = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
+                SwizYR->Order = EInputAxisSwizzle::ZYX;
+                YawRight.Modifiers.Add(SwizYR);
+
+                FEnhancedActionKeyMapping& YawLeft = RuntimeMappingContext->MapKey(LookTorqueAction, EKeys::Left);
+                UInputModifierSwizzleAxis* SwizYL = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
+                SwizYL->Order = EInputAxisSwizzle::ZYX;
+                YawLeft.Modifiers.Add(SwizYL);
+                YawLeft.Modifiers.Add(NewObject<UInputModifierNegate>(RuntimeMappingContext));
+            }
+
+            RuntimeMappingContext->MapKey(ToggleCameraAction, EKeys::V);
+            RuntimeMappingContext->MapKey(ToggleFlightAssistAction, EKeys::Z);
         }
 
-        // Space/LeftControl = +Z/-Z up/down
-        {
-            FEnhancedActionKeyMapping& UpMap = RuntimeMappingContext->MapKey(MoveThrottleAction, EKeys::SpaceBar);
-            UInputModifierSwizzleAxis* SwizU = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
-            SwizU->Order = EInputAxisSwizzle::ZYX;
-            UpMap.Modifiers.Add(SwizU);
-
-            FEnhancedActionKeyMapping& DownMap = RuntimeMappingContext->MapKey(MoveThrottleAction, EKeys::LeftControl);
-            UInputModifierSwizzleAxis* SwizD = NewObject<UInputModifierSwizzleAxis>(RuntimeMappingContext);
-            SwizD->Order = EInputAxisSwizzle::ZYX;
-            DownMap.Modifiers.Add(SwizD);
-            DownMap.Modifiers.Add(NewObject<UInputModifierNegate>(RuntimeMappingContext));
-        }
-
-        // Q/E = roll (-X/+X)
-        RuntimeMappingContext->MapKey(LookTorqueAction, EKeys::E);
-        MapNegated(LookTorqueAction, EKeys::Q);
-
-        RuntimeMappingContext->MapKey(ToggleCameraAction, EKeys::V);
-        RuntimeMappingContext->MapKey(ToggleFlightAssistAction, EKeys::Z);
+        // Ship tactical / interior / transit actions always mapped via RuntimeMappingContext
         RuntimeMappingContext->MapKey(ToggleMapAction, EKeys::M);
         RuntimeMappingContext->MapKey(ToggleSeatAction, EKeys::F);
         RuntimeMappingContext->MapKey(FireWeaponAction, EKeys::LeftMouseButton);
@@ -328,6 +432,14 @@ void ASpacewarShipPawn::BeginPlay()
     {
         if (USpacewarUniverseSubsystem* Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>())
         {
+            // Place live game sessions in a bound elliptical orbit around the primary star if uninitialized.
+            if (FlightComponent && FlightComponent->GetCurrentSpeedMps() < 1.0 && !Univ->GetActiveSystem().stars.empty())
+            {
+                const SpacewarCore::StarData& Primary = Univ->GetActiveSystem().stars[0];
+                const double DistM = FMath::Max(1.0e8, FlightComponent->GetFlightState().position.value.Length());
+                const double CircSpeed = FMath::Sqrt(FMath::Max(0.0, Primary.muM3PerS2 / DistM));
+                FlightComponent->GetMutableFlightState().velocityMps = {0.0, CircSpeed * 1.06, 0.0};
+            }
             if (ExplorationComponent)
             {
                 ExplorationComponent->GetMutableExploration().PopulateFromStarSystem(
@@ -346,10 +458,13 @@ void ASpacewarShipPawn::BeginPlay()
         {
             if (UEnhancedInputLocalPlayerSubsystem* InputSys = LP->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
             {
-                UInputMappingContext* ActiveIMC = FlightMappingContext ? FlightMappingContext.Get() : RuntimeMappingContext.Get();
-                if (ActiveIMC)
+                if (RuntimeMappingContext)
                 {
-                    InputSys->AddMappingContext(ActiveIMC, 0);
+                    InputSys->AddMappingContext(RuntimeMappingContext, 0);
+                }
+                if (FlightMappingContext)
+                {
+                    InputSys->AddMappingContext(FlightMappingContext, 1);
                 }
             }
         }
@@ -527,6 +642,29 @@ void ASpacewarShipPawn::SetFirstPersonFovDeg(float InFovDeg)
     if (CockpitCamera)
     {
         CockpitCamera->SetFieldOfView(FirstPersonFovDeg);
+    }
+}
+
+FVector ASpacewarShipPawn::GetActiveCameraWorldLocation() const
+{
+    if (ActiveCameraMode == ESpacewarCameraMode::FirstPersonCockpit && CockpitCamera)
+    {
+        return CockpitCamera->GetComponentLocation();
+    }
+    if (ExternalCamera)
+    {
+        return ExternalCamera->GetComponentLocation();
+    }
+    return GetActorLocation();
+}
+
+void ASpacewarShipPawn::HandleOriginShifted(const FVector& ShiftCm)
+{
+    if (ExternalSpringArm)
+    {
+        // Shifts USpringArmComponent's internal PreviousDesiredLoc / PreviousArmOrigin lag history
+        // by ShiftCm so 3P chase camera lag stays continuous across floating-origin rebases.
+        ExternalSpringArm->ApplyWorldOffset(ShiftCm, true);
     }
 }
 
@@ -945,7 +1083,7 @@ bool ASpacewarShipPawn::RecordActOneDecision(bool bTransmitToHeliosphere)
     return true;
 }
 
-FSpacewarTacticalHudState ASpacewarShipPawn::BuildTacticalHudState() const
+FSpacewarTacticalHudState ASpacewarShipPawn::BuildTacticalHudState(const USpacewarUniverseSubsystem* ExplicitUniv) const
 {
     FSpacewarTacticalHudState State;
     State.ActiveWeaponSlot = ActiveWeaponSlot;
@@ -958,6 +1096,21 @@ FSpacewarTacticalHudState ASpacewarShipPawn::BuildTacticalHudState() const
         : 0.0f;
     State.WorldTimeSec = GetWorld() ? static_cast<float>(GetWorld()->GetTimeSeconds()) : 0.0f;
     State.bOnFootInInterior = (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior);
+
+    if (FlightComponent)
+    {
+        const USpacewarUniverseSubsystem* Univ = ExplicitUniv;
+        if (!Univ)
+        {
+            if (UGameInstance* GI = GetGameInstance())
+            {
+                Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>();
+            }
+        }
+        const SpacewarCore::OrbitalTelemetry CoreOrbital = FlightComponent->ComputeCurrentOrbitalTelemetry(Univ);
+        State.Orbital = FSpacewarTacticalHudRenderer::BuildOrbitalHudTelemetry(
+            CoreOrbital, FlightComponent->GetPrimaryBodyName(Univ));
+    }
     return State;
 }
 

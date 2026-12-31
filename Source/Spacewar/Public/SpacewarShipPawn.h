@@ -26,6 +26,7 @@ class USpacewarFlightComponent;
 class USpacewarInteriorComponent;
 class USpacewarShipSystemsComponent;
 class USpacewarTransitController;
+class USpacewarUniverseSubsystem;
 class UStaticMeshComponent;
 struct FSpacewarTacticalHudState;
 
@@ -75,6 +76,19 @@ public:
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Camera")
     float GetFirstPersonFovDeg() const { return FirstPersonFovDeg; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Camera")
+    FVector GetActiveCameraWorldLocation() const;
+
+    /** Invoked by USpacewarFlightComponent when the floating origin rebases so chase-cam lag never pops. */
+    void HandleOriginShifted(const FVector& ShiftCm);
+
+    /** Loads authored /Game/Spacewar/Input/IMC_Flight & IA_* assets safely (returns true if all 5 loaded). */
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Input")
+    bool LoadAuthoredFlightInputAssets();
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Input")
+    bool IsUsingAuthoredFlightInputAssets() const { return bUsingAuthoredFlightInputAssets; }
 
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Hull")
     bool EnsureExteriorHullBuilt();
@@ -151,7 +165,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Maintenance")
     bool TriggerQuickRepair();
 
-    FSpacewarTacticalHudState BuildTacticalHudState() const;
+    FSpacewarTacticalHudState BuildTacticalHudState(const USpacewarUniverseSubsystem* ExplicitUniv = nullptr) const;
     FSpacewarMenuCallbacks BuildMenuCallbacks();
     const FSpacewarMenuState& GetMenuState() const { return MenuState; }
     FSpacewarMenuState& GetMutableMenuState() { return MenuState; }
@@ -323,4 +337,6 @@ private:
 
     UPROPERTY(Transient)
     TObjectPtr<UInputMappingContext> RuntimeMappingContext;
+
+    bool bUsingAuthoredFlightInputAssets = false;
 };

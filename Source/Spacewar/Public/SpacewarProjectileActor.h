@@ -148,6 +148,9 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Combat")
     bool StepSimulation(float DeltaTime);
 
+    /** Floating-origin rebase: shifts render location and mirrored core projectile position by ShiftCm. */
+    void ApplyOriginShiftCm(const FVector& ShiftCm);
+
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Combat")
     bool IsProjectileActive() const { return bProjectileActive && ProjectileData.bActive; }
 

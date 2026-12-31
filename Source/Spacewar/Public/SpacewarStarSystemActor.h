@@ -62,6 +62,21 @@ public:
     UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
     int32 GetAsteroidInstanceCount() const;
 
+    /**
+     * Zero-pop floating-origin rebase: re-anchors the whole assembled system (stars, companions,
+     * planets, atmospheres, rings, nebulae, beacon, asteroid ISM, starfield) to the current origin
+     * by moving the actor root only. No meshes are destroyed or recreated.
+     */
+    void RefreshTransformsFromOrigin(const SpacewarCore::OriginShiftFrame& OriginFrame);
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
+    int32 GetOriginRefreshCount() const { return OriginRefreshCount; }
+
+    UStaticMeshComponent* GetPlanetMeshComponent(int32 PlanetIndex) const
+    {
+        return PlanetMeshes.IsValidIndex(PlanetIndex) ? PlanetMeshes[PlanetIndex].Get() : nullptr;
+    }
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Assets")
     TObjectPtr<UStaticMesh> SphereMeshAsset;
 
@@ -101,6 +116,12 @@ protected:
 private:
     int32 BuiltStarCount = 0;
     bool bUsingAuthoredMaterials = false;
+
+    SpacewarCore::Vec3d BuildOriginMeters{};
+    double BuildDistanceCompression = 1.0e-5;
+    FVector BaseActorLocationCm = FVector::ZeroVector;
+    bool bBaseActorLocationCaptured = false;
+    int32 OriginRefreshCount = 0;
 
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> CompanionStarMeshes;

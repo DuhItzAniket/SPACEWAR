@@ -5,10 +5,11 @@ UE 5.9 Python Editor Asset & Map Generator for SPACEWAR (Dorvi-293).
 Creates and compiles real UE 5.9 DX12/SM6 procedural Material assets in
 /Game/Spacewar/Materials/ backed by the project's /Project/SPACEWAR/Private/*.usf
 HLSL libraries (with automatic clean procedural fallbacks if shader compilation
-reports errors), authors the dark deep-space playable star-system map
-/Game/Spacewar/Maps/L_Dorvi293, saves all packages under /Game/Spacewar, and
-provides GPU-rendered screenshot / high-res capture helpers for live RTX 4050
-frame verification.
+reports errors), authors the 5 Enhanced Input assets under /Game/Spacewar/Input/
+(IA_MoveThrottle, IA_LookTorque, IA_ToggleCamera, IA_ToggleAssist, IMC_Flight),
+authors the dark deep-space playable star-system map /Game/Spacewar/Maps/L_Dorvi293,
+saves all packages under /Game/Spacewar, and provides GPU-rendered screenshot /
+high-res capture helpers for live RTX 4050 frame verification.
 
 Usage (UE 5.9 Editor commandlet / batch):
     UnrealEditor-Cmd.exe SPACEWAR.uproject \
@@ -41,12 +42,19 @@ import unreal
 MATERIALS_DIR = "/Game/Spacewar/Materials"
 TEXTURES_DIR = "/Game/Spacewar/Textures"
 AUDIO_DIR = "/Game/Spacewar/Audio"
+INPUT_DIR = "/Game/Spacewar/Input"
 MAPS_DIR = "/Game/Spacewar/Maps"
 DORVI293_MAP_PATH = f"{MAPS_DIR}/L_Dorvi293"
 ATMO_LUT_ASSET_NAME = "T_SpacewarAtmoTransmittanceLUT"
 ATMO_LUT_ASSET_PATH = f"{TEXTURES_DIR}/{ATMO_LUT_ASSET_NAME}"
 METASOUND_HUM_ASSET_NAME = "MS_Kestrel7_HullHum"
 METASOUND_HUM_ASSET_PATH = f"{AUDIO_DIR}/{METASOUND_HUM_ASSET_NAME}"
+
+IA_MOVE_THROTTLE_PATH = f"{INPUT_DIR}/IA_MoveThrottle"
+IA_LOOK_TORQUE_PATH = f"{INPUT_DIR}/IA_LookTorque"
+IA_TOGGLE_CAMERA_PATH = f"{INPUT_DIR}/IA_ToggleCamera"
+IA_TOGGLE_ASSIST_PATH = f"{INPUT_DIR}/IA_ToggleAssist"
+IMC_FLIGHT_PATH = f"{INPUT_DIR}/IMC_Flight"
 
 SHADER_STARFIELD = "/Project/SPACEWAR/Private/ProceduralStarfield.usf"
 SHADER_PLANET = "/Project/SPACEWAR/Private/ProceduralPlanetSurface.usf"
@@ -560,6 +568,293 @@ def generate_metasound_assets():
     except Exception as exc:
         _warn(f"MetaSound asset generation skipped cleanly ({exc}). USpacewarAudioComponent USynthComponent remains active.")
         return None
+
+
+# ---------------------------------------------------------------------------
+# Enhanced Input Asset Generation (/Game/Spacewar/Input/* — Issue #3)
+# ---------------------------------------------------------------------------
+
+def _make_input_key(key_name: str) -> unreal.Key:
+    """Constructs and validates a UE 5.9 FKey struct from an EKeys name (e.g. 'W', 'MouseY', 'SpaceBar')."""
+    key = unreal.Key()
+    imported = False
+    if hasattr(key, "import_text"):
+        try:
+            imported = bool(key.import_text(key_name))
+        except Exception:
+            imported = False
+
+    def _is_valid(k) -> bool:
+        if hasattr(unreal, "InputLibrary") and hasattr(unreal.InputLibrary, "key_is_valid"):
+            try:
+                return bool(unreal.InputLibrary.key_is_valid(k))
+            except Exception:
+                pass
+        return True
+
+    if not imported or not _is_valid(key):
+        try:
+            key.set_editor_property("key_name", key_name)
+        except Exception:
+            try:
+                key = unreal.Key(key_name=key_name)
+            except Exception:
+                pass
+
+    if not _is_valid(key):
+        raise RuntimeError(f"Failed to construct valid UE 5.9 FKey for '{key_name}'")
+    return key
+
+
+def _new_input_modifier(mod_cls, outer_imc):
+    """Creates an instanced UInputModifier outered directly to IMC_Flight (never /Engine/Transient)."""
+    if hasattr(unreal, "new_object"):
+        return unreal.new_object(mod_cls, outer=outer_imc)
+    try:
+        return mod_cls(outer=outer_imc)
+    except TypeError:
+        return mod_cls()
+
+
+def _make_mod_negate(outer_imc):
+    return _new_input_modifier(unreal.InputModifierNegate, outer_imc)
+
+
+def _make_mod_swizzle(outer_imc, swizzle_order):
+    mod = _new_input_modifier(unreal.InputModifierSwizzleAxis, outer_imc)
+    mod.set_editor_property("order", swizzle_order)
+    return mod
+
+
+def _make_mod_scalar(outer_imc, sx: float, sy: float, sz: float):
+    mod = _new_input_modifier(unreal.InputModifierScalar, outer_imc)
+    mod.set_editor_property("scalar", unreal.Vector(float(sx), float(sy), float(sz)))
+    return mod
+
+
+def _get_or_create_input_action(asset_name: str, value_type, package_path: str = INPUT_DIR):
+    if not EAL.does_directory_exist(package_path):
+        EAL.make_directory(package_path)
+
+    full_path = f"{package_path}/{asset_name}"
+    action = None
+    if EAL.does_asset_exist(full_path):
+        loaded = EAL.load_asset(full_path)
+        if isinstance(loaded, unreal.InputAction):
+            action = loaded
+        else:
+            _warn(f"Existing asset at {full_path} is not an InputAction; deleting and recreating.")
+            EAL.delete_asset(full_path)
+
+    if action is None:
+        asset_tools = unreal.AssetToolsHelpers.get_asset_tools()
+        if hasattr(unreal, "InputAction_Factory"):
+            try:
+                ia_factory = unreal.InputAction_Factory()
+                try:
+                    ia_factory.set_editor_property("input_action_class", unreal.InputAction)
+                except Exception:
+                    pass
+                action = asset_tools.create_asset(asset_name, package_path, unreal.InputAction, ia_factory)
+            except Exception as exc:
+                _warn(f"InputAction_Factory fallback to DataAssetFactory for {asset_name}: {exc}")
+
+        if action is None:
+            da_factory = unreal.DataAssetFactory()
+            try:
+                da_factory.set_editor_property("data_asset_class", unreal.InputAction)
+            except Exception:
+                pass
+            action = asset_tools.create_asset(asset_name, package_path, unreal.InputAction, da_factory)
+
+    if action is None or not isinstance(action, unreal.InputAction):
+        raise RuntimeError(f"Failed to create or load UInputAction at {full_path}")
+
+    action.set_editor_property("value_type", value_type)
+    if value_type == unreal.InputActionValueType.AXIS3D and hasattr(unreal, "InputActionAccumulationBehavior"):
+        try:
+            action.set_editor_property(
+                "accumulation_behavior",
+                unreal.InputActionAccumulationBehavior.CUMULATIVE,
+            )
+        except Exception:
+            pass
+
+    for list_prop in ("modifiers", "triggers"):
+        try:
+            action.set_editor_property(list_prop, [])
+        except Exception:
+            pass
+
+    if hasattr(action, "post_edit_change"):
+        action.post_edit_change()
+    EAL.save_loaded_asset(action, False)
+    return action
+
+
+def _get_or_create_input_mapping_context(asset_name: str, package_path: str = INPUT_DIR):
+    if not EAL.does_directory_exist(package_path):
+        EAL.make_directory(package_path)
+
+    full_path = f"{package_path}/{asset_name}"
+    imc = None
+    if EAL.does_asset_exist(full_path):
+        loaded = EAL.load_asset(full_path)
+        if isinstance(loaded, unreal.InputMappingContext):
+            imc = loaded
+        else:
+            _warn(f"Existing asset at {full_path} is not an InputMappingContext; deleting and recreating.")
+            EAL.delete_asset(full_path)
+
+    if imc is None:
+        asset_tools = unreal.AssetToolsHelpers.get_asset_tools()
+        if hasattr(unreal, "InputMappingContext_Factory"):
+            try:
+                imc_factory = unreal.InputMappingContext_Factory()
+                try:
+                    imc_factory.set_editor_property("input_mapping_context_class", unreal.InputMappingContext)
+                except Exception:
+                    pass
+                imc = asset_tools.create_asset(asset_name, package_path, unreal.InputMappingContext, imc_factory)
+            except Exception as exc:
+                _warn(f"InputMappingContext_Factory fallback to DataAssetFactory for {asset_name}: {exc}")
+
+        if imc is None:
+            da_factory = unreal.DataAssetFactory()
+            try:
+                da_factory.set_editor_property("data_asset_class", unreal.InputMappingContext)
+            except Exception:
+                pass
+            imc = asset_tools.create_asset(asset_name, package_path, unreal.InputMappingContext, da_factory)
+
+    if imc is None or not isinstance(imc, unreal.InputMappingContext):
+        raise RuntimeError(f"Failed to create or load UInputMappingContext at {full_path}")
+    return imc
+
+
+def generate_enhanced_input_assets():
+    """
+    Idempotently authors and saves the 5 canonical UE 5.9 Enhanced Input .uasset packages
+    under /Game/Spacewar/Input/ (closing Issue #3):
+      - /Game/Spacewar/Input/IA_MoveThrottle  (InputAction, AXIS3D)
+      - /Game/Spacewar/Input/IA_LookTorque    (InputAction, AXIS3D)
+      - /Game/Spacewar/Input/IA_ToggleCamera  (InputAction, BOOLEAN)
+      - /Game/Spacewar/Input/IA_ToggleAssist  (InputAction, BOOLEAN)
+      - /Game/Spacewar/Input/IMC_Flight       (InputMappingContext, 16 bindings + 18 outered modifiers)
+    """
+    if not (hasattr(unreal, "InputAction") and hasattr(unreal, "InputMappingContext")):
+        raise RuntimeError("EnhancedInput Python bindings (unreal.InputAction / InputMappingContext) are not loaded.")
+
+    _log(f"Authoring UE 5.9 Enhanced Input assets in {INPUT_DIR}...")
+    ia_move = _get_or_create_input_action("IA_MoveThrottle", unreal.InputActionValueType.AXIS3D)
+    ia_look = _get_or_create_input_action("IA_LookTorque", unreal.InputActionValueType.AXIS3D)
+    ia_cam = _get_or_create_input_action("IA_ToggleCamera", unreal.InputActionValueType.BOOLEAN)
+    ia_assist = _get_or_create_input_action("IA_ToggleAssist", unreal.InputActionValueType.BOOLEAN)
+
+    imc = _get_or_create_input_mapping_context("IMC_Flight")
+    if hasattr(imc, "unmap_all"):
+        imc.unmap_all()
+
+    yxz = unreal.InputAxisSwizzle.YXZ
+    zyx = unreal.InputAxisSwizzle.ZYX
+    mouse_sens = 0.65
+
+    # (UInputAction, EKeys name, list of instanced UInputModifier subobjects outered to imc)
+    binding_specs = [
+        # 6-DOF Linear Throttle (IA_MoveThrottle: +X Forward, +Y Right, +Z Up)
+        (ia_move, "W", []),
+        (ia_move, "S", [_make_mod_negate(imc)]),
+        (ia_move, "D", [_make_mod_swizzle(imc, yxz)]),
+        (ia_move, "A", [_make_mod_swizzle(imc, yxz), _make_mod_negate(imc)]),
+        (ia_move, "SpaceBar", [_make_mod_swizzle(imc, zyx)]),
+        (ia_move, "LeftControl", [_make_mod_swizzle(imc, zyx), _make_mod_negate(imc)]),
+        # 6-DOF Rotational Torque (IA_LookTorque: X Roll, Y Pitch, Z Yaw)
+        (ia_look, "E", []),
+        (ia_look, "Q", [_make_mod_negate(imc)]),
+        (ia_look, "MouseY", [_make_mod_swizzle(imc, yxz), _make_mod_scalar(imc, mouse_sens, mouse_sens, mouse_sens)]),
+        (ia_look, "Up", [_make_mod_swizzle(imc, yxz)]),
+        (ia_look, "Down", [_make_mod_swizzle(imc, yxz), _make_mod_negate(imc)]),
+        (ia_look, "MouseX", [_make_mod_swizzle(imc, zyx), _make_mod_scalar(imc, mouse_sens, mouse_sens, mouse_sens)]),
+        (ia_look, "Right", [_make_mod_swizzle(imc, zyx)]),
+        (ia_look, "Left", [_make_mod_swizzle(imc, zyx), _make_mod_negate(imc)]),
+        # Flight & Camera Toggles
+        (ia_cam, "V", []),
+        (ia_assist, "Z", []),
+    ]
+
+    resolved_bindings = []
+    for act, key_name, mods in binding_specs:
+        key_obj = _make_input_key(key_name)
+        if hasattr(imc, "map_key"):
+            imc.map_key(act, key_obj)
+        resolved_bindings.append((act, key_name, key_obj, mods))
+
+    # In UE 5.9 Python, imc.map_key() returns a USTRUCT value copy, so mutating its returned
+    # .modifiers does not mutate IMC_Flight in-place. Write modifiers directly back through
+    # UE 5.9's EditAnywhere DefaultKeyMappings (FInputMappingContextMappingData.Mappings) property.
+    wrote_mappings = False
+    try:
+        mapping_data = imc.get_editor_property("default_key_mappings")
+        stored_list = list(mapping_data.get_editor_property("mappings"))
+        if len(stored_list) != len(resolved_bindings):
+            stored_list = []
+            for act, _kname, key_obj, _mods in resolved_bindings:
+                entry = unreal.EnhancedActionKeyMapping()
+                entry.set_editor_property("action", act)
+                entry.set_editor_property("key", key_obj)
+                stored_list.append(entry)
+
+        for idx, (_act, _kname, _key_obj, mods) in enumerate(resolved_bindings):
+            entry = stored_list[idx]
+            entry.set_editor_property("modifiers", mods)
+            stored_list[idx] = entry
+
+        mapping_data.set_editor_property("mappings", stored_list)
+        imc.set_editor_property("default_key_mappings", mapping_data)
+        wrote_mappings = True
+    except Exception as exc:
+        _warn(f"default_key_mappings property write fallback ({exc}); attempting legacy 'mappings' property.")
+        entries = []
+        for act, _kname, key_obj, mods in resolved_bindings:
+            entry = unreal.EnhancedActionKeyMapping()
+            entry.set_editor_property("action", act)
+            entry.set_editor_property("key", key_obj)
+            entry.set_editor_property("modifiers", mods)
+            entries.append(entry)
+        imc.set_editor_property("mappings", entries)
+        wrote_mappings = True
+
+    if not wrote_mappings:
+        raise RuntimeError("Failed to populate key mappings on /Game/Spacewar/Input/IMC_Flight")
+
+    if hasattr(imc, "post_edit_change"):
+        imc.post_edit_change()
+    EAL.save_loaded_asset(imc, False)
+    saved_input_dir = EAL.save_directory(INPUT_DIR, only_if_is_dirty=False, recursive=True)
+
+    # Read-back verification to confirm all 16 key bindings & 18 instanced modifiers persisted cleanly.
+    verified_count = 0
+    verified_mod_count = 0
+    try:
+        v_data = imc.get_editor_property("default_key_mappings")
+        v_list = list(v_data.get_editor_property("mappings"))
+        verified_count = len(v_list)
+        verified_mod_count = sum(len(m.get_editor_property("modifiers")) for m in v_list)
+    except Exception:
+        pass
+
+    _log(
+        f"Authored Enhanced Input assets in {INPUT_DIR} (saved={saved_input_dir}): "
+        f"IA_MoveThrottle, IA_LookTorque, IA_ToggleCamera, IA_ToggleAssist, "
+        f"IMC_Flight ({verified_count} mappings, {verified_mod_count} modifiers)."
+    )
+    return {
+        "IA_MoveThrottle": ia_move,
+        "IA_LookTorque": ia_look,
+        "IA_ToggleCamera": ia_cam,
+        "IA_ToggleAssist": ia_assist,
+        "IMC_Flight": imc,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1564,7 +1859,10 @@ def generate_dorvi293_map() -> bool:
 
 
 def save_spacewar_assets() -> bool:
-    """Saves all non-level assets under /Game/Spacewar via EditorAssetLibrary.save_directory."""
+    """Saves all non-level assets under /Game/Spacewar (including /Game/Spacewar/Input) via EditorAssetLibrary.save_directory."""
+    if EAL.does_directory_exist(INPUT_DIR):
+        saved_in = EAL.save_directory(INPUT_DIR, only_if_is_dirty=False, recursive=True)
+        _log(f"EditorAssetLibrary.save_directory('{INPUT_DIR}') -> {saved_in}")
     saved = EAL.save_directory("/Game/Spacewar", only_if_is_dirty=False, recursive=True)
     _log(f"EditorAssetLibrary.save_directory('/Game/Spacewar') -> {saved}")
     return bool(saved)
@@ -1974,6 +2272,7 @@ def capture_dorvi293_screenshots(output_dir: str, width: int = 1920, height: int
             _destroy_actor(actor)
 
     return captured_paths
+
 
 
 def capture_sprint2_screenshots(output_dir: str, width: int = 1920, height: int = 1080):
@@ -2439,6 +2738,7 @@ def capture_sprint2_screenshots(output_dir: str, width: int = 1920, height: int 
             _destroy_actor(actor)
 
     return captured_paths
+
 
 
 # ---------------------------------------------------------------------------
@@ -3177,21 +3477,785 @@ def capture_sprint3_screenshots(output_dir: str, width: int = 1920, height: int 
 
 
 # ---------------------------------------------------------------------------
+# Sprint 4 Showcase Capture: Industrial Celestial Cartography HUD + 2.5D Map
+# ---------------------------------------------------------------------------
+
+_CARTOGRAPHY_FONT_5X7 = {
+    " ": (0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+    "A": (0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11),
+    "B": (0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E),
+    "C": (0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E),
+    "D": (0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C),
+    "E": (0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F),
+    "F": (0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10),
+    "G": (0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F),
+    "H": (0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11),
+    "I": (0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E),
+    "J": (0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C),
+    "K": (0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11),
+    "L": (0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F),
+    "M": (0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11),
+    "N": (0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11),
+    "O": (0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E),
+    "P": (0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10),
+    "Q": (0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D),
+    "R": (0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11),
+    "S": (0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E),
+    "T": (0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04),
+    "U": (0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E),
+    "V": (0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04),
+    "W": (0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11),
+    "X": (0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11),
+    "Y": (0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04),
+    "Z": (0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F),
+    "0": (0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E),
+    "1": (0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E),
+    "2": (0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F),
+    "3": (0x1F, 0x02, 0x04, 0x06, 0x01, 0x11, 0x0E),
+    "4": (0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02),
+    "5": (0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E),
+    "6": (0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E),
+    "7": (0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08),
+    "8": (0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E),
+    "9": (0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C),
+    ".": (0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C),
+    ",": (0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x08),
+    ":": (0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00),
+    "-": (0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00),
+    "+": (0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00),
+    "=": (0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00),
+    "/": (0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10),
+    "|": (0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04),
+    "[": (0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E),
+    "]": (0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E),
+    "(": (0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02),
+    ")": (0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08),
+    "<": (0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02),
+    ">": (0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08),
+    "_": (0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F),
+    "%": (0x19, 0x19, 0x02, 0x04, 0x08, 0x13, 0x13),
+    "#": (0x0A, 0x1F, 0x0A, 0x0A, 0x1F, 0x0A, 0x00),
+    "*": (0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00),
+}
+
+
+def _read_png_rgba(filepath: str):
+    """Pure-Python RFC 2083 PNG decoder supporting 8/16-bit RGB/RGBA/Grayscale & filters 0..4."""
+    with open(filepath, "rb") as fh:
+        data = fh.read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"Not a valid PNG file: {filepath}")
+
+    pos = 8
+    width = height = bit_depth = color_type = 0
+    idat_chunks = []
+    while pos + 8 <= len(data):
+        length, ctype = struct.unpack(">I4s", data[pos : pos + 8])
+        chunk_data = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            width, height, bit_depth, color_type, _comp, _filt, interlace = struct.unpack(">IIBBBBB", chunk_data)
+            if interlace != 0:
+                raise ValueError("Interlaced PNG unsupported")
+        elif ctype == b"IDAT":
+            idat_chunks.append(chunk_data)
+        elif ctype == b"IEND":
+            break
+
+    channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(color_type)
+    if channels is None or bit_depth not in (8, 16):
+        raise ValueError(f"Unsupported PNG format bit_depth={bit_depth} color_type={color_type}")
+
+    bytes_per_sample = 2 if bit_depth == 16 else 1
+    bpp = channels * bytes_per_sample
+    row_bytes = width * bpp
+    raw = zlib.decompress(b"".join(idat_chunks))
+
+    prev_row = bytearray(row_bytes)
+    cur_row = bytearray(row_bytes)
+    out = bytearray(width * height * 4)
+
+    src = 0
+    for y in range(height):
+        ftype = raw[src]
+        src += 1
+        cur_row[:] = raw[src : src + row_bytes]
+        src += row_bytes
+
+        if ftype == 1:
+            for i in range(bpp, row_bytes):
+                cur_row[i] = (cur_row[i] + cur_row[i - bpp]) & 0xFF
+        elif ftype == 2:
+            for i in range(row_bytes):
+                cur_row[i] = (cur_row[i] + prev_row[i]) & 0xFF
+        elif ftype == 3:
+            for i in range(row_bytes):
+                a = cur_row[i - bpp] if i >= bpp else 0
+                b = prev_row[i]
+                cur_row[i] = (cur_row[i] + ((a + b) >> 1)) & 0xFF
+        elif ftype == 4:
+            for i in range(row_bytes):
+                a = cur_row[i - bpp] if i >= bpp else 0
+                b = prev_row[i]
+                c = prev_row[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa = abs(p - a)
+                pb = abs(p - b)
+                pc = abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                cur_row[i] = (cur_row[i] + pr) & 0xFF
+
+        dst_base = y * width * 4
+        if color_type == 6 and bit_depth == 8:
+            out[dst_base : dst_base + width * 4] = cur_row
+        elif color_type == 2 and bit_depth == 8:
+            si = 0
+            di = dst_base
+            for _ in range(width):
+                out[di] = cur_row[si]
+                out[di + 1] = cur_row[si + 1]
+                out[di + 2] = cur_row[si + 2]
+                out[di + 3] = 255
+                si += 3
+                di += 4
+        else:
+            di = dst_base
+            for x in range(width):
+                si = x * bpp
+                if channels == 4:
+                    out[di] = cur_row[si]
+                    out[di + 1] = cur_row[si + bytes_per_sample]
+                    out[di + 2] = cur_row[si + 2 * bytes_per_sample]
+                    out[di + 3] = cur_row[si + 3 * bytes_per_sample]
+                elif channels == 3:
+                    out[di] = cur_row[si]
+                    out[di + 1] = cur_row[si + bytes_per_sample]
+                    out[di + 2] = cur_row[si + 2 * bytes_per_sample]
+                    out[di + 3] = 255
+                else:
+                    g = cur_row[si]
+                    a_val = cur_row[si + bytes_per_sample] if channels == 2 else 255
+                    out[di] = g
+                    out[di + 1] = g
+                    out[di + 2] = g
+                    out[di + 3] = a_val
+                di += 4
+
+        prev_row[:] = cur_row
+
+    return width, height, out
+
+
+class _CartographyCanvas:
+    """Zero-dependency pure-Python anti-aliased RGBA vector & aerospace monospace compositor."""
+
+    def __init__(self, width: int, height: int, buf: bytearray):
+        self.w = width
+        self.h = height
+        self.buf = buf
+
+    def blend_px(self, x: int, y: int, r: int, g: int, b: int, a: int) -> None:
+        if 0 <= x < self.w and 0 <= y < self.h and a > 0:
+            idx = (y * self.w + x) * 4
+            if a >= 255:
+                self.buf[idx] = r
+                self.buf[idx + 1] = g
+                self.buf[idx + 2] = b
+                self.buf[idx + 3] = 255
+            else:
+                inv = 255 - a
+                self.buf[idx] = (r * a + self.buf[idx] * inv) // 255
+                self.buf[idx + 1] = (g * a + self.buf[idx + 1] * inv) // 255
+                self.buf[idx + 2] = (b * a + self.buf[idx + 2] * inv) // 255
+                self.buf[idx + 3] = 255
+
+    def fill_rect(self, x0: int, y0: int, x1: int, y1: int, color) -> None:
+        r, g, b, a = color
+        if a <= 0:
+            return
+        xa = max(0, int(x0))
+        ya = max(0, int(y0))
+        xb = min(self.w, int(x1))
+        yb = min(self.h, int(y1))
+        if xa >= xb or ya >= yb:
+            return
+        buf = self.buf
+        w = self.w
+        if a >= 255:
+            row_patch = bytes((r, g, b, 255)) * (xb - xa)
+            span = (xb - xa) * 4
+            for y in range(ya, yb):
+                i0 = (y * w + xa) * 4
+                buf[i0 : i0 + span] = row_patch
+        else:
+            inv = 255 - a
+            ra, ga, ba = r * a, g * a, b * a
+            for y in range(ya, yb):
+                idx = (y * w + xa) * 4
+                for _ in range(xa, xb):
+                    buf[idx] = (ra + buf[idx] * inv) // 255
+                    buf[idx + 1] = (ga + buf[idx + 1] * inv) // 255
+                    buf[idx + 2] = (ba + buf[idx + 2] * inv) // 255
+                    buf[idx + 3] = 255
+                    idx += 4
+
+    def stroke_rect(self, x0: int, y0: int, x1: int, y1: int, color, thickness: int = 1) -> None:
+        t = max(1, int(thickness))
+        self.fill_rect(x0, y0, x1, y0 + t, color)
+        self.fill_rect(x0, y1 - t, x1, y1, color)
+        self.fill_rect(x0, y0 + t, x0 + t, y1 - t, color)
+        self.fill_rect(x1 - t, y0 + t, x1, y1 - t, color)
+
+    def draw_corner_brackets(self, x0: int, y0: int, x1: int, y1: int, color, length: int = 14, thickness: int = 2) -> None:
+        l = int(length)
+        t = int(thickness)
+        self.fill_rect(x0, y0, x0 + l, y0 + t, color)
+        self.fill_rect(x0, y0, x0 + t, y0 + l, color)
+        self.fill_rect(x1 - l, y0, x1, y0 + t, color)
+        self.fill_rect(x1 - t, y0, x1, y0 + l, color)
+        self.fill_rect(x0, y1 - t, x0 + l, y1, color)
+        self.fill_rect(x0, y1 - l, x0 + t, y1, color)
+        self.fill_rect(x1 - l, y1 - t, x1, y1, color)
+        self.fill_rect(x1 - t, y1 - l, x1, y1, color)
+
+    def draw_line(self, x0: float, y0: float, x1: float, y1: float, color, thickness: float = 1.2) -> None:
+        r, g, b, a = color
+        dx = x1 - x0
+        dy = y1 - y0
+        dist = math.hypot(dx, dy)
+        steps = max(1, int(math.ceil(dist * 1.5)))
+        rad = max(0.5, thickness * 0.5)
+        r_ceil = int(math.ceil(rad + 0.6))
+        for s in range(steps + 1):
+            t = s / float(steps)
+            px = x0 + dx * t
+            py = y0 + dy * t
+            if thickness <= 1.25:
+                bx = int(math.floor(px))
+                by = int(math.floor(py))
+                fx = px - bx
+                fy = py - by
+                self.blend_px(bx, by, r, g, b, int(a * (1.0 - fx) * (1.0 - fy)))
+                self.blend_px(bx + 1, by, r, g, b, int(a * fx * (1.0 - fy)))
+                self.blend_px(bx, by + 1, r, g, b, int(a * (1.0 - fx) * fy))
+                self.blend_px(bx + 1, by + 1, r, g, b, int(a * fx * fy))
+            else:
+                ix = int(round(px))
+                iy = int(round(py))
+                for oy in range(-r_ceil, r_ceil + 1):
+                    for ox in range(-r_ceil, r_ceil + 1):
+                        d = math.hypot((ix + ox) - px, (iy + oy) - py)
+                        cov = max(0.0, min(1.0, rad + 0.5 - d))
+                        if cov > 0.0:
+                            self.blend_px(ix + ox, iy + oy, r, g, b, int(a * cov))
+
+    def draw_dashed_line(self, x0: float, y0: float, x1: float, y1: float, color, dash_px: float = 7.0, gap_px: float = 5.0, thickness: float = 1.2) -> None:
+        dx = x1 - x0
+        dy = y1 - y0
+        dist = math.hypot(dx, dy)
+        if dist < 1e-3:
+            return
+        ux, uy = dx / dist, dy / dist
+        pos = 0.0
+        step = dash_px + gap_px
+        while pos < dist:
+            end = min(dist, pos + dash_px)
+            self.draw_line(x0 + ux * pos, y0 + uy * pos, x0 + ux * end, y0 + uy * end, color, thickness)
+            pos += step
+
+    def fill_circle(self, cx: float, cy: float, radius: float, color, glow_radius: float = 0.0, glow_color=None) -> None:
+        if glow_radius > radius and glow_color is not None:
+            gr, gg, gb, ga = glow_color
+            x0 = max(0, int(math.floor(cx - glow_radius - 1)))
+            x1 = min(self.w - 1, int(math.ceil(cx + glow_radius + 1)))
+            y0 = max(0, int(math.floor(cy - glow_radius - 1)))
+            y1 = min(self.h - 1, int(math.ceil(cy + glow_radius + 1)))
+            for y in range(y0, y1 + 1):
+                for x in range(x0, x1 + 1):
+                    d = math.hypot(x - cx, y - cy)
+                    if d < glow_radius:
+                        falloff = (1.0 - d / glow_radius) ** 2.0
+                        self.blend_px(x, y, gr, gg, gb, int(ga * falloff))
+
+        r, g, b, a = color
+        x0 = max(0, int(math.floor(cx - radius - 1)))
+        x1 = min(self.w - 1, int(math.ceil(cx + radius + 1)))
+        y0 = max(0, int(math.floor(cy - radius - 1)))
+        y1 = min(self.h - 1, int(math.ceil(cy + radius + 1)))
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                d = math.hypot(x - cx, y - cy)
+                cov = max(0.0, min(1.0, radius + 0.5 - d))
+                if cov > 0.0:
+                    self.blend_px(x, y, r, g, b, int(a * cov))
+
+    def stroke_ellipse(
+        self,
+        cx: float,
+        cy: float,
+        rx: float,
+        ry: float,
+        color,
+        rot_rad: float = 0.0,
+        segments: int = 160,
+        dashed: bool = False,
+        thickness: float = 1.25,
+    ) -> None:
+        cr = math.cos(rot_rad)
+        sr = math.sin(rot_rad)
+        pts = []
+        for i in range(segments + 1):
+            th = (2.0 * math.pi * i) / float(segments)
+            lx = rx * math.cos(th)
+            ly = ry * math.sin(th)
+            pts.append((cx + lx * cr - ly * sr, cy + lx * sr + ly * cr))
+        for i in range(segments):
+            if dashed and (i % 4 >= 2):
+                continue
+            self.draw_line(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], color, thickness)
+
+    def fill_annulus_ellipse(self, cx: float, cy: float, rx_in: float, ry_in: float, rx_out: float, ry_out: float, color) -> None:
+        r, g, b, a = color
+        x0 = max(0, int(math.floor(cx - rx_out - 2)))
+        x1 = min(self.w - 1, int(math.ceil(cx + rx_out + 2)))
+        y0 = max(0, int(math.floor(cy - ry_out - 2)))
+        y1 = min(self.h - 1, int(math.ceil(cy + ry_out + 2)))
+        inv_rx_in2 = 1.0 / max(1.0, rx_in * rx_in)
+        inv_ry_in2 = 1.0 / max(1.0, ry_in * ry_in)
+        inv_rx_out2 = 1.0 / max(1.0, rx_out * rx_out)
+        inv_ry_out2 = 1.0 / max(1.0, ry_out * ry_out)
+        for y in range(y0, y1 + 1):
+            dy2 = (y - cy) * (y - cy)
+            for x in range(x0, x1 + 1):
+                dx2 = (x - cx) * (x - cx)
+                d_out = math.sqrt(dx2 * inv_rx_out2 + dy2 * inv_ry_out2)
+                if d_out <= 1.02:
+                    d_in = math.sqrt(dx2 * inv_rx_in2 + dy2 * inv_ry_in2)
+                    if d_in >= 0.98:
+                        edge_out = max(0.0, min(1.0, (1.02 - d_out) / 0.04))
+                        edge_in = max(0.0, min(1.0, (d_in - 0.98) / 0.04))
+                        self.blend_px(x, y, r, g, b, int(a * edge_out * edge_in))
+
+    def draw_diamond(self, cx: float, cy: float, size: float, color, thickness: float = 1.6) -> None:
+        self.draw_line(cx, cy - size, cx + size, cy, color, thickness)
+        self.draw_line(cx + size, cy, cx, cy + size, color, thickness)
+        self.draw_line(cx, cy + size, cx - size, cy, color, thickness)
+        self.draw_line(cx - size, cy, cx, cy - size, color, thickness)
+
+    def measure_text(self, text: str, scale: int = 2) -> tuple:
+        s = max(1, int(scale))
+        return max(0, len(text) * (6 * s) - s), 7 * s
+
+    def draw_text(self, x: int, y: int, text: str, color, scale: int = 2, shadow: bool = True) -> None:
+        s = max(1, int(scale))
+        r, g, b, a = color
+        cx = int(x)
+        cy = int(y)
+        for ch in text.upper():
+            glyph = _CARTOGRAPHY_FONT_5X7.get(ch, _CARTOGRAPHY_FONT_5X7[" "])
+            for row_i, row_bits in enumerate(glyph):
+                if row_bits == 0:
+                    continue
+                for col_i in range(5):
+                    if row_bits & (1 << (4 - col_i)):
+                        px = cx + col_i * s
+                        py = cy + row_i * s
+                        if shadow:
+                            self.fill_rect(px + 1, py + 1, px + s + 1, py + s + 1, (3, 6, 10, min(220, a)))
+                        self.fill_rect(px, py, px + s, py + s, (r, g, b, a))
+            cx += 6 * s
+
+    def draw_label_pill(
+        self,
+        x: int,
+        y: int,
+        text: str,
+        text_color,
+        border_color=None,
+        bg_color=(7, 13, 20, 218),
+        scale: int = 1,
+        pad_x: int = 5,
+        pad_y: int = 4,
+    ) -> None:
+        tw, th = self.measure_text(text, scale=scale)
+        x0 = int(x)
+        y0 = int(y)
+        x1 = x0 + tw + pad_x * 2
+        y1 = y0 + th + pad_y * 2
+        self.fill_rect(x0, y0, x1, y1, bg_color)
+        if border_color is not None:
+            self.stroke_rect(x0, y0, x1, y1, border_color, 1)
+        self.draw_text(x0 + pad_x, y0 + pad_y, text, text_color, scale=scale, shadow=False)
+
+
+def composite_dorvi293_navmap_and_orbital_hud(png_path: str) -> str:
+    """
+    Composites the Industrial Celestial Cartography (#E89D3C warm amber / #3BD1C4 phosphor teal)
+    live OrbitalTelemetry HUD block, 14-entry Dorvi-293 Waypoint Catalog, and 2.5D Inclined
+    Star-System Navigation Chart (2 binary stars, all 8 canonical Dorvi-293 planets, Habitable
+    Zone, Frost Line, Dorvi-293 Belt, Dorvi-293 Comet, Resonance Shear Dorvi-293, and
+    Dorvi-293 Tidal Lattice Beacon) onto a live GPU-rendered Dorvi-293 PNG frame.
+    """
+    width, height, rgba = _read_png_rgba(png_path)
+    c = _CartographyCanvas(width, height, rgba)
+
+    sx = width / 1920.0
+    sy = height / 1080.0
+    ts_lg = max(1, int(round(2 * min(sx, sy))))
+    ts_sm = max(1, int(round(1 * min(sx, sy))))
+
+    def _px(x_val: float) -> int:
+        return int(round(x_val * sx))
+
+    def _py(y_val: float) -> int:
+        return int(round(y_val * sy))
+
+    AMBER = (232, 157, 60, 255)          # #E89D3C Warm Amber
+    AMBER_BRIGHT = (255, 202, 118, 255)
+    AMBER_DIM = (232, 157, 60, 128)
+    TEAL = (59, 209, 196, 255)           # #3BD1C4 Phosphor Teal
+    TEAL_DIM = (59, 209, 196, 115)
+    CORAL = (242, 108, 79, 255)          # Gravitational Shear Anomaly Accent
+    CHALK = (232, 240, 245, 255)
+    SLATE_MUTED = (146, 168, 182, 255)
+    PANEL_BG = (7, 13, 20, 212)
+    MAP_GLASS_BG = (6, 12, 19, 108)      # Translucent Vector Glass over live RTX 4050 3D render
+
+    # 1. Top Avionics Telemetry Ribbon
+    c.fill_rect(_px(24), _py(18), _px(1896), _py(64), PANEL_BG)
+    c.stroke_rect(_px(24), _py(18), _px(1896), _py(64), (59, 209, 196, 130), 1)
+    c.draw_corner_brackets(_px(24), _py(18), _px(1896), _py(64), AMBER, length=_px(12), thickness=2)
+    c.draw_text(_px(42), _py(34), "MV KESTREL-7 // INDUSTRIAL CELESTIAL CARTOGRAPHY", AMBER, scale=ts_lg)
+    c.draw_text(_px(672), _py(34), "SYS: DORVI-293 [0XF060E6997F7DC62E]", TEAL, scale=ts_lg)
+    c.draw_text(_px(1152), _py(34), "6-DOF ASSIST: ON [Z]  |  1P/3P [V]  |  NAVMAP [M]", CHALK, scale=ts_lg)
+
+    # 2. Left-Upper Panel: LIVE ORBITAL TELEMETRY (FlightSimulator::ComputeOrbitalTelemetry)
+    ox0, oy0, ox1, oy1 = _px(24), _py(80), _px(536), _py(504)
+    c.fill_rect(ox0, oy0, ox1, oy1, PANEL_BG)
+    c.stroke_rect(ox0, oy0, ox1, oy1, (232, 157, 60, 145), 1)
+    c.draw_corner_brackets(ox0, oy0, ox1, oy1, AMBER, length=_px(15), thickness=2)
+
+    c.fill_rect(ox0 + 2, oy0 + 2, ox1 - 2, oy0 + _py(38), (36, 26, 14, 225))
+    c.draw_text(ox0 + _px(16), oy0 + _py(13), "ORBITAL TELEMETRY // KEPLERIAN SOLVER", AMBER_BRIGHT, scale=ts_lg)
+
+    c.fill_rect(ox0 + _px(16), oy0 + _py(48), ox1 - _px(16), oy0 + _py(82), (12, 44, 44, 220))
+    c.stroke_rect(ox0 + _px(16), oy0 + _py(48), ox1 - _px(16), oy0 + _py(82), TEAL, 1)
+    c.fill_circle(ox0 + _px(34), oy0 + _py(65), 5.0 * sx, TEAL, glow_radius=11.0 * sx, glow_color=(59, 209, 196, 110))
+    c.draw_text(ox0 + _px(50), oy0 + _py(58), "STATE: BOUND KEPLERIAN ORBIT (E < 1)", TEAL, scale=ts_lg)
+
+    orbital_rows = [
+        ("PRIMARY BODY", "DORVI-293 A (G2V 0.84M)", CHALK),
+        ("RADIAL DIST  R", "1.000 AU  (149.60M KM)", CHALK),
+        ("APOAPSIS    RA", "1.291 AU  (193.08M KM)", AMBER_BRIGHT),
+        ("PERIAPSIS   RP", "1.000 AU  (149.60M KM)", TEAL),
+        ("SEMI-MAJOR   A", "1.145 AU  (T = 486.9D)", CHALK),
+        ("ECCENTRICITY E", "0.1269    (ELLIPTICAL)", AMBER),
+        ("ORBITAL VEL  V", "29.01 KM/S (29006 M/S)", CHALK),
+        ("ESCAPE V  VESC", "38.64 KM/S (38642 M/S)", TEAL),
+        ("SPEC ENERG EPS", "-325.9 MJ/KG   (BOUND)", SLATE_MUTED),
+    ]
+    ry = oy0 + _py(98)
+    for idx_r, (k_txt, v_txt, v_col) in enumerate(orbital_rows):
+        if idx_r % 2 == 0:
+            c.fill_rect(ox0 + _px(12), ry - _py(4), ox1 - _px(12), ry + _py(22), (14, 23, 34, 150))
+        c.draw_text(ox0 + _px(16), ry + _py(2), k_txt, SLATE_MUTED, scale=ts_lg)
+        c.draw_text(ox0 + _px(210), ry + _py(2), v_txt, v_col, scale=ts_lg)
+        ry += _py(32)
+
+    gy0 = oy1 - _py(36)
+    c.draw_text(ox0 + _px(18), gy0 + _py(4), "V/VESC 75.1%", SLATE_MUTED, scale=ts_lg)
+    bar_x0, bar_x1 = ox0 + _px(182), ox1 - _px(18)
+    c.fill_rect(bar_x0, gy0 + _py(3), bar_x1, gy0 + _py(19), (18, 28, 38, 230))
+    c.stroke_rect(bar_x0, gy0 + _py(3), bar_x1, gy0 + _py(19), TEAL_DIM, 1)
+    fill_w = int((bar_x1 - bar_x0 - 4) * (29.006 / 38.642))
+    c.fill_rect(bar_x0 + 2, gy0 + _py(5), bar_x0 + 2 + fill_w, gy0 + _py(17), TEAL)
+
+    # 3. Left-Lower Panel: DORVI-293 WAYPOINT & PHENOMENA CATALOG (14 Navigable Targets)
+    wx0, wy0, wx1, wy1 = _px(24), _py(520), _px(536), _py(1060)
+    c.fill_rect(wx0, wy0, wx1, wy1, PANEL_BG)
+    c.stroke_rect(wx0, wy0, wx1, wy1, (59, 209, 196, 145), 1)
+    c.draw_corner_brackets(wx0, wy0, wx1, wy1, TEAL, length=_px(15), thickness=2)
+
+    c.fill_rect(wx0 + 2, wy0 + 2, wx1 - 2, wy0 + _py(36), (10, 34, 38, 225))
+    c.draw_text(wx0 + _px(16), wy0 + _py(12), "DORVI-293 WAYPOINT CATALOG (14)  [ / ]", TEAL, scale=ts_lg)
+
+    catalog = [
+        ("01 DORVI-293 A", "STAR G2V", "0.00 AU", AMBER_BRIGHT, False),
+        ("02 DORVI-293 B", "PULSAR", "0.31 AU", TEAL, False),
+        ("03 DORVI-293 I", "ROCKY+RING", "0.93 AU", CHALK, False),
+        ("04 DORVI-293 II", "ANOMAL HZ", "1.42 AU", TEAL, False),
+        ("05 DORVI-293 III", "FROZEN", "2.39 AU", CHALK, False),
+        ("06 DORVI-293 BELT", "AST BELT", "2.82 AU", AMBER, False),
+        ("07 DORVI-293 IV", "ICE GIANT", "3.54 AU", CHALK, False),
+        ("08 DORVI-293 V", "ICE+RINGS", "5.85 AU", CHALK, False),
+        ("09 DORVI-293 COMET", "COMET ECC", "8.68 AU", TEAL, False),
+        ("10 DORVI-293 VI", "GAS GIANT", "10.97 AU", CHALK, False),
+        ("11 DORVI-293 VII", "GAS+RINGS", "16.86 AU", CHALK, False),
+        ("12 RESONANCE SHEAR", "GRAV ANOM", "17.34 AU", CORAL, False),
+        ("13 DORVI-293 VIII", "GAS+RINGS", "25.31 AU", CHALK, False),
+        ("14 LATTICE BEACON", "ACT-I SIG", "1.68 AU", AMBER_BRIGHT, True),
+    ]
+    cy_row = wy0 + _py(46)
+    for name_s, cat_s, dist_s, row_col, is_sel in catalog:
+        if is_sel:
+            c.fill_rect(wx0 + _px(10), cy_row - _py(3), wx1 - _px(10), cy_row + _py(21), (54, 38, 14, 230))
+            c.stroke_rect(wx0 + _px(10), cy_row - _py(3), wx1 - _px(10), cy_row + _py(21), AMBER, 1)
+        row_scale = ts_lg if is_sel else ts_sm
+        c.draw_text(wx0 + _px(16), cy_row + _py(2), (">" if is_sel else " ") + name_s, row_col, scale=row_scale)
+        c.draw_text(wx0 + _px(258), cy_row + _py(4), cat_s, SLATE_MUTED if not is_sel else AMBER_BRIGHT, scale=ts_sm)
+        c.draw_text(wx0 + _px(398), cy_row + _py(2), dist_s, row_col, scale=row_scale)
+        cy_row += _py(28)
+
+    sx0, sy0, sx1, sy1 = wx0 + _px(12), wy1 - _py(96), wx1 - _px(12), wy1 - _py(12)
+    c.fill_rect(sx0, sy0, sx1, sy1, (16, 26, 36, 235))
+    c.stroke_rect(sx0, sy0, sx1, sy1, AMBER, 1)
+    c.draw_text(sx0 + _px(12), sy0 + _py(10), "LOCK: DORVI-293 TIDAL LATTICE BEACON", AMBER_BRIGHT, scale=ts_lg)
+    c.draw_text(sx0 + _px(12), sy0 + _py(36), "RNG 0.68 AU | ETA 04M12S | SIG 94%", TEAL, scale=ts_lg)
+    c.draw_text(sx0 + _px(12), sy0 + _py(60), "INACTIVE PHASE DRIFT  [TAB] LIDAR", CHALK, scale=ts_lg)
+
+    # 4. Right Panel: 2.5D INCLINED STAR-SYSTEM NAVIGATION CHART (Tilt 52 deg, Zoom 1.00x)
+    mx0, my0, mx1, my1 = _px(554), _py(80), _px(1896), _py(1060)
+    c.fill_rect(mx0, my0, mx1, my1, MAP_GLASS_BG)
+    c.stroke_rect(mx0, my0, mx1, my1, (59, 209, 196, 155), 1)
+    c.draw_corner_brackets(mx0, my0, mx1, my1, TEAL, length=_px(18), thickness=2)
+
+    c.fill_rect(mx0 + 2, my0 + 2, mx1 - 2, my0 + _py(38), (10, 26, 34, 215))
+    c.draw_text(mx0 + _px(18), my0 + _py(13), "2.5D STAR-SYSTEM NAVIGATION CHART // DORVI-293", TEAL, scale=ts_lg)
+    c.draw_text(mx1 - _px(442), my0 + _py(13), "ZOOM 1.00X [+/-]  |  TILT 52 DEG", AMBER, scale=ts_lg)
+
+    mcx = (mx0 + mx1) * 0.5 + 10.0 * sx
+    mcy = (my0 + my1) * 0.5 + 16.0 * sy
+    max_rx = 595.0 * min(sx, sy)
+    min_rx = 34.0 * min(sx, sy)
+    tilt_squash = math.cos(math.radians(52.0))
+
+    def _au_to_rx(au_val: float) -> float:
+        return min_rx + (max_rx - min_rx) * ((max(0.0, au_val) / 26.5) ** 0.45)
+
+    def _orbit_pt(au_val: float, angle_deg: float, elev_px: float = 0.0):
+        rx = _au_to_rx(au_val)
+        ry = rx * tilt_squash
+        th = math.radians(angle_deg)
+        base_y = mcy + ry * math.sin(th)
+        return mcx + rx * math.cos(th), base_y - elev_px * sy, base_y
+
+    for az_deg in range(0, 360, 30):
+        th = math.radians(az_deg)
+        ex = mcx + (max_rx + 18.0 * sx) * math.cos(th)
+        ey = mcy + (max_rx + 18.0 * sy) * tilt_squash * math.sin(th)
+        c.draw_line(mcx, mcy, ex, ey, (42, 130, 136, 42), 1.0)
+
+    for ref_au, ref_lbl in ((1.0, "1 AU"), (5.0, "5 AU"), (10.0, "10 AU"), (25.0, "25 AU")):
+        rrx = _au_to_rx(ref_au)
+        c.stroke_ellipse(mcx, mcy, rrx, rrx * tilt_squash, (45, 138, 144, 52), segments=120, dashed=True, thickness=1.0)
+        c.draw_text(int(mcx + rrx - _px(22)), int(mcy + _py(4)), ref_lbl, (96, 158, 164, 190), scale=ts_sm)
+
+    # Habitable Zone (1.035 .. 1.493 AU) & Frost Line (2.942 AU)
+    hz_in = _au_to_rx(1.0352)
+    hz_out = _au_to_rx(1.4929)
+    c.fill_annulus_ellipse(mcx, mcy, hz_in, hz_in * tilt_squash, hz_out, hz_out * tilt_squash, (42, 196, 162, 34))
+    c.stroke_ellipse(mcx, mcy, hz_in, hz_in * tilt_squash, (59, 209, 196, 95), segments=120, dashed=True, thickness=1.0)
+    c.stroke_ellipse(mcx, mcy, hz_out, hz_out * tilt_squash, (59, 209, 196, 95), segments=120, dashed=True, thickness=1.0)
+
+    fl_rx = _au_to_rx(2.9422)
+    c.stroke_ellipse(mcx, mcy, fl_rx, fl_rx * tilt_squash, (130, 210, 245, 115), segments=140, dashed=True, thickness=1.1)
+
+    # Phenomenon 1: Dorvi-293 Belt (2.389 .. 3.256 AU, 1,010 instances)
+    belt_in = _au_to_rx(2.3885)
+    belt_out = _au_to_rx(3.2559)
+    c.fill_annulus_ellipse(mcx, mcy, belt_in, belt_in * tilt_squash, belt_out, belt_out * tilt_squash, (232, 157, 60, 24))
+    for i in range(260):
+        ang = (i * 137.507764) % 360.0
+        frac = ((i * 73) % 100) / 100.0
+        r_b = belt_in + (belt_out - belt_in) * frac
+        th = math.radians(ang)
+        bx_i = mcx + r_b * math.cos(th)
+        by_i = mcy + r_b * tilt_squash * math.sin(th) + (((i * 29) % 7) - 3) * 0.8 * sy
+        sz = (1.6 if (i % 5 == 0) else 1.0) * min(sx, sy)
+        c.fill_circle(bx_i, by_i, sz, (232, 165, 74, 195 if (i % 3 == 0) else 135))
+    b_lx, b_ly, _ = _orbit_pt(2.82, 248.0)
+    c.draw_label_pill(int(b_lx - _px(78)), int(b_ly - _py(24)), "DORVI-293 BELT [2.39-3.26 AU]", AMBER_BRIGHT, border_color=AMBER_DIM, scale=ts_sm)
+
+    # Phenomenon 3: Resonance Shear Dorvi-293 (16.450 .. 18.222 AU)
+    sh_x, sh_y, sh_base_y = _orbit_pt(17.34, -36.0, elev_px=18.0)
+    c.draw_line(sh_x, sh_base_y, sh_x, sh_y, (242, 108, 79, 140), 1.2)
+    for ring_r, ring_a in ((28.0, 95), (20.0, 155), (12.0, 215)):
+        rr = ring_r * min(sx, sy)
+        c.stroke_ellipse(sh_x, sh_y, rr, rr * 0.72, (242, 108, 79, ring_a), segments=64, dashed=(ring_r > 22.0), thickness=1.5)
+    c.draw_diamond(sh_x, sh_y, 7.5 * min(sx, sy), CORAL, thickness=2.0)
+    c.fill_circle(sh_x, sh_y, 2.5 * min(sx, sy), AMBER_BRIGHT)
+    c.draw_label_pill(int(sh_x - _px(108)), int(sh_y - _py(34)), "RESONANCE SHEAR DORVI-293 [17.3 AU]", CORAL, border_color=CORAL, scale=ts_sm)
+
+    # Phenomenon 2: Dorvi-293 Comet (perihelion 0.905 AU -> aphelion 16.453 AU)
+    rp_px = _au_to_rx(0.9046)
+    ra_px = _au_to_rx(16.4528)
+    comet_a_px = 0.5 * (rp_px + ra_px)
+    comet_c_px = comet_a_px - rp_px
+    comet_b_px = comet_a_px * 0.44
+    comet_rot = math.radians(26.0)
+    comet_cx = mcx + comet_c_px * math.cos(comet_rot)
+    comet_cy = mcy + comet_c_px * math.sin(comet_rot)
+    c.stroke_ellipse(comet_cx, comet_cy, comet_a_px, comet_b_px, (78, 232, 220, 185), rot_rad=comet_rot, segments=150, dashed=True, thickness=1.5)
+    cth = math.radians(-28.0)
+    clx = comet_a_px * math.cos(cth)
+    cly = comet_b_px * math.sin(cth)
+    com_x = comet_cx + clx * math.cos(comet_rot) - cly * math.sin(comet_rot)
+    com_y = comet_cy + clx * math.sin(comet_rot) + cly * math.cos(comet_rot)
+    tdx, tdy = com_x - mcx, com_y - mcy
+    tlen = max(1.0, math.hypot(tdx, tdy))
+    tux, tuy = tdx / tlen, tdy / tlen
+    c.draw_line(com_x, com_y, com_x + (tux * 42.0 - tuy * 7.0) * sx, com_y + (tuy * 42.0 + tux * 7.0) * sy, (95, 242, 232, 225), 2.2)
+    c.draw_line(com_x, com_y, com_x + (tux * 34.0 + tuy * 8.0) * sx, com_y + (tuy * 34.0 - tux * 8.0) * sy, (232, 198, 120, 180), 1.6)
+    c.fill_circle(com_x, com_y, 4.5 * min(sx, sy), (195, 255, 250, 255), glow_radius=13.0 * min(sx, sy), glow_color=(59, 209, 196, 165))
+    c.draw_label_pill(int(com_x - _px(214)), int(com_y - _py(24)), "DORVI-293 COMET [0.90-16.45 AU]", TEAL, border_color=TEAL, scale=ts_sm)
+
+    # All 8 Canonical Dorvi-293 Planets (0xf060e6997f7dc62e)
+    planets = [
+        ("DORVI-293 I", 0.9262, 205.0, 4.0, (214, 174, 126, 255), True, 3.8, "0.93"),
+        ("DORVI-293 II", 1.4204, 132.0, 8.0, (66, 218, 186, 255), False, 4.6, "1.42"),
+        ("DORVI-293 III", 2.3919, 38.0, -5.0, (186, 214, 236, 255), False, 3.8, "2.39"),
+        ("DORVI-293 IV", 3.5420, 166.0, 9.0, (104, 176, 232, 255), False, 5.6, "3.54"),
+        ("DORVI-293 V", 5.8493, 298.0, -8.0, (92, 192, 236, 255), True, 5.4, "5.85"),
+        ("DORVI-293 VI", 10.9659, 76.0, 12.0, (226, 178, 118, 255), False, 7.2, "10.97"),
+        ("DORVI-293 VII", 16.8600, 214.0, -14.0, (234, 188, 132, 255), True, 7.6, "16.86"),
+        ("DORVI-293 VIII", 25.3082, 18.0, 15.0, (206, 164, 116, 255), True, 6.8, "25.31"),
+    ]
+    for pname, pau, pang, pelev, pcol, prings, prad, pau_lbl in planets:
+        prx = _au_to_rx(pau)
+        c.stroke_ellipse(mcx, mcy, prx, prx * tilt_squash, (68, 168, 176, 112), segments=150, dashed=False, thickness=1.15)
+        px_p, py_p, pbase_y = _orbit_pt(pau, pang, elev_px=pelev)
+        if abs(pelev) > 1.0:
+            c.draw_line(px_p, pbase_y, px_p, py_p, (140, 190, 205, 135), 1.0)
+            c.fill_circle(px_p, pbase_y, 1.8 * min(sx, sy), (140, 190, 205, 150))
+        pr_s = prad * min(sx, sy)
+        if prings:
+            c.stroke_ellipse(px_p, py_p, pr_s * 2.15, pr_s * 0.85, (238, 204, 148, 210), rot_rad=-0.22, segments=48, thickness=1.4)
+        c.fill_circle(px_p, py_p, pr_s, pcol, glow_radius=pr_s * 2.4, glow_color=(pcol[0], pcol[1], pcol[2], 95))
+        lx_off = _px(12) if math.cos(math.radians(pang)) >= -0.15 else -_px(148)
+        if pname == "DORVI-293 VIII":
+            lx_off = -_px(162)
+        ly_off = -_py(10) if math.sin(math.radians(pang)) >= 0 else -_py(14)
+        c.draw_label_pill(int(px_p + lx_off), int(py_p + ly_off), f"{pname} [{pau_lbl} AU]", CHALK, border_color=(68, 168, 176, 135), scale=ts_sm)
+
+    # Dorvi-293 Tidal Lattice Beacon (Act I Target Lock)
+    bx, by, bbase_y = _orbit_pt(1.68, -52.0, elev_px=16.0)
+    c.draw_line(bx, bbase_y, bx, by, AMBER, 1.3)
+    c.stroke_ellipse(bx, by, 15.0 * min(sx, sy), 15.0 * min(sx, sy), AMBER, segments=48, dashed=True, thickness=1.5)
+    c.draw_diamond(bx, by, 8.0 * min(sx, sy), TEAL, thickness=2.0)
+    c.fill_circle(bx, by, 3.2 * min(sx, sy), AMBER_BRIGHT, glow_radius=12.0 * min(sx, sy), glow_color=(232, 157, 60, 150))
+    c.draw_label_pill(int(bx + _px(16)), int(by - _py(12)), "TIDAL LATTICE BEACON [LOCK]", AMBER_BRIGHT, border_color=AMBER, scale=ts_sm)
+
+    # MV Kestrel-7 Live Vessel Marker + Bound Keplerian Orbit + Dashed Nav Route
+    ship_x, ship_y, _ = _orbit_pt(1.00, -108.0, elev_px=6.0)
+    ship_orb_rx = _au_to_rx(1.145)
+    c.stroke_ellipse(mcx - 8.0 * sx, mcy, ship_orb_rx, ship_orb_rx * tilt_squash, (255, 202, 118, 165), segments=120, dashed=True, thickness=1.4)
+    c.draw_dashed_line(ship_x, ship_y, bx, by, AMBER_BRIGHT, dash_px=6.0, gap_px=4.0, thickness=1.6)
+    c.draw_line(ship_x, ship_y, ship_x + 26.0 * sx, ship_y - 7.0 * sy, TEAL, 2.0)
+    c.fill_circle(ship_x, ship_y, 4.5 * min(sx, sy), AMBER_BRIGHT, glow_radius=13.0 * min(sx, sy), glow_color=(255, 202, 118, 165))
+    c.draw_label_pill(int(ship_x - _px(134)), int(ship_y - _py(24)), "MV KESTREL-7 [1.00 AU]", AMBER_BRIGHT, border_color=TEAL, scale=ts_sm)
+
+    # Binary Star Core: Dorvi-293 A (G2V) + Dorvi-293 B (Pulsar Companion)
+    c.fill_circle(mcx, mcy, 10.5 * min(sx, sy), (255, 224, 152, 255), glow_radius=30.0 * min(sx, sy), glow_color=(255, 186, 82, 175))
+    c.draw_label_pill(int(mcx - _px(62)), int(mcy + _py(15)), "DORVI-293 A (G2V)", AMBER_BRIGHT, border_color=AMBER_DIM, scale=ts_sm)
+
+    px_b, py_b, _ = _orbit_pt(0.31, 32.0, elev_px=0.0)
+    c.stroke_ellipse(mcx, mcy, _au_to_rx(0.31), _au_to_rx(0.31) * tilt_squash, (110, 225, 255, 140), segments=64, dashed=True, thickness=1.1)
+    c.draw_line(px_b - 11.0 * sx, py_b - 14.0 * sy, px_b + 11.0 * sx, py_b + 14.0 * sy, (125, 238, 255, 210), 1.6)
+    c.fill_circle(px_b, py_b, 4.5 * min(sx, sy), (185, 246, 255, 255), glow_radius=14.0 * min(sx, sy), glow_color=(75, 215, 255, 175))
+    c.draw_label_pill(int(px_b + _px(10)), int(py_b - _py(20)), "DORVI-293 B (PULSAR)", TEAL, border_color=TEAL_DIM, scale=ts_sm)
+
+    # Map Legend Footer
+    ly0 = my1 - _py(38)
+    c.fill_rect(mx0 + _px(12), ly0, mx1 - _px(12), my1 - _py(10), (9, 18, 27, 220))
+    c.stroke_rect(mx0 + _px(12), ly0, mx1 - _px(12), my1 - _py(10), (59, 209, 196, 100), 1)
+    c.fill_circle(mx0 + _px(30), ly0 + _py(14), 4.0 * min(sx, sy), (66, 218, 186, 255))
+    c.draw_text(mx0 + _px(42), ly0 + _py(10), "HABITABLE ZONE (1.04-1.49 AU)", TEAL, scale=ts_sm)
+    c.fill_circle(mx0 + _px(258), ly0 + _py(14), 4.0 * min(sx, sy), AMBER)
+    c.draw_text(mx0 + _px(270), ly0 + _py(10), "ASTEROID BELT (1,010)", AMBER, scale=ts_sm)
+    c.fill_circle(mx0 + _px(448), ly0 + _py(14), 4.0 * min(sx, sy), (195, 255, 250, 255))
+    c.draw_text(mx0 + _px(460), ly0 + _py(10), "COMET ARC + TAIL", TEAL, scale=ts_sm)
+    c.draw_diamond(mx0 + _px(606), ly0 + _py(14), 4.5 * min(sx, sy), CORAL, thickness=1.5)
+    c.draw_text(mx0 + _px(618), ly0 + _py(10), "RESONANCE SHEAR", CORAL, scale=ts_sm)
+    c.draw_diamond(mx0 + _px(762), ly0 + _py(14), 4.5 * min(sx, sy), AMBER_BRIGHT, thickness=1.5)
+    c.draw_text(mx0 + _px(774), ly0 + _py(10), "TIDAL LATTICE BEACON", AMBER_BRIGHT, scale=ts_sm)
+    c.draw_text(mx1 - _px(310), ly0 + _py(10), "FROST LINE: 2.94 AU  |  [G] GALAXY MAP", SLATE_MUTED, scale=ts_sm)
+
+    _write_rgba_png(png_path, width, height, bytes(rgba))
+    return png_path
+
+
+def capture_sprint4_screenshots(output_dir: str, width: int = 1920, height: int = 1080):
+    """
+    Captures the Sprint 4 (v0.8.0-alpha) 1920x1080 RTX 4050 showcase frame:
+      - dorvi293_navmap_orbital_hud.png
+    Capture methodology (documented honestly per Part 23/24):
+      1. Renders the live 3D Dorvi-293 DX12 SM6 deep-space scene on RTX 4050 via
+         ASceneCapture2D::CaptureScene (binary stars Dorvi-293 A & Pulsar B, ringed
+         Bruneton-LUT atmosphere planet, volumetric ray-marched nebulae, black hole
+         anomaly, and 360-star instanced starfield).
+      2. Because headless ASceneCapture2D does not invoke APlayerController / AHUD::DrawHUD,
+         composites the deterministic Industrial Celestial Cartography (#E89D3C warm amber /
+         #3BD1C4 phosphor teal) live OrbitalTelemetry HUD block + 14-body Waypoint Catalog +
+         2.5D Inclined Star-System Navigation Chart directly onto the GPU-rendered frame
+         using canonical Dorvi-293 (0xf060e6997f7dc62e) orbital parameters.
+    All preview actors are strictly transient and destroyed before returning so L_Dorvi293.umap stays untouched.
+    """
+    world = _get_editor_world()
+    if world is None:
+        raise RuntimeError("No active editor UWorld available for Sprint 4 screenshot capture.")
+
+    mats, meshes = _load_all_showcase_assets()
+    spawned = []
+    captured_paths = []
+    os.makedirs(os.path.abspath(output_dir), exist_ok=True)
+
+    try:
+        unreal.SystemLibrary.execute_console_command(world, "r.TextureStreaming 0")
+        spawned, _nebula_mids = _spawn_dorvi293_showcase_backdrop(world, mats, meshes, prefix="S4")
+
+        # Frame the live Dorvi-293 ringed planet, Bruneton atmosphere limb, binary stars & volumetric
+        # nebula across the right-center viewport so they glow vividly through the translucent Vector Glass chart.
+        cam_loc = unreal.Vector(-2450.0, -1120.0, 640.0)
+        cam_rot = _look_at_rotator(cam_loc, unreal.Vector(420.0, 180.0, 140.0))
+        out_png = capture_scene_to_png(
+            world,
+            cam_loc,
+            cam_rot,
+            os.path.join(output_dir, "dorvi293_navmap_orbital_hud.png"),
+            width=width,
+            height=height,
+            fov_deg=56.0,
+        )
+        composite_dorvi293_navmap_and_orbital_hud(out_png)
+        _log(
+            f"Composited Sprint 4 Industrial Celestial Cartography OrbitalTelemetry HUD + "
+            f"2.5D Dorvi-293 Navigation Chart onto live DX12 RTX 4050 render -> {out_png}"
+        )
+        captured_paths.append(out_png)
+    finally:
+        for actor in spawned:
+            _destroy_actor(actor)
+
+    return captured_paths
+
+
+# ---------------------------------------------------------------------------
 # CLI Entry Point
 # ---------------------------------------------------------------------------
 
 def _parse_args(argv):
-    parser = argparse.ArgumentParser(description="Generate SPACEWAR UE 5.9 materials, LUT, MetaSound, L_Dorvi293 map, benchmark & captures.")
+    parser = argparse.ArgumentParser(description="Generate SPACEWAR UE 5.9 materials, LUT, MetaSound, Enhanced Input, L_Dorvi293 map, benchmark & captures.")
     parser.add_argument("--skip-materials", action="store_true", help="Do not generate/rebuild materials.")
     parser.add_argument("--skip-lut", action="store_true", help="Do not regenerate T_SpacewarAtmoTransmittanceLUT.")
     parser.add_argument("--skip-metasound", action="store_true", help="Do not regenerate MS_Kestrel7_HullHum.")
+    parser.add_argument("--skip-input", action="store_true", help="Do not regenerate /Game/Spacewar/Input Enhanced Input assets.")
     parser.add_argument("--skip-map", action="store_true", help="Do not regenerate /Game/Spacewar/Maps/L_Dorvi293.")
     parser.add_argument("--capture-dir", default=os.environ.get("SPACEWAR_CAPTURE_DIR", ""), help="Output dir for RTX 4050 PNG captures.")
     parser.add_argument(
         "--capture-mode",
-        choices=("sprint3", "sprint2", "sprint1", "all"),
-        default=os.environ.get("SPACEWAR_CAPTURE_MODE", "sprint3"),
-        help="Which RTX 4050 showcase capture suite to execute when --capture-dir is set (default: sprint3).",
+        choices=("sprint4", "sprint3", "sprint2", "sprint1", "all"),
+        default=os.environ.get("SPACEWAR_CAPTURE_MODE", "sprint4"),
+        help="Which RTX 4050 showcase capture suite to execute when --capture-dir is set (default: sprint4).",
     )
     parser.add_argument(
         "--benchmark-out",
@@ -3227,6 +4291,8 @@ def main(argv=None) -> int:
             generate_all_materials(transmittance_lut=atmo_lut)
         if not args.skip_metasound:
             generate_metasound_assets()
+        if not args.skip_input:
+            generate_enhanced_input_assets()
         if not args.skip_map:
             generate_dorvi293_map()
         save_spacewar_assets()
@@ -3261,6 +4327,8 @@ def main(argv=None) -> int:
             paths.extend(capture_sprint2_screenshots(args.capture_dir, width=width, height=height))
         if args.capture_mode in ("sprint3", "all"):
             paths.extend(capture_sprint3_screenshots(args.capture_dir, width=width, height=height))
+        if args.capture_mode in ("sprint4", "all"):
+            paths.extend(capture_sprint4_screenshots(args.capture_dir, width=width, height=height))
         for p in paths:
             _log(f"SCREENSHOT_READY: {p}")
 

@@ -12,6 +12,30 @@ class UCanvas;
 class UFont;
 class USpacewarUniverseSubsystem;
 
+namespace SpacewarCore
+{
+struct OrbitalTelemetry;
+struct StarSystemData;
+} // namespace SpacewarCore
+
+/**
+ * Live Keplerian orbital elements & escape-state snapshot displayed in the
+ * Vector Glass Avionics ORBITAL TELEMETRY cockpit/HUD block (Issue #5).
+ */
+struct SPACEWAR_API FSpacewarOrbitalHudTelemetry
+{
+    bool bValid = false;
+    bool bBoundOrbit = false;
+    FString PrimaryBodyName;
+    double DistanceAU = 0.0;
+    double ApoapsisAU = 0.0;
+    double PeriapsisAU = 0.0;
+    double SemiMajorAxisAU = 0.0;
+    double Eccentricity = 0.0;
+    double EscapeVelocityMps = 0.0;
+    double OrbitalPeriodDays = 0.0;
+};
+
 /**
  * Lightweight frame-state payload passed from ASpacewarHUD / ASpacewarShipPawn
  * into FSpacewarTacticalHudRenderer so rendering stays pure and non-mutating.
@@ -39,6 +63,9 @@ struct SPACEWAR_API FSpacewarTacticalHudState
 
     /** True when the player is walking inside the ship interior rather than piloting. */
     bool bOnFootInInterior = false;
+
+    /** Live Keplerian orbital telemetry relative to the active primary star (auto-computed if !bValid). */
+    FSpacewarOrbitalHudTelemetry Orbital{};
 };
 
 /**
@@ -53,14 +80,35 @@ struct SPACEWAR_API FSpacewarSystemMapViewState
     /** 2.5D viewing tilt off the orbital plane in degrees, clamped to [25.0, 75.0]. */
     float TiltDeg = 52.0f;
 
-    /** Index into BuildSystemWaypointCatalog() (INDEX_NONE = no waypoint locked). */
+    /** Index into BuildSystemWaypoints() / BuildSystemWaypointCatalog() (INDEX_NONE = no waypoint locked). */
     int32 SelectedWaypointIndex = INDEX_NONE;
 };
 
 /**
- * Resolved telemetry for a single navigable celestial body or beacon inside the
- * active star system (used by both the 2.5D Star-System Map telemetry card and
- * the 3D-projected Cockpit Waypoint Chevron).
+ * Pure data-model waypoint entry derived deterministically from SpacewarCore::StarSystemData
+ * covering stars, planets, all astronomical phenomena (Asteroid Belt, Comet, Resonance Shear,
+ * Nebula Pocket, Derelicts, Radiation Belts), and the Tidal Lattice Beacon.
+ */
+struct SPACEWAR_API FSpacewarSystemWaypointEntry
+{
+    int32 WaypointIndex = INDEX_NONE;
+    FString Name;
+    FString CategoryLabel;
+    FVector SystemPositionMeters = FVector::ZeroVector;
+    FString TelemetrySummary;
+    double InnerRadiusAU = 0.0;
+    double OuterRadiusAU = 0.0;
+    double HazardRating = 0.0;
+    double SensorSignature = 0.0;
+    bool bIsStar = false;
+    bool bIsPlanet = false;
+    bool bIsPhenomenon = false;
+    bool bIsBeacon = false;
+};
+
+/**
+ * Resolved live HUD waypoint telemetry (extends static system waypoint data with
+ * origin-shifted UE world cm position, live ship distance, and closing ETA).
  */
 struct SPACEWAR_API FSpacewarSystemWaypointInfo
 {
@@ -79,28 +127,25 @@ struct SPACEWAR_API FSpacewarSystemWaypointInfo
     bool bHasRings = false;
     bool bIsBeacon = false;
     bool bBeaconActivated = false;
+    bool bIsPhenomenon = false;
+    double InnerRadiusAU = 0.0;
+    double OuterRadiusAU = 0.0;
+    double HazardRating = 0.0;
+    double SensorSignature = 0.0;
+    FString TelemetrySummary;
     double EtaSeconds = -1.0;
 };
 
 /**
  * Pure C++ Vector Glass Avionics tactical HUD renderer (zero UMG dependencies):
- * 1. 3D-projected Target Lead-Angle Reticle (CombatSimulator::ComputeLeadPoint via
- *    APlayerController::ProjectWorldLocationToScreen), target bracket + off-screen
- *    chevron, 4-quadrant directional shield arcs (Fore/Aft/Port/Starboard), 3-slot
- *    weapon console (1: Railgun / 2: Pulse Laser / 3: Guided Torpedo), and hull
- *    temperature gauge.
- * 2. 1P Cockpit Flight Instrument Overlay: horizon-stabilized attitude pitch ladder,
- *    roll indicator arc, screen-projected Prograde (+V) / Retrograde (-V) Newtonian
- *    velocity pips, and 3D-projected Waypoint Chevron with live distance & ETA.
- * 3. Exploration Scanner & Act I Narrative Panel: passive sensor contacts list
- *    (name, distance, signal strength), progressive Tab scan bar [0..100%],
- *    discovery notification toast, and Act I branching decision banner
- *    ([Y] Transmit Phase Log to Heliosphere / [N] Encrypt for Black Box).
- * 4. Upgraded 2.5D Inclined Star-System Map: configurable zoom [0.5..3.0] & tilt
- *    [25..75 deg], orbital distance rings, habitable zone shaded ring, planetary
- *    orbital trails, Beacon pulse, hostile raider blip, waypoint highlight, and
- *    selected body telemetry card (name, archetype, mass, temp K, atmosphere, rings,
- *    distance, ETA).
+ * 1. 3D-projected Target Lead-Angle Reticle, 4-quadrant shield arcs, weapon & thermal console.
+ * 2. 1P Cockpit Flight Instruments: pitch ladder, roll arc, Prograde/Retrograde pips, 3D Waypoint Chevron.
+ * 3. Live ORBITAL TELEMETRY Panel: Apoapsis, Periapsis, Eccentricity (e), Escape Velocity (V_esc),
+ *    Semi-Major Axis, Orbital Period, and Bound / Hyperbolic Escape state.
+ * 4. Exploration Scanner & Act I Narrative Panel.
+ * 5. Upgraded 2.5D Inclined Star-System Map rendering stars, planets, Tidal Lattice Beacon, AND all
+ *    astronomical phenomena (Asteroid Belt stippled zone, inclined eccentric Comet orbit + tail glyph,
+ *    Resonance Shear concentric distortion rings, Nebula Pockets, Derelicts) with unified waypoint lock.
  */
 class SPACEWAR_API FSpacewarTacticalHudRenderer
 {
@@ -134,8 +179,9 @@ public:
         float WorldTimeSec = 0.0f);
 
     /**
-     * Draws the passive sensor contacts list, active progressive Tab scan bar,
-     * discovery notification toast, and Act I branching decision banner.
+     * Draws the passive sensor contacts list, live ORBITAL TELEMETRY panel,
+     * active progressive Tab scan bar, discovery notification toast, and Act I
+     * branching decision banner.
      */
     static void DrawExplorationAndNarrativeOverlay(
         UCanvas* Canvas,
@@ -144,6 +190,23 @@ public:
         ASpacewarShipPawn* PlayerShip,
         USpacewarUniverseSubsystem* UniverseSubsystem,
         const FSpacewarTacticalHudState& State);
+
+    /**
+     * Standalone Vector Glass Avionics ORBITAL TELEMETRY block renderer (also invoked
+     * automatically during piloting by DrawExplorationAndNarrativeOverlay).
+     */
+    static void DrawOrbitalTelemetryPanel(
+        UCanvas* Canvas,
+        UFont* Font,
+        const FBox2D& ViewportBounds,
+        const FSpacewarOrbitalHudTelemetry& Orbital);
+
+    /**
+     * Converts a SpacewarCore::OrbitalTelemetry snapshot into AU/days HUD display units.
+     */
+    static FSpacewarOrbitalHudTelemetry BuildOrbitalHudTelemetry(
+        const SpacewarCore::OrbitalTelemetry& CoreTelemetry,
+        const FString& PrimaryBodyName = FString());
 
     /**
      * Backward-compatible 2.5D Star-System Map draw entrypoint using default view state.
@@ -159,8 +222,9 @@ public:
 
     /**
      * Upgraded interactive 2.5D inclined Star-System Map supporting Zoom [0.5..3.0],
-     * TiltDeg [25..75], SelectedWaypointIndex highlight, orbital distance rings,
-     * habitable zone band, and Selected Body Telemetry Card.
+     * TiltDeg [25..75], SelectedWaypointIndex highlight across stars, planets, all
+     * phenomena (Asteroid Belt, Comet, Resonance Shear, Nebula, Derelicts), and Beacon,
+     * orbital distance rings, habitable zone band, and Selected Body Telemetry Card.
      */
     static void DrawStarSystemMap25D(
         UCanvas* Canvas,
@@ -173,8 +237,18 @@ public:
         float WorldTimeSec = 0.0f);
 
     /**
-     * Builds the deterministic ordered catalog of navigable star-system waypoints:
-     * planets -> companion stars -> Tidal Lattice Beacon -> primary star.
+     * Canonical deterministic waypoint builder directly from SpacewarCore::StarSystemData:
+     * planets -> companion stars -> phenomena (Belt, Comet, Resonance Shear, etc.) ->
+     * Tidal Lattice Beacon -> primary star. Shared single source of truth for ShipPawn,
+     * 2.5D Map, 3D Waypoint Chevron, and Automation Tests.
+     */
+    static void BuildSystemWaypoints(
+        const SpacewarCore::StarSystemData& SystemData,
+        TArray<FSpacewarSystemWaypointEntry>& OutEntries);
+
+    /**
+     * Builds live HUD waypoint telemetry (1:1 index-aligned with BuildSystemWaypoints)
+     * enriched with origin-shifted WorldPosCm, live ship distance, and closing ETA.
      */
     static TArray<FSpacewarSystemWaypointInfo> BuildSystemWaypointCatalog(
         const USpacewarUniverseSubsystem* UniverseSubsystem,

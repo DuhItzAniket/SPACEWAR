@@ -14,6 +14,7 @@
 #include "SpacewarCore/Coordinates.h"
 #include "SpacewarCore/DeterministicRng.h"
 #include "SpacewarCore/ExplorationNarrative.h"
+#include "SpacewarCore/FlightSimulation.h"
 #include "SpacewarCore/ShipSystems.h"
 #include "SpacewarCore/UniverseGenerator.h"
 #include "SpacewarEnemyShipActor.h"
@@ -27,20 +28,24 @@
 namespace SpacewarTacticalDraw
 {
 
-// Vector Glass Avionics palette (docs/VISUAL_STYLE_GUIDE.md).
-const FLinearColor kPanelBg(0.014f, 0.026f, 0.042f, 0.80f);
-const FLinearColor kMapBackdrop(0.010f, 0.018f, 0.032f, 0.90f);
-const FLinearColor kCardBg(0.014f, 0.028f, 0.046f, 0.88f);
-const FLinearColor kTeal(0.28f, 0.90f, 0.84f, 1.0f);
-const FLinearColor kTealBorder(0.24f, 0.78f, 0.74f, 0.72f);
+// Industrial Celestial Cartography / Vector Glass Avionics palette (docs/VISUAL_STYLE_GUIDE.md):
+// Warm Amber (#E89D3C) + Phosphor-Teal (#3BD1C4) over deep matte-slate glass.
+const FLinearColor kPanelBg(0.014f, 0.026f, 0.042f, 0.82f);
+const FLinearColor kMapBackdrop(0.010f, 0.018f, 0.032f, 0.91f);
+const FLinearColor kCardBg(0.014f, 0.028f, 0.046f, 0.89f);
+const FLinearColor kTeal(0.23f, 0.82f, 0.77f, 1.0f);        // #3BD1C4 phosphor-teal
+const FLinearColor kTealBright(0.28f, 0.90f, 0.84f, 1.0f);
+const FLinearColor kTealBorder(0.23f, 0.78f, 0.74f, 0.74f);
 const FLinearColor kTealDim(0.20f, 0.62f, 0.60f, 0.36f);
-const FLinearColor kAmber(0.95f, 0.67f, 0.25f, 1.0f);
-const FLinearColor kAmberDim(0.95f, 0.67f, 0.25f, 0.58f);
-const FLinearColor kAmberFill(0.95f, 0.67f, 0.25f, 0.16f);
+const FLinearColor kAmber(0.91f, 0.62f, 0.24f, 1.0f);       // #E89D3C warm amber
+const FLinearColor kAmberBright(0.95f, 0.67f, 0.25f, 1.0f);
+const FLinearColor kAmberDim(0.91f, 0.62f, 0.24f, 0.58f);
+const FLinearColor kAmberFill(0.91f, 0.62f, 0.24f, 0.16f);
 const FLinearColor kAlertRed(1.0f, 0.28f, 0.22f, 1.0f);
-const FLinearColor kAlertRedDim(1.0f, 0.28f, 0.22f, 0.45f);
 const FLinearColor kCyanLaser(0.45f, 0.94f, 1.0f, 1.0f);
 const FLinearColor kTorpedoOrange(1.0f, 0.50f, 0.16f, 1.0f);
+const FLinearColor kShearViolet(0.76f, 0.44f, 0.96f, 0.92f);
+const FLinearColor kBeltAmber(0.84f, 0.62f, 0.32f, 0.68f);
 const FLinearColor kChalk(0.84f, 0.90f, 0.92f, 0.94f);
 const FLinearColor kMutedSlate(0.48f, 0.58f, 0.62f, 0.82f);
 const FLinearColor kHabitableZone(0.18f, 0.76f, 0.64f, 0.16f);
@@ -204,24 +209,24 @@ void DrawCornerBrackets(UCanvas* Canvas, const FVector2D& Center, float HalfPx, 
 void DrawProgradePip(UCanvas* Canvas, UFont* Font, const FVector2D& Center, double SpeedMps)
 {
     const float R = 7.5f;
-    DrawCircleRing(Canvas, Center, R, 12, 1.6f, kTeal);
-    DrawLineSeg(Canvas, Center + FVector2D(-R - 5.0, 0.0), Center + FVector2D(-R, 0.0), 1.6f, kTeal);
-    DrawLineSeg(Canvas, Center + FVector2D(R, 0.0), Center + FVector2D(R + 5.0, 0.0), 1.6f, kTeal);
-    DrawLineSeg(Canvas, Center + FVector2D(0.0, -R - 5.0), Center + FVector2D(0.0, -R), 1.6f, kTeal);
-    DrawRectFilled(Canvas, Center - FVector2D(1.5, 1.5), FVector2D(3.0, 3.0), kTeal);
-    DrawTextLabel(Canvas, Font, FString::Printf(TEXT("+V %.0f"), SpeedMps), Center + FVector2D(13.0, -6.0), kTeal, 0.76f);
+    DrawCircleRing(Canvas, Center, R, 12, 1.6f, kTealBright);
+    DrawLineSeg(Canvas, Center + FVector2D(-R - 5.0, 0.0), Center + FVector2D(-R, 0.0), 1.6f, kTealBright);
+    DrawLineSeg(Canvas, Center + FVector2D(R, 0.0), Center + FVector2D(R + 5.0, 0.0), 1.6f, kTealBright);
+    DrawLineSeg(Canvas, Center + FVector2D(0.0, -R - 5.0), Center + FVector2D(0.0, -R), 1.6f, kTealBright);
+    DrawRectFilled(Canvas, Center - FVector2D(1.5, 1.5), FVector2D(3.0, 3.0), kTealBright);
+    DrawTextLabel(Canvas, Font, FString::Printf(TEXT("+V %.0f"), SpeedMps), Center + FVector2D(13.0, -6.0), kTealBright, 0.76f);
 }
 
 void DrawRetrogradePip(UCanvas* Canvas, UFont* Font, const FVector2D& Center)
 {
     const float R = 7.5f;
-    DrawCircleRing(Canvas, Center, R, 12, 1.5f, kAmber);
-    DrawLineSeg(Canvas, Center + FVector2D(-R * 0.65, -R * 0.65), Center + FVector2D(R * 0.65, R * 0.65), 1.5f, kAmber);
-    DrawLineSeg(Canvas, Center + FVector2D(R * 0.65, -R * 0.65), Center + FVector2D(-R * 0.65, R * 0.65), 1.5f, kAmber);
-    DrawLineSeg(Canvas, Center + FVector2D(-R - 4.0, 0.0), Center + FVector2D(-R, 0.0), 1.4f, kAmber);
-    DrawLineSeg(Canvas, Center + FVector2D(R, 0.0), Center + FVector2D(R + 4.0, 0.0), 1.4f, kAmber);
-    DrawLineSeg(Canvas, Center + FVector2D(0.0, -R - 4.0), Center + FVector2D(0.0, -R), 1.4f, kAmber);
-    DrawTextLabel(Canvas, Font, TEXT("-V"), Center + FVector2D(12.0, -6.0), kAmber, 0.74f);
+    DrawCircleRing(Canvas, Center, R, 12, 1.5f, kAmberBright);
+    DrawLineSeg(Canvas, Center + FVector2D(-R * 0.65, -R * 0.65), Center + FVector2D(R * 0.65, R * 0.65), 1.5f, kAmberBright);
+    DrawLineSeg(Canvas, Center + FVector2D(R * 0.65, -R * 0.65), Center + FVector2D(-R * 0.65, R * 0.65), 1.5f, kAmberBright);
+    DrawLineSeg(Canvas, Center + FVector2D(-R - 4.0, 0.0), Center + FVector2D(-R, 0.0), 1.4f, kAmberBright);
+    DrawLineSeg(Canvas, Center + FVector2D(R, 0.0), Center + FVector2D(R + 4.0, 0.0), 1.4f, kAmberBright);
+    DrawLineSeg(Canvas, Center + FVector2D(0.0, -R - 4.0), Center + FVector2D(0.0, -R), 1.4f, kAmberBright);
+    DrawTextLabel(Canvas, Font, TEXT("-V"), Center + FVector2D(12.0, -6.0), kAmberBright, 0.74f);
 }
 
 FLinearColor ShieldChargeColor(double Charge01)
@@ -236,9 +241,9 @@ FLinearColor ShieldChargeColor(double Charge01)
     }
     if (Charge01 < 0.65)
     {
-        return kAmber;
+        return kAmberBright;
     }
-    return kTeal;
+    return kTealBright;
 }
 
 void DrawShieldQuadrantArcs(
@@ -310,10 +315,10 @@ void DrawShieldQuadrantArcs(
     const FVector2D LeftWing(Center.X - ShipW, Center.Y + ShipH * 0.7f);
     const FVector2D RightWing(Center.X + ShipW, Center.Y + ShipH * 0.7f);
     const FVector2D Tail(Center.X, Center.Y + ShipH * 0.28f);
-    DrawLineSeg(Canvas, Nose, LeftWing, 1.5f, kAmber);
-    DrawLineSeg(Canvas, Nose, RightWing, 1.5f, kAmber);
-    DrawLineSeg(Canvas, LeftWing, Tail, 1.5f, kAmber);
-    DrawLineSeg(Canvas, RightWing, Tail, 1.5f, kAmber);
+    DrawLineSeg(Canvas, Nose, LeftWing, 1.5f, kAmberBright);
+    DrawLineSeg(Canvas, Nose, RightWing, 1.5f, kAmberBright);
+    DrawLineSeg(Canvas, LeftWing, Tail, 1.5f, kAmberBright);
+    DrawLineSeg(Canvas, RightWing, Tail, 1.5f, kAmberBright);
 }
 
 FString FormatMetersOrAU(double DistanceMeters)
@@ -376,6 +381,21 @@ FString StarClassToLabel(SpacewarCore::SpectralClass Class)
     }
 }
 
+FString PhenomenonTypeToLabel(SpacewarCore::PhenomenonType Type)
+{
+    switch (Type)
+    {
+    case SpacewarCore::PhenomenonType::AsteroidBelt:            return TEXT("ASTEROID BELT");
+    case SpacewarCore::PhenomenonType::Comet:                   return TEXT("COMET");
+    case SpacewarCore::PhenomenonType::NebulaPocket:            return TEXT("NEBULA POCKET");
+    case SpacewarCore::PhenomenonType::RadiationBelt:           return TEXT("RADIATION BELT");
+    case SpacewarCore::PhenomenonType::GravitationalAnomaly:    return TEXT("RESONANCE SHEAR");
+    case SpacewarCore::PhenomenonType::AbandonedInfrastructure: return TEXT("DERELICT RELAY");
+    case SpacewarCore::PhenomenonType::SpaceDebris:             return TEXT("DEBRIS FIELD");
+    default:                                                    return TEXT("PHENOMENON");
+    }
+}
+
 FVector ComputeBeaconPosAU(const SpacewarCore::StarSystemData& Sys)
 {
     const uint64_t EncSeed = SpacewarCore::DeriveSeed(
@@ -390,6 +410,90 @@ FVector ComputeBeaconPosAU(const SpacewarCore::StarSystemData& Sys)
     return FVector(FMath::Cos(Angle) * DistAU, FMath::Sin(Angle) * DistAU, 0.0);
 }
 
+/**
+ * Evaluates a point along a comet's deterministic inclined eccentric Keplerian ellipse in AU
+ * given true anomaly NuRad (0 = perihelion at innerRadiusAU, pi = aphelion at outerRadiusAU).
+ */
+FVector EvaluateCometOrbitPointAU(const SpacewarCore::PhenomenonData& CometPh, double NuRad)
+{
+    SpacewarCore::PCG32 Rng(CometPh.id.value ^ 0x434F4D4554ULL);
+    const double ArgPeriRad = Rng.NextRangeDouble(0.0, SpacewarCore::kTwoPi);
+    const double AscNodeRad = Rng.NextRangeDouble(0.0, SpacewarCore::kTwoPi);
+    const double IncRad = FMath::DegreesToRadians(Rng.NextRangeDouble(14.0, 34.0));
+
+    const double Rp = FMath::Max(0.25, CometPh.innerRadiusAU);
+    const double Ra = FMath::Max(Rp + 0.5, CometPh.outerRadiusAU);
+    const double SemiMajor = 0.5 * (Rp + Ra);
+    const double Ecc = FMath::Clamp((Ra - Rp) / (Ra + Rp), 0.05, 0.96);
+    const double SemiLatus = SemiMajor * (1.0 - Ecc * Ecc);
+    const double RadiusAU = SemiLatus / FMath::Max(0.04, 1.0 + Ecc * FMath::Cos(NuRad));
+
+    const double U = ArgPeriRad + NuRad;
+    const double CosU = FMath::Cos(U);
+    const double SinU = FMath::Sin(U);
+    const double CosO = FMath::Cos(AscNodeRad);
+    const double SinO = FMath::Sin(AscNodeRad);
+    const double CosI = FMath::Cos(IncRad);
+    const double SinI = FMath::Sin(IncRad);
+
+    return FVector(
+        RadiusAU * (CosO * CosU - SinO * SinU * CosI),
+        RadiusAU * (SinO * CosU + CosO * SinU * CosI),
+        RadiusAU * (SinU * SinI));
+}
+
+/**
+ * Deterministic 3D anchor coordinate (AU) for any PhenomenonData, aligned 1:1 with
+ * ASpacewarStarSystemActor (for NebulaPocket and AsteroidBelt) and DrawStarSystemMap25D.
+ */
+FVector ComputePhenomenonAnchorAU(const SpacewarCore::PhenomenonData& Ph)
+{
+    switch (Ph.type)
+    {
+    case SpacewarCore::PhenomenonType::AsteroidBelt:
+    {
+        SpacewarCore::PCG32 Rng(Ph.id.value);
+        const double Angle = Rng.NextRangeDouble(0.0, SpacewarCore::kTwoPi);
+        const double MidAU = FMath::Max(0.3, 0.5 * (Ph.innerRadiusAU + Ph.outerRadiusAU));
+        return FVector(FMath::Cos(Angle) * MidAU, FMath::Sin(Angle) * MidAU, 0.0);
+    }
+    case SpacewarCore::PhenomenonType::Comet:
+    {
+        // Place comet nucleus on its inner-system approach arc (~42 deg past perihelion)
+        return EvaluateCometOrbitPointAU(Ph, FMath::DegreesToRadians(42.0));
+    }
+    case SpacewarCore::PhenomenonType::NebulaPocket:
+    {
+        // Exact seed & coordinate math matching ASpacewarStarSystemActor::BuildFromData!
+        SpacewarCore::PCG32 NebRng(Ph.id.value ^ 0x4E4542554C41ULL);
+        const double Angle = NebRng.NextRangeDouble(0.0, SpacewarCore::kTwoPi);
+        const double MidAU = FMath::Max(0.6, 0.5 * (Ph.innerRadiusAU + Ph.outerRadiusAU));
+        const double ZM = NebRng.NextRangeDouble(-Ph.thicknessMeters * 0.25, Ph.thicknessMeters * 0.25);
+        return FVector(FMath::Cos(Angle) * MidAU, FMath::Sin(Angle) * MidAU, SpacewarCore::MetersToAU(ZM));
+    }
+    case SpacewarCore::PhenomenonType::GravitationalAnomaly:
+    default:
+    {
+        SpacewarCore::PCG32 Rng(Ph.id.value ^ 0x5048454EULL);
+        const double Angle = Rng.NextRangeDouble(0.0, SpacewarCore::kTwoPi);
+        const double MidAU = FMath::Max(0.4, 0.5 * (Ph.innerRadiusAU + Ph.outerRadiusAU));
+        const double ZAU = Rng.NextRangeDouble(-0.08, 0.08) * MidAU;
+        return FVector(FMath::Cos(Angle) * MidAU, FMath::Sin(Angle) * MidAU, ZAU);
+    }
+    }
+}
+
+constexpr double kRadialCartographyExponent = 0.56;
+
+double MapRadialAUFraction(double RadiusAU, double MaxAU)
+{
+    if (RadiusAU <= 1.0e-6)
+    {
+        return 0.0;
+    }
+    return FMath::Pow(RadiusAU / FMath::Max(0.25, MaxAU), kRadialCartographyExponent);
+}
+
 FVector2D ProjectSystemAUTo25D(
     const FVector2D& MapCenter,
     float MapRadiusPx,
@@ -399,17 +503,23 @@ FVector2D ProjectSystemAUTo25D(
     const FVector& PosAU,
     FVector2D* OutEclipticFootprint = nullptr)
 {
-    const double Scale = static_cast<double>(MapRadiusPx) / FMath::Max(0.25, MaxAU);
+    const double RadiusAU = PosAU.Size();
+    FVector DisplayVecPx = FVector::ZeroVector;
+    if (RadiusAU > 1.0e-6)
+    {
+        const double MappedFrac = MapRadialAUFraction(RadiusAU, MaxAU);
+        DisplayVecPx = (PosAU / RadiusAU) * (MappedFrac * static_cast<double>(MapRadiusPx));
+    }
 
     const FVector2D Ecliptic(
-        MapCenter.X + PosAU.X * Scale,
-        MapCenter.Y + PosAU.Y * Scale * TiltCos);
+        MapCenter.X + DisplayVecPx.X,
+        MapCenter.Y + DisplayVecPx.Y * TiltCos);
     if (OutEclipticFootprint)
     {
         *OutEclipticFootprint = Ecliptic;
     }
 
-    return FVector2D(Ecliptic.X, Ecliptic.Y - PosAU.Z * Scale * TiltSin);
+    return FVector2D(Ecliptic.X, Ecliptic.Y - DisplayVecPx.Z * TiltSin);
 }
 
 void DrawInclinedCircleAU(
@@ -478,7 +588,191 @@ double ComputeEtaSeconds(const FVector& ShipPosM, const FVector& ShipVelMps, con
     return -1.0;
 }
 
+void DrawOrbitalTelemetryBox(
+    UCanvas* Canvas,
+    UFont* EffectiveFont,
+    const FVector2D& Pos,
+    const FVector2D& Size,
+    const FSpacewarOrbitalHudTelemetry& Orbital,
+    const FLinearColor& BgColor)
+{
+    if (!Canvas || !Orbital.bValid)
+    {
+        return;
+    }
+
+    DrawRectFilled(Canvas, Pos, Size, BgColor);
+    DrawBox(
+        Canvas,
+        Pos,
+        Size,
+        1.25f,
+        Orbital.bBoundOrbit ? kTealBorder : kAmber);
+
+    const FString PrimaryTag = Orbital.PrimaryBodyName.IsEmpty()
+        ? TEXT("PRIMARY")
+        : Orbital.PrimaryBodyName;
+    DrawTextLabel(
+        Canvas,
+        EffectiveFont,
+        TruncateWidth(
+            Canvas,
+            EffectiveFont,
+            FString::Printf(TEXT("ORBITAL TELEMETRY  //  %s"), *PrimaryTag),
+            static_cast<float>(Size.X - 20.0),
+            0.88f),
+        Pos + FVector2D(10.0, 7.0),
+        kAmber,
+        0.88f);
+
+    const FString StateStr = Orbital.bBoundOrbit
+        ? TEXT("TRAJECTORY: BOUND ELLIPTICAL ORBIT")
+        : TEXT("TRAJECTORY: HYPERBOLIC ESCAPE");
+    DrawTextLabel(
+        Canvas,
+        EffectiveFont,
+        TruncateWidth(Canvas, EffectiveFont, StateStr, static_cast<float>(Size.X - 20.0), 0.79f),
+        Pos + FVector2D(10.0, 26.0),
+        Orbital.bBoundOrbit ? kTeal : kAmberBright,
+        0.79f);
+
+    const FString ApoStr = Orbital.bBoundOrbit
+        ? FString::Printf(TEXT("%.3f AU"), Orbital.ApoapsisAU)
+        : TEXT("INF (ESC)");
+    const FString PeriStr = FString::Printf(TEXT("%.3f AU"), FMath::Max(0.0, Orbital.PeriapsisAU));
+    DrawTextLabel(
+        Canvas,
+        EffectiveFont,
+        TruncateWidth(
+            Canvas,
+            EffectiveFont,
+            FString::Printf(TEXT("APOAPSIS: %s  |  PERIAPSIS: %s"), *ApoStr, *PeriStr),
+            static_cast<float>(Size.X - 20.0),
+            0.80f),
+        Pos + FVector2D(10.0, 46.0),
+        kTealBright,
+        0.80f);
+
+    DrawTextLabel(
+        Canvas,
+        EffectiveFont,
+        TruncateWidth(
+            Canvas,
+            EffectiveFont,
+            FString::Printf(TEXT("ECC (e): %.4f  |  SMA (a): %.3f AU"), Orbital.Eccentricity, Orbital.SemiMajorAxisAU),
+            static_cast<float>(Size.X - 20.0),
+            0.79f),
+        Pos + FVector2D(10.0, 65.0),
+        kChalk,
+        0.79f);
+
+    DrawTextLabel(
+        Canvas,
+        EffectiveFont,
+        TruncateWidth(
+            Canvas,
+            EffectiveFont,
+            FString::Printf(TEXT("V_ESC: %.2f km/s  |  RADIUS: %.3f AU"), Orbital.EscapeVelocityMps / 1000.0, Orbital.DistanceAU),
+            static_cast<float>(Size.X - 20.0),
+            0.79f),
+        Pos + FVector2D(10.0, 84.0),
+        kTeal,
+        0.79f);
+
+    const FString PeriodLine = Orbital.bBoundOrbit
+        ? FString::Printf(TEXT("ORBITAL PERIOD: %.1f DAYS"), Orbital.OrbitalPeriodDays)
+        : TEXT("ORBITAL PERIOD: UNBOUND (e >= 1.0)");
+    DrawTextLabel(
+        Canvas,
+        EffectiveFont,
+        TruncateWidth(Canvas, EffectiveFont, PeriodLine, static_cast<float>(Size.X - 20.0), 0.79f),
+        Pos + FVector2D(10.0, 104.0),
+        Orbital.bBoundOrbit ? kAmber : kAlertRed,
+        0.79f);
+}
+
+FSpacewarOrbitalHudTelemetry ResolveLiveOrbitalTelemetry(
+    const ASpacewarShipPawn* PlayerShip,
+    const USpacewarUniverseSubsystem* UniverseSubsystem,
+    const FSpacewarOrbitalHudTelemetry* ProvidedOrbital = nullptr)
+{
+    if (ProvidedOrbital && ProvidedOrbital->bValid)
+    {
+        return *ProvidedOrbital;
+    }
+    if (PlayerShip)
+    {
+        const FSpacewarOrbitalHudTelemetry ShipOrb = PlayerShip->BuildTacticalHudState().Orbital;
+        if (ShipOrb.bValid)
+        {
+            return ShipOrb;
+        }
+    }
+    if (UniverseSubsystem && PlayerShip && PlayerShip->FlightComponent && !UniverseSubsystem->GetActiveSystem().stars.empty())
+    {
+        const SpacewarCore::StarData& Primary = UniverseSubsystem->GetActiveSystem().stars[0];
+        SpacewarCore::GravitySource Src;
+        Src.position = {Primary.localPositionMeters};
+        Src.muM3PerS2 = Primary.muM3PerS2;
+        Src.sphereOfInfluenceMeters = SpacewarCore::AUToMeters(50.0);
+        Src.surfaceRadiusMeters = FMath::Max(1.0e7, Primary.radiusSolar * 695700.0 * 1000.0);
+        const SpacewarCore::OrbitalTelemetry CoreOrb =
+            SpacewarCore::FlightSimulator::ComputeOrbitalTelemetry(PlayerShip->FlightComponent->GetFlightState(), Src);
+        return FSpacewarTacticalHudRenderer::BuildOrbitalHudTelemetry(CoreOrb, UTF8_TO_TCHAR(Primary.name.c_str()));
+    }
+    return FSpacewarOrbitalHudTelemetry{};
+}
+
 } // namespace SpacewarTacticalDraw
+
+FSpacewarOrbitalHudTelemetry FSpacewarTacticalHudRenderer::BuildOrbitalHudTelemetry(
+    const SpacewarCore::OrbitalTelemetry& CoreTelemetry,
+    const FString& PrimaryBodyName)
+{
+    FSpacewarOrbitalHudTelemetry Out;
+    Out.bValid = CoreTelemetry.valid;
+    Out.bBoundOrbit = CoreTelemetry.boundOrbit;
+    Out.PrimaryBodyName = PrimaryBodyName;
+    Out.DistanceAU = SpacewarCore::MetersToAU(CoreTelemetry.distanceFromPrimaryMeters);
+    Out.ApoapsisAU = (CoreTelemetry.apoapsisMeters > 0.0) ? SpacewarCore::MetersToAU(CoreTelemetry.apoapsisMeters) : 0.0;
+    Out.PeriapsisAU = (CoreTelemetry.periapsisMeters > 0.0) ? SpacewarCore::MetersToAU(CoreTelemetry.periapsisMeters) : 0.0;
+    Out.SemiMajorAxisAU = SpacewarCore::MetersToAU(CoreTelemetry.semiMajorAxisMeters);
+    Out.Eccentricity = CoreTelemetry.eccentricity;
+    Out.EscapeVelocityMps = CoreTelemetry.escapeVelocityMps;
+    Out.OrbitalPeriodDays = (CoreTelemetry.orbitalPeriodSec > 0.0) ? (CoreTelemetry.orbitalPeriodSec / 86400.0) : 0.0;
+    return Out;
+}
+
+void FSpacewarTacticalHudRenderer::DrawOrbitalTelemetryPanel(
+    UCanvas* Canvas,
+    UFont* Font,
+    const FBox2D& ViewportBounds,
+    const FSpacewarOrbitalHudTelemetry& Orbital)
+{
+    if (!Canvas || !Orbital.bValid)
+    {
+        return;
+    }
+
+    UFont* EffectiveFont = Font ? Font : (GEngine ? GEngine->GetSmallFont() : nullptr);
+    const FVector2D ViewMin = ViewportBounds.Min;
+    const FVector2D ViewSize = ViewportBounds.GetSize();
+
+    // Docked cleanly on the right-middle margin below Act I Objective (Y=184) and above Hostile Target (ClipY-122)
+    const double PanelW = 342.0;
+    const double PanelH = 136.0;
+    const double PanelX = ViewMin.X + ViewSize.X - PanelW - 18.0;
+    const double PanelY = ViewMin.Y + 196.0;
+
+    if (PanelY + PanelH > ViewMin.Y + ViewSize.Y - 134.0)
+    {
+        return;
+    }
+
+    const FVector2D Pos(PanelX, PanelY);
+    const FVector2D Size(PanelW, PanelH);
+    SpacewarTacticalDraw::DrawOrbitalTelemetryBox(Canvas, EffectiveFont, Pos, Size, Orbital, SpacewarTacticalDraw::kPanelBg);
+}
 
 FString FSpacewarTacticalHudRenderer::FormatEtaSeconds(double EtaSeconds)
 {
@@ -503,11 +797,137 @@ FString FSpacewarTacticalHudRenderer::FormatEtaSeconds(double EtaSeconds)
     return FString::Printf(TEXT("%.1fd"), EtaSeconds / 86400.0);
 }
 
+void FSpacewarTacticalHudRenderer::BuildSystemWaypoints(
+    const SpacewarCore::StarSystemData& SystemData,
+    TArray<FSpacewarSystemWaypointEntry>& OutEntries)
+{
+    OutEntries.Reset();
+
+    auto AddEntry = [&](FSpacewarSystemWaypointEntry&& Entry)
+    {
+        Entry.WaypointIndex = OutEntries.Num();
+        OutEntries.Add(MoveTemp(Entry));
+    };
+
+    // 1. All non-destroyed planets (t=0 canonical positions matching ASpacewarStarSystemActor)
+    for (const SpacewarCore::PlanetData& P : SystemData.planets)
+    {
+        if (P.destroyed)
+        {
+            continue;
+        }
+        const SpacewarCore::SystemCoordMeters PosM = SpacewarCore::StarSystemGenerator::EvaluatePlanetPositionMeters(P, 0.0);
+        FSpacewarSystemWaypointEntry Entry;
+        Entry.Name = UTF8_TO_TCHAR(P.name.c_str());
+        Entry.CategoryLabel = SpacewarTacticalDraw::PlanetArchetypeToLabel(P.archetype);
+        Entry.SystemPositionMeters = FVector(PosM.value.x, PosM.value.y, PosM.value.z);
+        Entry.InnerRadiusAU = P.orbit.semiMajorAxisAU;
+        Entry.OuterRadiusAU = P.orbit.semiMajorAxisAU;
+        Entry.bIsPlanet = true;
+        Entry.TelemetrySummary = FString::Printf(
+            TEXT("%s | %.2f M_E | %.2f AU | %.0f K"),
+            *Entry.CategoryLabel,
+            P.massEarth,
+            P.orbit.semiMajorAxisAU,
+            P.equilibriumTempK);
+        AddEntry(MoveTemp(Entry));
+    }
+
+    // 2. Companion stars (e.g. Dorvi-293 B Pulsar)
+    for (size_t s = 1; s < SystemData.stars.size(); ++s)
+    {
+        const SpacewarCore::StarData& CS = SystemData.stars[s];
+        const double SepAU = SpacewarCore::MetersToAU(CS.localPositionMeters.Length());
+        FSpacewarSystemWaypointEntry Entry;
+        Entry.Name = UTF8_TO_TCHAR(CS.name.c_str());
+        Entry.CategoryLabel = SpacewarTacticalDraw::StarClassToLabel(CS.spectralClass);
+        Entry.SystemPositionMeters = FVector(CS.localPositionMeters.x, CS.localPositionMeters.y, CS.localPositionMeters.z);
+        Entry.InnerRadiusAU = SepAU;
+        Entry.OuterRadiusAU = SepAU;
+        Entry.bIsStar = true;
+        Entry.TelemetrySummary = FString::Printf(
+            TEXT("%s | %.2f M_SOL | %.2f AU"),
+            *Entry.CategoryLabel,
+            CS.massSolar,
+            SepAU);
+        AddEntry(MoveTemp(Entry));
+    }
+
+    // 3. All active astronomical phenomena (Asteroid Belt, Comet, Resonance Shear, Nebula Pocket, Derelicts, etc.)
+    for (const SpacewarCore::PhenomenonData& Ph : SystemData.phenomena)
+    {
+        if (Ph.clearedOrDepleted)
+        {
+            continue;
+        }
+        const FVector AnchorAU = SpacewarTacticalDraw::ComputePhenomenonAnchorAU(Ph);
+        FSpacewarSystemWaypointEntry Entry;
+        Entry.Name = UTF8_TO_TCHAR(Ph.name.c_str());
+        Entry.CategoryLabel = SpacewarTacticalDraw::PhenomenonTypeToLabel(Ph.type);
+        Entry.SystemPositionMeters = FVector(
+            SpacewarCore::AUToMeters(AnchorAU.X),
+            SpacewarCore::AUToMeters(AnchorAU.Y),
+            SpacewarCore::AUToMeters(AnchorAU.Z));
+        Entry.InnerRadiusAU = Ph.innerRadiusAU;
+        Entry.OuterRadiusAU = Ph.outerRadiusAU;
+        Entry.HazardRating = Ph.hazardRating;
+        Entry.SensorSignature = Ph.sensorSignature;
+        Entry.bIsPhenomenon = true;
+        Entry.TelemetrySummary = FString::Printf(
+            TEXT("%s | %.2f-%.2f AU | HAZARD %.0f%% | SIG %.0f%%"),
+            *Entry.CategoryLabel,
+            Ph.innerRadiusAU,
+            Ph.outerRadiusAU,
+            Ph.hazardRating * 100.0,
+            Ph.sensorSignature * 100.0);
+        AddEntry(MoveTemp(Entry));
+    }
+
+    // 4. Tidal Lattice Beacon
+    if (SystemData.hasLatticeBeacon)
+    {
+        const FVector BeaconAU = SpacewarTacticalDraw::ComputeBeaconPosAU(SystemData);
+        FSpacewarSystemWaypointEntry Entry;
+        Entry.Name = FString::Printf(TEXT("%s Tidal Lattice Beacon"), UTF8_TO_TCHAR(SystemData.name.c_str()));
+        Entry.CategoryLabel = TEXT("LATTICE BEACON");
+        Entry.SystemPositionMeters = FVector(
+            SpacewarCore::AUToMeters(BeaconAU.X),
+            SpacewarCore::AUToMeters(BeaconAU.Y),
+            0.0);
+        Entry.InnerRadiusAU = BeaconAU.Size();
+        Entry.OuterRadiusAU = BeaconAU.Size();
+        Entry.bIsBeacon = true;
+        Entry.TelemetrySummary = FString::Printf(
+            TEXT("MERIDIAN GEODESIC NODE | %.2f AU | %s"),
+            BeaconAU.Size(),
+            SystemData.beaconActivated ? TEXT("ACTIVE") : TEXT("SILENT"));
+        AddEntry(MoveTemp(Entry));
+    }
+
+    // 5. Primary Star
+    if (!SystemData.stars.empty())
+    {
+        const SpacewarCore::StarData& Primary = SystemData.stars[0];
+        FSpacewarSystemWaypointEntry Entry;
+        Entry.Name = UTF8_TO_TCHAR(Primary.name.c_str());
+        Entry.CategoryLabel = SpacewarTacticalDraw::StarClassToLabel(Primary.spectralClass);
+        Entry.SystemPositionMeters = FVector(Primary.localPositionMeters.x, Primary.localPositionMeters.y, Primary.localPositionMeters.z);
+        Entry.bIsStar = true;
+        Entry.TelemetrySummary = FString::Printf(
+            TEXT("%s | %.2f M_SOL | %.0f K"),
+            *Entry.CategoryLabel,
+            Primary.massSolar,
+            Primary.temperatureK);
+        AddEntry(MoveTemp(Entry));
+    }
+}
+
 TArray<FSpacewarSystemWaypointInfo> FSpacewarTacticalHudRenderer::BuildSystemWaypointCatalog(
     const USpacewarUniverseSubsystem* UniverseSubsystem,
     const ASpacewarShipPawn* PlayerShip,
     float WorldTimeSec)
 {
+    (void)WorldTimeSec;
     TArray<FSpacewarSystemWaypointInfo> Out;
     if (!UniverseSubsystem)
     {
@@ -515,6 +935,9 @@ TArray<FSpacewarSystemWaypointInfo> FSpacewarTacticalHudRenderer::BuildSystemWay
     }
 
     const SpacewarCore::StarSystemData& Sys = UniverseSubsystem->GetActiveSystem();
+    TArray<FSpacewarSystemWaypointEntry> BaseEntries;
+    BuildSystemWaypoints(Sys, BaseEntries);
+
     const SpacewarCore::OriginShiftFrame& OriginFrame = UniverseSubsystem->GetOriginFrame();
     const double DistCompression = (PlayerShip && PlayerShip->FlightComponent)
         ? PlayerShip->FlightComponent->OrbitalDistanceCompression
@@ -530,87 +953,83 @@ TArray<FSpacewarSystemWaypointInfo> FSpacewarTacticalHudRenderer::BuildSystemWay
         ShipVelMps = FVector(FS.velocityMps.x, FS.velocityMps.y, FS.velocityMps.z);
     }
 
-    auto FinalizeEntry = [&](FSpacewarSystemWaypointInfo& Info, const SpacewarCore::SystemCoordMeters& SysPos)
+    // Lookup physical details for planets & stars while keeping exact 1:1 index alignment with BaseEntries
+    int32 PlanetIter = 0;
+    size_t CompanionIter = 1;
+    Out.Reserve(BaseEntries.Num());
+
+    for (const FSpacewarSystemWaypointEntry& Base : BaseEntries)
     {
-        Info.WaypointIndex = Out.Num();
-        Info.SystemPosMeters = FVector(SysPos.value.x, SysPos.value.y, SysPos.value.z);
-        const SpacewarCore::UnrealRenderCoordCm Cm = OriginFrame.SystemToUnrealCm(SysPos, Scale);
+        FSpacewarSystemWaypointInfo Info;
+        Info.WaypointIndex = Base.WaypointIndex;
+        Info.Name = Base.Name;
+        Info.CategoryLabel = Base.CategoryLabel;
+        Info.SystemPosMeters = Base.SystemPositionMeters;
+        Info.InnerRadiusAU = Base.InnerRadiusAU;
+        Info.OuterRadiusAU = Base.OuterRadiusAU;
+        Info.HazardRating = Base.HazardRating;
+        Info.SensorSignature = Base.SensorSignature;
+        Info.bIsPhenomenon = Base.bIsPhenomenon;
+        Info.bIsBeacon = Base.bIsBeacon;
+        Info.TelemetrySummary = Base.TelemetrySummary;
+
+        const SpacewarCore::SystemCoordMeters SysCoord{{Base.SystemPositionMeters.X, Base.SystemPositionMeters.Y, Base.SystemPositionMeters.Z}};
+        const SpacewarCore::UnrealRenderCoordCm Cm = OriginFrame.SystemToUnrealCm(SysCoord, Scale);
         Info.WorldPosCm = FVector(Cm.value.x, Cm.value.y, Cm.value.z);
         Info.DistanceFromShipMeters = FVector::Dist(ShipPosM, Info.SystemPosMeters);
         Info.EtaSeconds = SpacewarTacticalDraw::ComputeEtaSeconds(ShipPosM, ShipVelMps, Info.SystemPosMeters);
-        Out.Add(MoveTemp(Info));
-    };
 
-    // 1. Planets (matching ASpacewarStarSystemActor t=0 world positions for exact 3D chevron alignment)
-    (void)WorldTimeSec;
-    for (const SpacewarCore::PlanetData& P : Sys.planets)
-    {
-        if (P.destroyed)
+        if (Base.bIsPlanet)
         {
-            continue;
+            while (PlanetIter < static_cast<int32>(Sys.planets.size()) && Sys.planets[PlanetIter].destroyed)
+            {
+                ++PlanetIter;
+            }
+            if (PlanetIter < static_cast<int32>(Sys.planets.size()))
+            {
+                const SpacewarCore::PlanetData& P = Sys.planets[PlanetIter++];
+                Info.SemiMajorAxisAU = P.orbit.semiMajorAxisAU;
+                Info.MassValue = P.massEarth;
+                Info.MassUnit = TEXT("M_E");
+                Info.TemperatureK = P.equilibriumTempK;
+                Info.bHasAtmosphere = P.atmosphere.hasAtmosphere;
+                Info.AtmosphereAtm = P.atmosphere.surfacePressureAtm;
+                Info.bHasRings = P.rings.hasRings;
+            }
         }
-        const SpacewarCore::SystemCoordMeters PosM = SpacewarCore::StarSystemGenerator::EvaluatePlanetPositionMeters(P, 0.0);
-        FSpacewarSystemWaypointInfo Info;
-        Info.Name = UTF8_TO_TCHAR(P.name.c_str());
-        Info.CategoryLabel = SpacewarTacticalDraw::PlanetArchetypeToLabel(P.archetype);
-        Info.SemiMajorAxisAU = P.orbit.semiMajorAxisAU;
-        Info.MassValue = P.massEarth;
-        Info.MassUnit = TEXT("M_E");
-        Info.TemperatureK = P.equilibriumTempK;
-        Info.bHasAtmosphere = P.atmosphere.hasAtmosphere;
-        Info.AtmosphereAtm = P.atmosphere.surfacePressureAtm;
-        Info.bHasRings = P.rings.hasRings;
-        FinalizeEntry(Info, PosM);
-    }
+        else if (Base.bIsStar)
+        {
+            const SpacewarCore::StarData* StarPtr = nullptr;
+            if (CompanionIter < Sys.stars.size())
+            {
+                StarPtr = &Sys.stars[CompanionIter++];
+            }
+            else if (!Sys.stars.empty())
+            {
+                StarPtr = &Sys.stars[0];
+            }
+            if (StarPtr)
+            {
+                Info.SemiMajorAxisAU = Base.InnerRadiusAU;
+                Info.MassValue = StarPtr->massSolar;
+                Info.MassUnit = TEXT("M_SOL");
+                Info.TemperatureK = StarPtr->temperatureK;
+            }
+        }
+        else if (Base.bIsBeacon)
+        {
+            Info.SemiMajorAxisAU = Base.InnerRadiusAU;
+            Info.MassUnit = TEXT("-");
+            Info.TemperatureK = 295.0;
+            Info.bBeaconActivated = Sys.beaconActivated;
+        }
+        else if (Base.bIsPhenomenon)
+        {
+            Info.SemiMajorAxisAU = 0.5 * (Base.InnerRadiusAU + Base.OuterRadiusAU);
+            Info.MassUnit = TEXT("-");
+        }
 
-    // 2. Companion stars (e.g. Dorvi-293 B Pulsar)
-    for (size_t s = 1; s < Sys.stars.size(); ++s)
-    {
-        const SpacewarCore::StarData& CS = Sys.stars[s];
-        const SpacewarCore::SystemCoordMeters PosM{{CS.localPositionMeters.x, CS.localPositionMeters.y, CS.localPositionMeters.z}};
-        FSpacewarSystemWaypointInfo Info;
-        Info.Name = UTF8_TO_TCHAR(CS.name.c_str());
-        Info.CategoryLabel = SpacewarTacticalDraw::StarClassToLabel(CS.spectralClass);
-        Info.SemiMajorAxisAU = SpacewarCore::MetersToAU(CS.localPositionMeters.Length());
-        Info.MassValue = CS.massSolar;
-        Info.MassUnit = TEXT("M_SOL");
-        Info.TemperatureK = CS.temperatureK;
-        FinalizeEntry(Info, PosM);
-    }
-
-    // 3. Tidal Lattice Beacon
-    if (Sys.hasLatticeBeacon)
-    {
-        const FVector BeaconAU = SpacewarTacticalDraw::ComputeBeaconPosAU(Sys);
-        const SpacewarCore::SystemCoordMeters BeaconM{{
-            SpacewarCore::AUToMeters(BeaconAU.X),
-            SpacewarCore::AUToMeters(BeaconAU.Y),
-            0.0
-        }};
-        FSpacewarSystemWaypointInfo Info;
-        Info.Name = FString::Printf(TEXT("%s Tidal Lattice Beacon"), UTF8_TO_TCHAR(Sys.name.c_str()));
-        Info.CategoryLabel = TEXT("LATTICE BEACON");
-        Info.SemiMajorAxisAU = BeaconAU.Size();
-        Info.MassUnit = TEXT("-");
-        Info.TemperatureK = 295.0;
-        Info.bIsBeacon = true;
-        Info.bBeaconActivated = Sys.beaconActivated;
-        FinalizeEntry(Info, BeaconM);
-    }
-
-    // 4. Primary Star
-    if (!Sys.stars.empty())
-    {
-        const SpacewarCore::StarData& Primary = Sys.stars[0];
-        const SpacewarCore::SystemCoordMeters PosM{{Primary.localPositionMeters.x, Primary.localPositionMeters.y, Primary.localPositionMeters.z}};
-        FSpacewarSystemWaypointInfo Info;
-        Info.Name = UTF8_TO_TCHAR(Primary.name.c_str());
-        Info.CategoryLabel = SpacewarTacticalDraw::StarClassToLabel(Primary.spectralClass);
-        Info.SemiMajorAxisAU = 0.0;
-        Info.MassValue = Primary.massSolar;
-        Info.MassUnit = TEXT("M_SOL");
-        Info.TemperatureK = Primary.temperatureK;
-        FinalizeEntry(Info, PosM);
+        Out.Add(MoveTemp(Info));
     }
 
     return Out;
@@ -641,8 +1060,13 @@ int32 FSpacewarTacticalHudRenderer::CycleSystemWaypoint(
     int32 CurrentIndex,
     int32 Delta)
 {
-    const TArray<FSpacewarSystemWaypointInfo> Catalog = BuildSystemWaypointCatalog(UniverseSubsystem, nullptr, 0.0f);
-    const int32 Count = Catalog.Num();
+    if (!UniverseSubsystem)
+    {
+        return INDEX_NONE;
+    }
+    TArray<FSpacewarSystemWaypointEntry> Entries;
+    BuildSystemWaypoints(UniverseSubsystem->GetActiveSystem(), Entries);
+    const int32 Count = Entries.Num();
     if (Count <= 0)
     {
         return INDEX_NONE;
@@ -791,8 +1215,8 @@ void FSpacewarTacticalHudRenderer::DrawCockpitFlightInstruments(
             const FVector2D RightOuter = RungCenter + RightAxis * OuterHalf;
 
             const FLinearColor RungCol = bHorizon
-                ? FLinearColor(0.28f, 0.90f, 0.84f, 0.78f)
-                : (bPositive ? FLinearColor(0.28f, 0.90f, 0.84f, 0.56f) : FLinearColor(0.95f, 0.67f, 0.25f, 0.56f));
+                ? FLinearColor(0.23f, 0.82f, 0.77f, 0.80f)
+                : (bPositive ? FLinearColor(0.23f, 0.82f, 0.77f, 0.56f) : FLinearColor(0.91f, 0.62f, 0.24f, 0.58f));
             const float Thick = bHorizon ? 1.6f : 1.25f;
 
             if (Deg >= 0)
@@ -817,7 +1241,6 @@ void FSpacewarTacticalHudRenderer::DrawCockpitFlightInstruments(
             }
         }
 
-        // Top Roll Indicator Arc (-60..+60 deg around zenith -90 deg)
         const double ArcRadius = FMath::Clamp(ViewSize.Y * 0.22, 130.0, 195.0);
         const int32 ArcSegs = 24;
         for (int32 s = 0; s < ArcSegs; ++s)
@@ -831,7 +1254,7 @@ void FSpacewarTacticalHudRenderer::DrawCockpitFlightInstruments(
                 ViewCenter + FVector2D(FMath::Cos(R0) * ArcRadius, FMath::Sin(R0) * ArcRadius),
                 ViewCenter + FVector2D(FMath::Cos(R1) * ArcRadius, FMath::Sin(R1) * ArcRadius),
                 1.1f,
-                FLinearColor(0.28f, 0.90f, 0.84f, 0.45f));
+                FLinearColor(0.23f, 0.82f, 0.77f, 0.45f));
         }
 
         static constexpr double kRollTicks[9] = {-60.0, -45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0, 60.0};
@@ -848,7 +1271,6 @@ void FSpacewarTacticalHudRenderer::DrawCockpitFlightInstruments(
                 FMath::IsNearlyZero(TickDeg) ? SpacewarTacticalDraw::kAmber : SpacewarTacticalDraw::kTeal);
         }
 
-        // Live roll pointer chevron
         const double ClampedRoll = FMath::Clamp(RollDeg, -60.0, 60.0);
         const double PtrRad = FMath::DegreesToRadians(-90.0 + ClampedRoll);
         const FVector2D PtrRadial(FMath::Cos(PtrRad), FMath::Sin(PtrRad));
@@ -860,7 +1282,6 @@ void FSpacewarTacticalHudRenderer::DrawCockpitFlightInstruments(
         SpacewarTacticalDraw::DrawLineSeg(Canvas, PtrTip, PtrBaseR, 1.8f, SpacewarTacticalDraw::kAmber);
         SpacewarTacticalDraw::DrawLineSeg(Canvas, PtrBaseL, PtrBaseR, 1.4f, SpacewarTacticalDraw::kAmber);
 
-        // Compact Heading / Pitch / Roll / Flight Assist strip above roll arc
         const FString AttStr = FString::Printf(
             TEXT("HDG %03.0f  |  PIT %+03.0f  |  ROL %+03.0f  |  %s"),
             HeadingDeg,
@@ -912,7 +1333,6 @@ void FSpacewarTacticalHudRenderer::DrawCockpitFlightInstruments(
             }
             else if (!bAssistOn || SpeedMps >= 5.0)
             {
-                // Edge-clamped drift indicator so pure Newtonian lateral/aft drift stays legible
                 const FVector2D EdgeDir(FVector::DotProduct(VelDir, CamRight), -FVector::DotProduct(VelDir, CamUp));
                 const FVector2D EdgePos = SpacewarTacticalDraw::ClampDirectionToEdge(SafeScreenRect, ViewCenter, EdgeDir);
                 SpacewarTacticalDraw::DrawCircleRing(Canvas, EdgePos, 5.5f, 10, 1.4f, SpacewarTacticalDraw::kTeal);
@@ -949,7 +1369,6 @@ void FSpacewarTacticalHudRenderer::DrawCockpitFlightInstruments(
         {
             SpacewarTacticalDraw::DrawDiamond(Canvas, WptScreen, 12.0f, 1.7f, SpacewarTacticalDraw::kAmber);
             SpacewarTacticalDraw::DrawDiamond(Canvas, WptScreen, 7.0f, 1.2f, SpacewarTacticalDraw::kTeal);
-            // Downward chevron above waypoint diamond
             const FVector2D ChevTip = WptScreen + FVector2D(0.0, -16.0);
             SpacewarTacticalDraw::DrawLineSeg(Canvas, ChevTip, ChevTip + FVector2D(-6.0, -6.0), 1.6f, SpacewarTacticalDraw::kAmber);
             SpacewarTacticalDraw::DrawLineSeg(Canvas, ChevTip, ChevTip + FVector2D(6.0, -6.0), 1.6f, SpacewarTacticalDraw::kAmber);
@@ -1014,17 +1433,15 @@ void FSpacewarTacticalHudRenderer::DrawCombatTacticalOverlay(
     const FVector2D ViewCenter = ViewMin + ViewSize * 0.5;
     const FBox2D SafeScreenRect(ViewMin + FVector2D(36.0, 36.0), ViewMin + ViewSize - FVector2D(36.0, 36.0));
 
-    // 1. Center piloting boresight pip (hidden while walking inside interior)
     if (!State.bOnFootInInterior)
     {
-        const FLinearColor BoresightCol(0.28f, 0.90f, 0.84f, 0.55f);
+        const FLinearColor BoresightCol(0.23f, 0.82f, 0.77f, 0.58f);
         SpacewarTacticalDraw::DrawLineSeg(Canvas, ViewCenter + FVector2D(-14.0, 0.0), ViewCenter + FVector2D(-5.0, 0.0), 1.3f, BoresightCol);
         SpacewarTacticalDraw::DrawLineSeg(Canvas, ViewCenter + FVector2D(5.0, 0.0), ViewCenter + FVector2D(14.0, 0.0), 1.3f, BoresightCol);
         SpacewarTacticalDraw::DrawLineSeg(Canvas, ViewCenter + FVector2D(0.0, -14.0), ViewCenter + FVector2D(0.0, -5.0), 1.3f, BoresightCol);
         SpacewarTacticalDraw::DrawLineSeg(Canvas, ViewCenter + FVector2D(0.0, 5.0), ViewCenter + FVector2D(0.0, 14.0), 1.3f, BoresightCol);
     }
 
-    // 2. 3D-Projected Target Bracket + Analytic Lead-Angle Reticle
     if (TargetEnemy && PlayerController && !State.bOnFootInInterior)
     {
         const FVector EnemyWorldCm = TargetEnemy->GetWorldLocationCm();
@@ -1115,7 +1532,6 @@ void FSpacewarTacticalHudRenderer::DrawCombatTacticalOverlay(
         }
     }
 
-    // 3. Bottom-Center Combat Console: Player 4-Quadrant Shield Arcs + 3 Weapon Slots + Hull Temperature Gauge
     const double ConsoleW = FMath::Min(500.0, ViewSize.X - 440.0);
     if (ConsoleW >= 320.0)
     {
@@ -1277,6 +1693,18 @@ void FSpacewarTacticalHudRenderer::DrawExplorationAndNarrativeOverlay(
     const FVector2D ViewSize = ViewportBounds.GetSize();
     const double CenterX = ViewMin.X + ViewSize.X * 0.5;
 
+    // 0. Live ORBITAL TELEMETRY Panel (uses State.Orbital, or computes fallback from FlightSimulator)
+    if (!State.bOnFootInInterior)
+    {
+        const FSpacewarOrbitalHudTelemetry LiveOrb =
+            SpacewarTacticalDraw::ResolveLiveOrbitalTelemetry(PlayerShip, UniverseSubsystem, &State.Orbital);
+        if (LiveOrb.bValid)
+        {
+            DrawOrbitalTelemetryPanel(Canvas, EffectiveFont, ViewportBounds, LiveOrb);
+        }
+    }
+
+    // 1. Passive Sensor Contacts Panel (left-middle edge)
     if (PlayerShip->ExplorationComponent)
     {
         const double PanelTop = ViewMin.Y + 182.0;
@@ -1394,6 +1822,7 @@ void FSpacewarTacticalHudRenderer::DrawExplorationAndNarrativeOverlay(
         }
     }
 
+    // 2. Active Progressive Tab Lidar Scan Bar [0..100%]
     bool bShowScanBar = State.bActiveScanInProgress;
     FString ScanName = State.ActiveScanTargetName;
     float ScanPct = FMath::Clamp(State.ActiveScanProgress, 0.0f, 1.0f);
@@ -1438,6 +1867,7 @@ void FSpacewarTacticalHudRenderer::DrawExplorationAndNarrativeOverlay(
         SpacewarTacticalDraw::DrawRectFilled(Canvas, FillPos, FVector2D(FillSize.X * ScanPct, FillSize.Y), SpacewarTacticalDraw::kTeal);
     }
 
+    // 3. Discovery Notification Toast (top-center)
     if (!State.DiscoveryToastText.IsEmpty() && State.DiscoveryToastAlpha > 0.01f)
     {
         const float Alpha = FMath::Clamp(State.DiscoveryToastAlpha, 0.0f, 1.0f);
@@ -1463,6 +1893,7 @@ void FSpacewarTacticalHudRenderer::DrawExplorationAndNarrativeOverlay(
             true);
     }
 
+    // 4. Act I Branching Narrative Decision Banner
     FString RecordedDecision = State.RecordedActOneDecision;
     FString ArchiveDecision;
     const bool bAutoDecision = ShouldShowActOneDecisionBanner(PlayerShip, UniverseSubsystem, ArchiveDecision);
@@ -1569,18 +2000,22 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
     const double MarginY = FMath::Clamp(ViewSize.Y * 0.07, 24.0, 82.0);
     const FBox2D FrameRect(ViewMin + FVector2D(MarginX, MarginY), ViewMin + ViewSize - FVector2D(MarginX, MarginY));
     const FVector2D FrameSize = FrameRect.GetSize();
-    const FBox2D MapClipRect(FrameRect.Min + FVector2D(10.0, 36.0), FrameRect.Max - FVector2D(10.0, 32.0));
+    const double CardW = FMath::Clamp(FrameSize.X * 0.28, 260.0, 342.0);
+    const FVector2D CardPos(FrameRect.Max.X - CardW - 14.0, FrameRect.Min.Y + 42.0);
+    const FBox2D MapClipRect(
+        FrameRect.Min + FVector2D(10.0, 36.0),
+        FVector2D(CardPos.X - 10.0, FrameRect.Max.Y - 32.0));
+    const FVector2D MapClipSize = MapClipRect.GetSize();
 
-    // Backdrop & outer Vector Glass border
     SpacewarTacticalDraw::DrawRectFilled(Canvas, FrameRect.Min, FrameSize, SpacewarTacticalDraw::kMapBackdrop);
     SpacewarTacticalDraw::DrawBox(Canvas, FrameRect.Min, FrameSize, 1.5f, SpacewarTacticalDraw::kAmberDim);
 
-    // Header bar
     const FString HeaderStr = FString::Printf(
-        TEXT("2.5D ORBITAL CARTOGRAPHY  //  %s   |   STARS: %d   PLANETS: %d   HZ: %.2f-%.2f AU   |   ZOOM %.1fx  TILT %.0f DEG"),
+        TEXT("2.5D ORBITAL CARTOGRAPHY  //  %s   |   STARS: %d   PLANETS: %d   PHENOMENA: %d   HZ: %.2f-%.2f AU   |   ZOOM %.1fx  TILT %.0f DEG"),
         UTF8_TO_TCHAR(Sys.name.c_str()),
         static_cast<int32>(Sys.stars.size()),
         static_cast<int32>(Sys.planets.size()),
+        static_cast<int32>(Sys.phenomena.size()),
         Sys.habitableZoneInnerAU,
         Sys.habitableZoneOuterAU,
         ClampedZoom,
@@ -1588,18 +2023,28 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
     SpacewarTacticalDraw::DrawTextLabel(
         Canvas,
         EffectiveFont,
-        SpacewarTacticalDraw::TruncateWidth(Canvas, EffectiveFont, HeaderStr, static_cast<float>(FrameSize.X - 32.0), 0.98f),
+        SpacewarTacticalDraw::TruncateWidth(Canvas, EffectiveFont, HeaderStr, static_cast<float>(FrameSize.X - 32.0), 0.96f),
         FrameRect.Min + FVector2D(16.0, 11.0),
         SpacewarTacticalDraw::kAmber,
-        0.98f);
+        0.96f);
 
-    const FVector2D MapCenter(FrameRect.Min.X + FrameSize.X * 0.44, FrameRect.GetCenter().Y + 8.0);
-    const float MapRadiusPx = static_cast<float>(FMath::Max(80.0, FMath::Min(FrameSize.X * 0.68, FrameSize.Y - 110.0) * 0.48));
+    const FVector2D MapCenter(MapClipRect.GetCenter().X - 14.0, MapClipRect.GetCenter().Y + 4.0);
+    const float MapRadiusPx = static_cast<float>(FMath::Max(80.0, FMath::Min(MapClipSize.X - 64.0, MapClipSize.Y - 40.0) * 0.47));
 
     double BaseMaxAU = FMath::Max(2.2, Sys.frostLineAU * 1.15);
     for (const SpacewarCore::PlanetData& P : Sys.planets)
     {
         BaseMaxAU = FMath::Max(BaseMaxAU, P.orbit.semiMajorAxisAU * 1.12);
+    }
+    for (const SpacewarCore::PhenomenonData& Ph : Sys.phenomena)
+    {
+        if (!Ph.clearedOrDepleted)
+        {
+            const double PhSpanAU = (Ph.type == SpacewarCore::PhenomenonType::AsteroidBelt)
+                ? (Ph.outerRadiusAU * 1.12)
+                : (SpacewarTacticalDraw::ComputePhenomenonAnchorAU(Ph).Size() * 1.14);
+            BaseMaxAU = FMath::Max(BaseMaxAU, PhSpanAU);
+        }
     }
     if (Sys.hasLatticeBeacon)
     {
@@ -1607,7 +2052,6 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
     }
     const double MaxAU = FMath::Max(0.4, BaseMaxAU / static_cast<double>(ClampedZoom));
 
-    // Resolve deterministic waypoint catalog for highlight + telemetry card
     const TArray<FSpacewarSystemWaypointInfo> Waypoints = BuildSystemWaypointCatalog(UniverseSubsystem, PlayerShip, WorldTimeSec);
     const bool bHasSelectedWaypoint = Waypoints.IsValidIndex(ViewState.SelectedWaypointIndex);
 
@@ -1625,10 +2069,11 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
         SpacewarTacticalDraw::DrawLineSeg(Canvas, AxisY0, AxisY1, 1.0f, FLinearColor(0.20f, 0.58f, 0.56f, 0.20f));
     }
 
-    static constexpr double kCalibRingsAU[6] = {0.5, 1.0, 2.0, 5.0, 10.0, 20.0};
+    static constexpr double kCalibRingsAU[7] = {0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 35.0};
     for (double RingAU : kCalibRingsAU)
     {
-        if (RingAU < MaxAU * 0.12 || RingAU > MaxAU * 0.98)
+        const double RingFrac = SpacewarTacticalDraw::MapRadialAUFraction(RingAU, MaxAU);
+        if (RingFrac < 0.11 || RingAU > MaxAU * 0.98)
         {
             continue;
         }
@@ -1693,26 +2138,13 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
         }
     }
 
-    // 4. Asteroid belt indicator band
-    for (const SpacewarCore::PhenomenonData& Ph : Sys.phenomena)
-    {
-        if (Ph.type != SpacewarCore::PhenomenonType::AsteroidBelt || Ph.clearedOrDepleted)
-        {
-            continue;
-        }
-        const double MidBeltAU = 0.5 * (Ph.innerRadiusAU + Ph.outerRadiusAU);
-        SpacewarTacticalDraw::DrawInclinedCircleAU(
-            Canvas, MapClipRect, MapCenter, MapRadiusPx, MaxAU, TiltCos, TiltSin,
-            MidBeltAU, 64, 1.6f, FLinearColor(0.68f, 0.58f, 0.42f, 0.35f), true);
-        break;
-    }
-
-    // 5. Planets: inclined Keplerian orbital path, tapered wake trail, drop-line, waypoint highlight
+    // Track unified waypoint index cursor across: Planets -> Companion Stars -> Phenomena -> Beacon -> Primary Star
     const double SimTimeSec = static_cast<double>(WorldTimeSec) * 60000.0;
     int32 WaypointCursor = 0;
     FVector2D SelectedWaypointScreen = FVector2D::ZeroVector;
     bool bHaveSelectedWaypointScreen = false;
 
+    // 4. Planets: inclined Keplerian orbital path, tapered wake trail, drop-line, waypoint highlight
     for (const SpacewarCore::PlanetData& P : Sys.planets)
     {
         if (P.destroyed)
@@ -1790,7 +2222,7 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
 
         if (MapClipRect.IsInside(Footprint) && FVector2D::DistSquared(Footprint, PlanetPt) > 4.0)
         {
-            SpacewarTacticalDraw::DrawLineSeg(Canvas, Footprint, PlanetPt, 1.0f, FLinearColor(0.28f, 0.90f, 0.84f, 0.35f));
+            SpacewarTacticalDraw::DrawLineSeg(Canvas, Footprint, PlanetPt, 1.0f, FLinearColor(0.23f, 0.82f, 0.77f, 0.35f));
         }
 
         const FLinearColor PlanetCol(
@@ -1820,7 +2252,7 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
             bIsSelected ? 0.84f : 0.78f);
     }
 
-    // 6. Companion stars (waypoint indices immediately following planets)
+    // 5. Companion stars (e.g. Dorvi-293 B Pulsar)
     for (size_t s = 1; s < Sys.stars.size(); ++s)
     {
         const bool bIsSelected = (bHasSelectedWaypoint && WaypointCursor == ViewState.SelectedWaypointIndex);
@@ -1852,6 +2284,153 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
                 CsPt + FVector2D(10.0, -7.0),
                 bIsSelected ? SpacewarTacticalDraw::kAmber : SpacewarTacticalDraw::kCyanLaser,
                 0.82f);
+        }
+    }
+
+    // 6. All Astronomical Phenomena (Asteroid Belt, Comet, Resonance Shear, Nebula Pocket, Derelicts, Radiation Belt)
+    for (const SpacewarCore::PhenomenonData& Ph : Sys.phenomena)
+    {
+        if (Ph.clearedOrDepleted)
+        {
+            continue;
+        }
+        const bool bIsSelected = (bHasSelectedWaypoint && WaypointCursor == ViewState.SelectedWaypointIndex);
+        ++WaypointCursor;
+
+        const FVector AnchorAU = SpacewarTacticalDraw::ComputePhenomenonAnchorAU(Ph);
+        FVector2D AnchorFootprint = FVector2D::ZeroVector;
+        const FVector2D AnchorPt = SpacewarTacticalDraw::ProjectSystemAUTo25D(MapCenter, MapRadiusPx, MaxAU, TiltCos, TiltSin, AnchorAU, &AnchorFootprint);
+        if (bIsSelected)
+        {
+            SelectedWaypointScreen = AnchorPt;
+            bHaveSelectedWaypointScreen = MapClipRect.IsInside(AnchorPt);
+        }
+
+        const FString PhName = UTF8_TO_TCHAR(Ph.name.c_str());
+
+        if (Ph.type == SpacewarCore::PhenomenonType::AsteroidBelt)
+        {
+            // Stippled/segmented amber belt zone spanning innerRadiusAU..outerRadiusAU
+            const FLinearColor EdgeCol = bIsSelected ? SpacewarTacticalDraw::kAmber : SpacewarTacticalDraw::kBeltAmber;
+            SpacewarTacticalDraw::DrawInclinedCircleAU(
+                Canvas, MapClipRect, MapCenter, MapRadiusPx, MaxAU, TiltCos, TiltSin,
+                Ph.innerRadiusAU, 64, bIsSelected ? 1.5f : 1.1f, EdgeCol, true);
+            SpacewarTacticalDraw::DrawInclinedCircleAU(
+                Canvas, MapClipRect, MapCenter, MapRadiusPx, MaxAU, TiltCos, TiltSin,
+                Ph.outerRadiusAU, 64, bIsSelected ? 1.5f : 1.1f, EdgeCol, true);
+
+            SpacewarCore::PCG32 StippleRng(Ph.id.value ^ 0x42454C54ULL);
+            for (int32 k = 0; k < 44; ++k)
+            {
+                const double Ang = StippleRng.NextRangeDouble(0.0, SpacewarCore::kTwoPi);
+                const double RadAU = StippleRng.NextRangeDouble(Ph.innerRadiusAU, Ph.outerRadiusAU);
+                const FVector2D DotPt = SpacewarTacticalDraw::ProjectSystemAUTo25D(
+                    MapCenter, MapRadiusPx, MaxAU, TiltCos, TiltSin, FVector(FMath::Cos(Ang) * RadAU, FMath::Sin(Ang) * RadAU, 0.0));
+                if (MapClipRect.IsInside(DotPt))
+                {
+                    SpacewarTacticalDraw::DrawRectFilled(Canvas, DotPt - FVector2D(1.5, 1.5), FVector2D(3.0, 3.0), EdgeCol);
+                }
+            }
+
+            if (MapClipRect.IsInside(AnchorPt))
+            {
+                SpacewarTacticalDraw::DrawDiamond(Canvas, AnchorPt, 5.5f, 1.4f, SpacewarTacticalDraw::kAmber);
+                if (bIsSelected)
+                {
+                    SpacewarTacticalDraw::DrawCornerBrackets(Canvas, AnchorPt, 13.0f, 5.0f, 1.8f, SpacewarTacticalDraw::kAmber);
+                }
+                SpacewarTacticalDraw::DrawTextLabel(
+                    Canvas, EffectiveFont, PhName, AnchorPt + FVector2D(8.0, -7.0),
+                    bIsSelected ? SpacewarTacticalDraw::kAmber : SpacewarTacticalDraw::kBeltAmber, 0.78f);
+            }
+        }
+        else if (Ph.type == SpacewarCore::PhenomenonType::Comet)
+        {
+            // Inclined eccentric dashed cyan-teal orbit arc + comet nucleus & anti-solar tail vector glyph
+            const int32 ArcSteps = 56;
+            FVector2D PrevArc = FVector2D::ZeroVector;
+            for (int32 s = 0; s <= ArcSteps; ++s)
+            {
+                const double Nu = FMath::Lerp(-SpacewarCore::kPi, SpacewarCore::kPi, static_cast<double>(s) / ArcSteps);
+                const FVector OrbAU = SpacewarTacticalDraw::EvaluateCometOrbitPointAU(Ph, Nu);
+                const FVector2D CurArc = SpacewarTacticalDraw::ProjectSystemAUTo25D(MapCenter, MapRadiusPx, MaxAU, TiltCos, TiltSin, OrbAU);
+                if (s > 0 && (s % 2 == 1) && MapClipRect.IsInside(PrevArc) && MapClipRect.IsInside(CurArc))
+                {
+                    SpacewarTacticalDraw::DrawLineSeg(
+                        Canvas, PrevArc, CurArc,
+                        bIsSelected ? 1.5f : 1.1f,
+                        bIsSelected ? SpacewarTacticalDraw::kAmber : SpacewarTacticalDraw::kCyanLaser);
+                }
+                PrevArc = CurArc;
+            }
+
+            if (MapClipRect.IsInside(AnchorPt))
+            {
+                if (MapClipRect.IsInside(AnchorFootprint) && FVector2D::DistSquared(AnchorFootprint, AnchorPt) > 4.0)
+                {
+                    SpacewarTacticalDraw::DrawLineSeg(Canvas, AnchorFootprint, AnchorPt, 1.0f, FLinearColor(0.45f, 0.94f, 1.0f, 0.32f));
+                }
+
+                // Anti-solar dual ion/dust tail fanning radially away from MapCenter
+                FVector2D AntiSolar = AnchorPt - MapCenter;
+                if (AntiSolar.SizeSquared() < 1.0)
+                {
+                    AntiSolar = FVector2D(1.0, -0.4);
+                }
+                AntiSolar.Normalize();
+                const FVector2D Perp(-AntiSolar.Y, AntiSolar.X);
+                SpacewarTacticalDraw::DrawLineSeg(Canvas, AnchorPt, AnchorPt + AntiSolar * 18.0 + Perp * 3.5, 1.4f, SpacewarTacticalDraw::kCyanLaser);
+                SpacewarTacticalDraw::DrawLineSeg(Canvas, AnchorPt, AnchorPt + AntiSolar * 15.0 - Perp * 3.5, 1.2f, SpacewarTacticalDraw::kTeal);
+                SpacewarTacticalDraw::DrawDiamond(Canvas, AnchorPt, 5.0f, 1.5f, SpacewarTacticalDraw::kChalk);
+
+                if (bIsSelected)
+                {
+                    SpacewarTacticalDraw::DrawCornerBrackets(Canvas, AnchorPt, 13.0f, 5.0f, 1.8f, SpacewarTacticalDraw::kAmber);
+                }
+                SpacewarTacticalDraw::DrawTextLabel(
+                    Canvas, EffectiveFont, PhName, AnchorPt + FVector2D(9.0, -8.0),
+                    bIsSelected ? SpacewarTacticalDraw::kAmber : SpacewarTacticalDraw::kCyanLaser, 0.80f);
+            }
+        }
+        else if (Ph.type == SpacewarCore::PhenomenonType::GravitationalAnomaly)
+        {
+            // Resonance Shear: concentric amber-violet shear distortion rings + warning diamond glyph
+            if (MapClipRect.IsInside(AnchorPt))
+            {
+                const float ShearPulse = 0.5f + 0.5f * FMath::Sin(WorldTimeSec * 4.5f);
+                SpacewarTacticalDraw::DrawCircleRing(Canvas, AnchorPt, 13.0f + ShearPulse * 3.0f, 16, 1.2f, SpacewarTacticalDraw::kShearViolet);
+                SpacewarTacticalDraw::DrawCircleRing(Canvas, AnchorPt, 8.5f, 14, 1.3f, SpacewarTacticalDraw::kAmber);
+                SpacewarTacticalDraw::DrawDiamond(Canvas, AnchorPt, 5.0f, 1.6f, SpacewarTacticalDraw::kShearViolet);
+                if (bIsSelected)
+                {
+                    SpacewarTacticalDraw::DrawCornerBrackets(Canvas, AnchorPt, 16.0f, 5.5f, 1.8f, SpacewarTacticalDraw::kAmber);
+                }
+                SpacewarTacticalDraw::DrawTextLabel(
+                    Canvas, EffectiveFont, PhName, AnchorPt + FVector2D(15.0, -7.0),
+                    bIsSelected ? SpacewarTacticalDraw::kAmber : SpacewarTacticalDraw::kShearViolet, 0.80f);
+            }
+        }
+        else
+        {
+            // NebulaPocket, AbandonedInfrastructure, SpaceDebris, RadiationBelt
+            if (MapClipRect.IsInside(AnchorPt))
+            {
+                const FLinearColor GlyphCol = (Ph.type == SpacewarCore::PhenomenonType::NebulaPocket)
+                    ? SpacewarTacticalDraw::kTeal
+                    : SpacewarTacticalDraw::kAmberDim;
+                if (Ph.type == SpacewarCore::PhenomenonType::NebulaPocket)
+                {
+                    SpacewarTacticalDraw::DrawCircleRing(Canvas, AnchorPt, 12.0f, 14, 1.1f, FLinearColor(0.23f, 0.82f, 0.77f, 0.45f));
+                }
+                SpacewarTacticalDraw::DrawDiamond(Canvas, AnchorPt, 5.5f, 1.4f, GlyphCol);
+                if (bIsSelected)
+                {
+                    SpacewarTacticalDraw::DrawCornerBrackets(Canvas, AnchorPt, 14.0f, 5.0f, 1.8f, SpacewarTacticalDraw::kAmber);
+                }
+                SpacewarTacticalDraw::DrawTextLabel(
+                    Canvas, EffectiveFont, PhName, AnchorPt + FVector2D(10.0, -7.0),
+                    bIsSelected ? SpacewarTacticalDraw::kAmber : GlyphCol, 0.78f);
+            }
         }
     }
 
@@ -1894,7 +2473,7 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
         }
     }
 
-    // Primary star at center (last waypoint entry)
+    // 8. Primary star at center (final waypoint entry)
     {
         const bool bPrimarySelected = (bHasSelectedWaypoint && WaypointCursor == ViewState.SelectedWaypointIndex);
         if (bPrimarySelected)
@@ -1910,7 +2489,7 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
         }
     }
 
-    // 8. MV Kestrel-7 Player Marker, Waypoint Route Vector & Hostile Raider Blip
+    // 9. MV Kestrel-7 Player Marker, Waypoint Route Vector & Hostile Raider Blip
     double ShipHelioAU = 0.0;
     double RaiderRangeMeters = -1.0;
     if (PlayerShip && PlayerShip->FlightComponent)
@@ -1979,10 +2558,8 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
         }
     }
 
-    // 9. Selected Body Telemetry Card (docked inside top-right of the 2.5D Star-System Map)
-    const double CardW = FMath::Clamp(FrameSize.X * 0.28, 250.0, 330.0);
-    const double CardH = 196.0;
-    const FVector2D CardPos(FrameRect.Max.X - CardW - 14.0, FrameRect.Min.Y + 42.0);
+    // 10. Selected Body Telemetry Card & Live Ship Orbital Telemetry Card (right sidebar inside 2.5D map frame)
+    const double CardH = 198.0;
     SpacewarTacticalDraw::DrawRectFilled(Canvas, CardPos, FVector2D(CardW, CardH), SpacewarTacticalDraw::kCardBg);
     SpacewarTacticalDraw::DrawBox(Canvas, CardPos, FVector2D(CardW, CardH), 1.3f, bHasSelectedWaypoint ? SpacewarTacticalDraw::kAmber : SpacewarTacticalDraw::kTealBorder);
 
@@ -2001,33 +2578,56 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
 
         SpacewarTacticalDraw::DrawTextLabel(
             Canvas, EffectiveFont,
-            FString::Printf(TEXT("ARCHETYPE: %s"), *Wpt.CategoryLabel),
+            FString::Printf(TEXT("CATEGORY: %s"), *Wpt.CategoryLabel),
             FVector2D(Cx, Cy), SpacewarTacticalDraw::kTeal, 0.82f);
         Cy += 17.0;
 
-        const FString MassStr = Wpt.MassUnit.Equals(TEXT("-"))
-            ? TEXT("MASS: N/A (STATION)")
-            : FString::Printf(TEXT("MASS: %.2f %s   |   ORBIT: %.2f AU"), Wpt.MassValue, *Wpt.MassUnit, Wpt.SemiMajorAxisAU);
-        SpacewarTacticalDraw::DrawTextLabel(
-            Canvas, EffectiveFont,
-            SpacewarTacticalDraw::TruncateWidth(Canvas, EffectiveFont, MassStr, CardTextW, 0.80f),
-            FVector2D(Cx, Cy), SpacewarTacticalDraw::kChalk, 0.80f);
-        Cy += 17.0;
+        if (Wpt.bIsPhenomenon)
+        {
+            SpacewarTacticalDraw::DrawTextLabel(
+                Canvas, EffectiveFont,
+                FString::Printf(TEXT("SPAN: %.2f - %.2f AU"), Wpt.InnerRadiusAU, Wpt.OuterRadiusAU),
+                FVector2D(Cx, Cy), SpacewarTacticalDraw::kChalk, 0.80f);
+            Cy += 17.0;
 
-        SpacewarTacticalDraw::DrawTextLabel(
-            Canvas, EffectiveFont,
-            FString::Printf(TEXT("TEMP: %.0f K"), Wpt.TemperatureK),
-            FVector2D(Cx, Cy), SpacewarTacticalDraw::kChalk, 0.80f);
-        Cy += 17.0;
+            SpacewarTacticalDraw::DrawTextLabel(
+                Canvas, EffectiveFont,
+                FString::Printf(TEXT("HAZARD: %.0f%%   |   SIGNATURE: %.0f%%"), Wpt.HazardRating * 100.0, Wpt.SensorSignature * 100.0),
+                FVector2D(Cx, Cy), SpacewarTacticalDraw::kAmberBright, 0.80f);
+            Cy += 17.0;
 
-        const FString AtmoStr = Wpt.bHasAtmosphere
-            ? FString::Printf(TEXT("ATMOSPHERE: %.2f atm"), Wpt.AtmosphereAtm)
-            : TEXT("ATMOSPHERE: NONE");
-        SpacewarTacticalDraw::DrawTextLabel(
-            Canvas, EffectiveFont,
-            FString::Printf(TEXT("%s   |   RINGS: %s"), *AtmoStr, Wpt.bHasRings ? TEXT("YES") : TEXT("NO")),
-            FVector2D(Cx, Cy), SpacewarTacticalDraw::kTeal, 0.80f);
-        Cy += 19.0;
+            SpacewarTacticalDraw::DrawTextLabel(
+                Canvas, EffectiveFont,
+                SpacewarTacticalDraw::TruncateWidth(Canvas, EffectiveFont, Wpt.TelemetrySummary, CardTextW, 0.78f),
+                FVector2D(Cx, Cy), SpacewarTacticalDraw::kTeal, 0.78f);
+            Cy += 19.0;
+        }
+        else
+        {
+            const FString MassStr = Wpt.MassUnit.Equals(TEXT("-"))
+                ? FString::Printf(TEXT("ORBIT: %.2f AU   |   STATION"), Wpt.SemiMajorAxisAU)
+                : FString::Printf(TEXT("MASS: %.2f %s   |   ORBIT: %.2f AU"), Wpt.MassValue, *Wpt.MassUnit, Wpt.SemiMajorAxisAU);
+            SpacewarTacticalDraw::DrawTextLabel(
+                Canvas, EffectiveFont,
+                SpacewarTacticalDraw::TruncateWidth(Canvas, EffectiveFont, MassStr, CardTextW, 0.80f),
+                FVector2D(Cx, Cy), SpacewarTacticalDraw::kChalk, 0.80f);
+            Cy += 17.0;
+
+            SpacewarTacticalDraw::DrawTextLabel(
+                Canvas, EffectiveFont,
+                FString::Printf(TEXT("TEMP: %.0f K"), Wpt.TemperatureK),
+                FVector2D(Cx, Cy), SpacewarTacticalDraw::kChalk, 0.80f);
+            Cy += 17.0;
+
+            const FString AtmoStr = Wpt.bHasAtmosphere
+                ? FString::Printf(TEXT("ATMOSPHERE: %.2f atm"), Wpt.AtmosphereAtm)
+                : TEXT("ATMOSPHERE: NONE");
+            SpacewarTacticalDraw::DrawTextLabel(
+                Canvas, EffectiveFont,
+                FString::Printf(TEXT("%s   |   RINGS: %s"), *AtmoStr, Wpt.bHasRings ? TEXT("YES") : TEXT("NO")),
+                FVector2D(Cx, Cy), SpacewarTacticalDraw::kTeal, 0.80f);
+            Cy += 19.0;
+        }
 
         SpacewarTacticalDraw::DrawLineSeg(Canvas, FVector2D(Cx, Cy), FVector2D(Cx + CardTextW, Cy), 1.0f, SpacewarTacticalDraw::kTealDim);
         Cy += 8.0;
@@ -2055,17 +2655,30 @@ void FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
         Cy += 22.0;
         SpacewarTacticalDraw::DrawTextLabel(Canvas, EffectiveFont, TEXT("No celestial waypoint locked."), FVector2D(Cx, Cy), SpacewarTacticalDraw::kMutedSlate, 0.82f);
         Cy += 18.0;
-        SpacewarTacticalDraw::DrawTextLabel(Canvas, EffectiveFont, TEXT("Press [ or ] to cycle bodies"), FVector2D(Cx, Cy), SpacewarTacticalDraw::kTeal, 0.82f);
-        Cy += 18.0;
-        SpacewarTacticalDraw::DrawTextLabel(Canvas, EffectiveFont, TEXT("and project a 3D HUD chevron."), FVector2D(Cx, Cy), SpacewarTacticalDraw::kTeal, 0.82f);
-        Cy += 24.0;
+        SpacewarTacticalDraw::DrawTextLabel(Canvas, EffectiveFont, TEXT("Press [ or ] to cycle planets,"), FVector2D(Cx, Cy), SpacewarTacticalDraw::kTeal, 0.81f);
+        Cy += 17.0;
+        SpacewarTacticalDraw::DrawTextLabel(Canvas, EffectiveFont, TEXT("Belt, Comet, Shear & Beacon."), FVector2D(Cx, Cy), SpacewarTacticalDraw::kTeal, 0.81f);
+        Cy += 23.0;
         SpacewarTacticalDraw::DrawTextLabel(
             Canvas, EffectiveFont,
-            FString::Printf(TEXT("CATALOGED BODIES: %d"), Waypoints.Num()),
+            FString::Printf(TEXT("CATALOGED SYSTEM TARGETS: %d"), Waypoints.Num()),
             FVector2D(Cx, Cy), SpacewarTacticalDraw::kChalk, 0.80f);
     }
 
-    // 10. Bottom Telemetry & Controls Strip
+    const FVector2D OrbCardPos(CardPos.X, CardPos.Y + CardH + 12.0);
+    const FVector2D OrbCardSize(CardW, 136.0);
+    if (OrbCardPos.Y + OrbCardSize.Y <= FrameRect.Max.Y - 34.0)
+    {
+        const FSpacewarOrbitalHudTelemetry LiveOrb =
+            SpacewarTacticalDraw::ResolveLiveOrbitalTelemetry(PlayerShip, UniverseSubsystem, nullptr);
+        if (LiveOrb.bValid)
+        {
+            SpacewarTacticalDraw::DrawOrbitalTelemetryBox(
+                Canvas, EffectiveFont, OrbCardPos, OrbCardSize, LiveOrb, SpacewarTacticalDraw::kCardBg);
+        }
+    }
+
+    // 11. Bottom Telemetry & Controls Strip
     FString DistStrip = FString::Printf(TEXT("HELIO: %.2f AU"), ShipHelioAU);
     if (DistShipToBeaconMeters >= 0.0)
     {

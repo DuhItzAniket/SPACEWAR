@@ -1603,12 +1603,17 @@ void ASpacewarInteriorActor::UpdateCockpitMFDs(const FSpacewarCockpitMfdTelemetr
     const FString TargetLine = (Telemetry.TargetCallsign.IsEmpty() || Telemetry.TargetCallsign == TEXT("NONE"))
         ? TEXT("TGT: CLEAR")
         : FString::Printf(TEXT("TGT: %s (%.0fm)"), *Telemetry.TargetCallsign, Telemetry.TargetRangeMeters);
+    const FString OrbitLine = Telemetry.bOrbitalValid
+        ? (Telemetry.bBoundOrbit
+            ? FString::Printf(TEXT("APO %.2f | PER %.2f AU | e=%.2f"), Telemetry.ApoapsisAU, Telemetry.PeriapsisAU, Telemetry.Eccentricity)
+            : FString::Printf(TEXT("ESCAPE | PER %.2f AU | e=%.2f"), Telemetry.PeriapsisAU, Telemetry.Eccentricity))
+        : FString::Printf(TEXT("OBJ: %s"), *Telemetry.ActiveObjectiveTitle);
     const FString RightText = FString::Printf(
-        TEXT("NAV // %s\n%s\nWPN: %s\nOBJ: %s"),
+        TEXT("NAV // %s\n%s\nWPN: %s\n%s"),
         *Telemetry.SystemName.ToUpper(),
         *TargetLine,
         *Telemetry.ActiveWeaponName.ToUpper(),
-        *Telemetry.ActiveObjectiveTitle);
+        *OrbitLine);
 
     if (CockpitMfdLeftText)
     {
@@ -1653,6 +1658,21 @@ void ASpacewarInteriorActor::RefreshCockpitMFDsFromAttachedShip()
             Telemetry.SpeedMps = Ship->FlightComponent->GetCurrentSpeedMps();
             Telemetry.bFlightAssistEnabled = Ship->FlightComponent->IsFlightAssistEnabled();
             Telemetry.PropellantKg = Ship->FlightComponent->GetRemainingPropellantKg();
+
+            const USpacewarUniverseSubsystem* Univ = nullptr;
+            if (UGameInstance* GI = Ship->GetGameInstance())
+            {
+                Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>();
+            }
+            const SpacewarCore::OrbitalTelemetry Orb = Ship->FlightComponent->ComputeCurrentOrbitalTelemetry(Univ);
+            if (Orb.valid)
+            {
+                Telemetry.bOrbitalValid = true;
+                Telemetry.bBoundOrbit = Orb.boundOrbit;
+                Telemetry.ApoapsisAU = SpacewarCore::MetersToAU(Orb.apoapsisMeters);
+                Telemetry.PeriapsisAU = SpacewarCore::MetersToAU(Orb.periapsisMeters);
+                Telemetry.Eccentricity = Orb.eccentricity;
+            }
         }
 
         if (Ship->ShipSystemsComponent)

@@ -6,10 +6,10 @@
 
 | Metric | Ubuntu 24.04 GCC 13.3 (`Release`) | Ubuntu 24.04 Clang 18.1 (`Release`) | Windows 11 MSVC 14.44 (`Release`, i7-14650HX) |
 | --- | --- | --- | --- |
-| 1,000 star systems (5,399 planets) | **10.086 ms** (`10.086 µs/system`) | **10.928 ms** (`10.928 µs/system`) | **23.987 ms** (`23.987 µs/system`) |
+| 1,000 star systems (5,399 planets) | **10.086 ms** (`10.086 µs/system`) | **10.928 ms** (`10.928 µs/system`) | **18.218 ms** (`18.218 µs/system`) |
 | 124 loaded sector summaries (RAM estimate) | **112,144 bytes** (~109.5 KiB) | **112,144 bytes** (~109.5 KiB) | **112,144 bytes** (~109.5 KiB) |
-| Full CTest suite (10 suites) | **0.04 s** | **0.04 s** | **0.26 s** |
-| Vertical-slice full loop (`--vertical-slice`) | Verified | Verified | **0.332 ms** (`1,209 B` archive) |
+| Full CTest suite (10 suites) | **0.04 s** | **0.04 s** | **0.25 s** |
+| Vertical-slice full loop (`--vertical-slice`) | Verified | Verified | **0.288 ms** (`1,209 B` archive) |
 
 ## 2. Measured UE 5.9.0 DX12 SM6 GPU Scalability Baseline (RTX 4050 Laptop GPU)
 
@@ -33,4 +33,4 @@ Players can cycle **Low / Medium / High / Ultra** live at runtime from the **`Es
 - Keep `ASpacewarStarSystemActor` and `USpacewarStarfieldComponent` non-ticking (`bCanEverTick = false`).
 - Keep worker-thread generation pure C++ (`SpacewarCore`); never mutate `UObject` off the game thread.
 - Use `AsyncSaveGameToSlot` (`USpacewarSaveGame`) for disk writes to eliminate frame hitches.
-- Keep `Content/Spacewar/` Git LFS binary footprint lean (`308,299 B` across 14 assets in `v0.7.0-alpha`); archive large profiles, captures, and compiled shader artifacts to Google Drive.
+- Keep `Content/Spacewar/` Git LFS binary footprint lean (`324,620 B` across 19 assets in `v0.8.0-alpha`); archive large profiles, captures, and compiled shader artifacts to Google Drive.

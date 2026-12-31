@@ -84,6 +84,21 @@ struct SPACEWAR_API FSpacewarCockpitMfdTelemetry
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
     FString ActiveObjectiveTitle = TEXT("Survey Dorvi-293");
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    bool bOrbitalValid = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    bool bBoundOrbit = false;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    double ApoapsisAU = 0.0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    double PeriapsisAU = 0.0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Cockpit")
+    double Eccentricity = 0.0;
 };
 
 USTRUCT(BlueprintType)

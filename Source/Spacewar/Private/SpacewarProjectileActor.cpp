@@ -514,6 +514,13 @@ bool ASpacewarProjectileActor::StepSimulation(float DeltaTime)
     return true;
 }
 
+void ASpacewarProjectileActor::ApplyOriginShiftCm(const FVector& ShiftCm)
+{
+    const FVector NewLocCm = GetActorLocation() + ShiftCm;
+    SetActorLocation(NewLocCm, false, nullptr, ETeleportType::TeleportPhysics);
+    ProjectileData.position = {{NewLocCm.X / 100.0, NewLocCm.Y / 100.0, NewLocCm.Z / 100.0}};
+}
+
 ESpacewarWeaponType ASpacewarProjectileActor::GetWeaponType() const
 {
     switch (ProjectileData.weaponType)
