@@ -1,6 +1,6 @@
 # Exploration & Discovery System Specification
 
-**Status:** Data Model Implemented (`DiscoveryState` in `Persistence.h`) | Gameplay Scanner Planned (Phase 6)
+**Status:** Core Simulation Implemented (`ExplorationNarrative.h/.cpp` + `USpacewarExplorationComponent`) | UE 5.9 UI Planned (Phase 6)
 
 ## Discovery Lifecycle
 Every astronomical entity carries a stable `EntityUID` mapped to one of five states in `SaveArchive::discoveries`:

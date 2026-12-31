@@ -1,6 +1,6 @@
 # Combat System Specification
 
-**Status:** Planned (Phase 4 — Integrates Directly with `FlightSimulation` & `ShipSystemsManager`)
+**Status:** Core Simulation Implemented (`CombatSystem.h/.cpp` + `USpacewarCombatComponent`) | UE 5.9 VFX/HUD Planned (Phase 4)
 
 ## Design Identity
 Combat preserves the 1962 *Spacewar!* legacy of gravity-well positioning, thruster inertia, and resource discipline while extending it into modern 3D component-damage warfare.

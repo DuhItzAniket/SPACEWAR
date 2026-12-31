@@ -8,8 +8,8 @@ on:
     branches: [ main ]
 
 jobs:
-  build-and-verify:
-    name: Build & Test (${{ matrix.compiler }})
+  build-and-verify-linux:
+    name: Build & Test (Linux ${{ matrix.compiler }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -39,24 +39,95 @@ jobs:
       - name: Build
         run: cmake --build build-${{ matrix.compiler }} --parallel
 
-      - name: Run unit and integration tests
+      - name: Run unit and integration tests (10 suites)
         run: ctest --test-dir build-${{ matrix.compiler }} --output-on-failure
 
-      - name: Verify deterministic simulation CLI
+      - name: Verify deterministic simulation CLI & vertical slice
         run: |
           ./build-${{ matrix.compiler }}/spacewar_sim_cli --verify --benchmark 1000 \
             | tee digest-${{ matrix.compiler }}.txt
-          grep -E '^SYSTEM_DIGEST=0x[0-9a-f]{16}$' digest-${{ matrix.compiler }}.txt > only-digest-${{ matrix.compiler }}.txt
+          ./build-${{ matrix.compiler }}/spacewar_sim_cli --vertical-slice \
+            | tee -a digest-${{ matrix.compiler }}.txt
+          grep -E '^SYSTEM_DIGEST=0x[0-9a-f]{16}$' digest-${{ matrix.compiler }}.txt > system-digest-${{ matrix.compiler }}.txt
+          grep -oE 'structuralXor=0x[0-9a-f]{16}' digest-${{ matrix.compiler }}.txt > structural-xor-${{ matrix.compiler }}.txt
+          grep -oE 'rollingXor=0x[0-9a-f]{16}' digest-${{ matrix.compiler }}.txt > rolling-xor-${{ matrix.compiler }}.txt
+          grep -oE 'totalPlanets=[0-9]+|sectorsLoaded=[0-9]+' digest-${{ matrix.compiler }}.txt | tr '\n' ' ' > counts-${{ matrix.compiler }}.txt
 
-      - name: Upload determinism digest artifact
+      - name: Upload determinism digest artifacts
         uses: actions/upload-artifact@v4
         with:
           name: digest-${{ matrix.compiler }}
-          path: only-digest-${{ matrix.compiler }}.txt
+          path: |
+            system-digest-${{ matrix.compiler }}.txt
+            structural-xor-${{ matrix.compiler }}.txt
+            rolling-xor-${{ matrix.compiler }}.txt
+            counts-${{ matrix.compiler }}.txt
+
+  build-and-verify-windows:
+    name: Build, Test & DXC SM6 Check (Windows MSVC)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC x64 Developer Prompt
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure CMake (Release, /W4 /WX /fp:precise)
+        run: cmake -S . -B build-msvc -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build-msvc --parallel
+
+      - name: Run unit and integration tests (10 suites)
+        run: ctest --test-dir build-msvc --output-on-failure
+
+      - name: Verify deterministic simulation CLI & vertical slice
+        shell: pwsh
+        run: |
+          .\build-msvc\spacewar_sim_cli.exe --verify --benchmark 1000 | Tee-Object -FilePath digest-msvc.txt
+          .\build-msvc\spacewar_sim_cli.exe --vertical-slice --export-report build-msvc\vertical_slice_report.json | Tee-Object -FilePath digest-msvc.txt -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $raw = Get-Content digest-msvc.txt -Raw
+          ([regex]::Match($raw, 'SYSTEM_DIGEST=0x[0-9a-f]{16}')).Value | Set-Content -NoNewline system-digest-msvc.txt
+          ([regex]::Match($raw, 'structuralXor=0x[0-9a-f]{16}')).Value | Set-Content -NoNewline structural-xor-msvc.txt
+          ([regex]::Match($raw, 'rollingXor=0x[0-9a-f]{16}')).Value | Set-Content -NoNewline rolling-xor-msvc.txt
+          $tp = ([regex]::Match($raw, 'totalPlanets=[0-9]+')).Value
+          $sl = ([regex]::Match($raw, 'sectorsLoaded=[0-9]+')).Value
+          "$tp $sl " | Set-Content -NoNewline counts-msvc.txt
+
+      - name: Compile all 4 HLSL shaders with DXC (SM 6.0, -WX)
+        shell: pwsh
+        run: |
+          $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter "dxc.exe" -ErrorAction SilentlyContinue |
+                 Where-Object { $_.FullName -like "*\x64\dxc.exe" } |
+                 Sort-Object FullName -Descending |
+                 Select-Object -First 1
+          if (-not $dxc) {
+            Write-Error "dxc.exe not found in Windows SDK!"
+            exit 1
+          }
+          Write-Host "Using DXC: $($dxc.FullName)"
+          & $dxc.FullName -T ps_6_0 -E MainPS -I Shaders/Private -WX -Fo build-msvc/ShaderCompileHarness.dxil Tests/ShaderCompileHarness.hlsl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "DXIL bytes: $((Get-Item build-msvc/ShaderCompileHarness.dxil).Length)"
+
+      - name: Upload MSVC digest artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-msvc
+          path: |
+            system-digest-msvc.txt
+            structural-xor-msvc.txt
+            rolling-xor-msvc.txt
+            counts-msvc.txt
+            build-msvc/vertical_slice_report.json
 
   cross-compiler-determinism:
-    name: Verify GCC == Clang Determinism
-    needs: build-and-verify
+    name: Verify 3-Way Determinism (GCC == Clang == MSVC)
+    needs: [build-and-verify-linux, build-and-verify-windows]
     runs-on: ubuntu-24.04
     steps:
       - name: Download GCC digest
@@ -71,9 +142,36 @@ jobs:
           name: digest-clang
           path: clang
 
-      - name: Compare 64-bit determinism digests
+      - name: Download MSVC digest
+        uses: actions/download-artifact@v4
+        with:
+          name: digest-msvc
+          path: msvc
+
+      - name: Compare 3-way determinism & glibc raw-bit equality
         run: |
-          echo "GCC:   $(cat gcc/only-digest-gcc.txt)"
-          echo "Clang: $(cat clang/only-digest-clang.txt)"
-          diff -u gcc/only-digest-gcc.txt clang/only-digest-clang.txt
-          echo "Cross-compiler determinism verified."
+          echo "=== Dorvi-293 SYSTEM_DIGEST (3-Way) ==="
+          echo "GCC:   $(cat gcc/system-digest-gcc.txt)"
+          echo "Clang: $(cat clang/system-digest-clang.txt)"
+          echo "MSVC:  $(cat msvc/system-digest-msvc.txt)"
+          diff -u <(tr -d '\r\n' < gcc/system-digest-gcc.txt) <(tr -d '\r\n' < clang/system-digest-clang.txt)
+          diff -u <(tr -d '\r\n' < gcc/system-digest-gcc.txt) <(tr -d '\r\n' < msvc/system-digest-msvc.txt)
+
+          echo "=== 1,000-System structuralXor (3-Way Quantized) ==="
+          echo "GCC:   $(cat gcc/structural-xor-gcc.txt)"
+          echo "Clang: $(cat clang/structural-xor-clang.txt)"
+          echo "MSVC:  $(cat msvc/structural-xor-msvc.txt)"
+          diff -u <(tr -d '\r\n' < gcc/structural-xor-gcc.txt) <(tr -d '\r\n' < clang/structural-xor-clang.txt)
+          diff -u <(tr -d '\r\n' < gcc/structural-xor-gcc.txt) <(tr -d '\r\n' < msvc/structural-xor-msvc.txt)
+
+          echo "=== 1,000-System Structural Counts (3-Way) ==="
+          diff -u <(tr -d '\r\n' < gcc/counts-gcc.txt) <(tr -d '\r\n' < clang/counts-clang.txt)
+          diff -u <(tr -d '\r\n' < gcc/counts-gcc.txt) <(tr -d '\r\n' < msvc/counts-msvc.txt)
+
+          echo "=== 1,000-System Raw IEEE-754 rollingXor (GCC == Clang on glibc) ==="
+          echo "GCC:   $(cat gcc/rolling-xor-gcc.txt)"
+          echo "Clang: $(cat clang/rolling-xor-clang.txt)"
+          echo "MSVC (UCRT baseline logged for transparency): $(cat msvc/rolling-xor-msvc.txt)"
+          diff -u <(tr -d '\r\n' < gcc/rolling-xor-gcc.txt) <(tr -d '\r\n' < clang/rolling-xor-clang.txt)
+
+          echo "3-way structural + Dorvi-293 determinism and 2-way glibc raw-bit determinism verified."

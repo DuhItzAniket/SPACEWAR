@@ -1,6 +1,6 @@
 # Physical Ship Interior Specification
 
-**Status:** Planned (Phase 2 — Compartment IDs & Component Mappings Defined in `ShipSystems.h`)
+**Status:** Core Simulation Implemented (`InteriorSystem.h/.cpp` + `USpacewarInteriorComponent`) | UE 5.9 3D Geometry Planned (Phase 2)
 
 ## MV *Kestrel-7* Layout (Compact 4-Compartment Survey Cutter)
 1. **Flight Deck / Cockpit (`CompartmentId::Cockpit`)** — Angular structural canopy, amber/phosphor-teal vector cartography glass displays, pilot yoke/throttles, `Cartographic Lidar`, `Orbital Defense Turret` console.

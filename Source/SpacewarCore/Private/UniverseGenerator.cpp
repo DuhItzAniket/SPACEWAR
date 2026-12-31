@@ -913,6 +913,135 @@ uint64_t StarSystemGenerator::ComputeSystemDigest(const StarSystemData& sys)
     return d.Digest();
 }
 
+namespace
+{
+
+void UpdateQuantizedDouble(Fnv1a64& d, double v)
+{
+    if (!std::isfinite(v))
+    {
+        d.UpdateUInt64(0xFFFFFFFFFFFFFFFFULL);
+        return;
+    }
+    if (std::fabs(v) < 1e-12)
+    {
+        d.UpdateInt32(0);
+        d.UpdateUInt64(0);
+        return;
+    }
+    if (std::fabs(v) <= 1.0e9)
+    {
+        const double scaled = Clamp(v * 1.0e6, -9.0e15, 9.0e15);
+        d.UpdateInt32(1);
+        d.UpdateUInt64(static_cast<uint64_t>(std::llround(scaled)));
+        return;
+    }
+    int exp2 = 0;
+    const double mant = std::frexp(v, &exp2);
+    d.UpdateInt32(static_cast<int32_t>(exp2));
+    d.UpdateUInt64(static_cast<uint64_t>(std::llround(mant * 1.0e6)));
+}
+
+void UpdateQuantizedOrbital(Fnv1a64& d, const OrbitalElements& o)
+{
+    UpdateQuantizedDouble(d, o.semiMajorAxisAU);
+    UpdateQuantizedDouble(d, o.eccentricity);
+    UpdateQuantizedDouble(d, o.inclinationDeg);
+    UpdateQuantizedDouble(d, o.orbitalPeriodDays);
+    UpdateQuantizedDouble(d, o.initialPhaseRad);
+    UpdateQuantizedDouble(d, o.argumentOfPeriapsisRad);
+}
+
+void UpdateQuantizedColor(Fnv1a64& d, const ColorRGB& c)
+{
+    UpdateQuantizedDouble(d, c.r);
+    UpdateQuantizedDouble(d, c.g);
+    UpdateQuantizedDouble(d, c.b);
+}
+
+} // namespace
+
+uint64_t StarSystemGenerator::ComputeCanonicalStructuralDigest(const StarSystemData& sys)
+{
+    Fnv1a64 d;
+    d.UpdateUInt64(sys.universeSeed.value);
+    d.UpdateUInt64(sys.galaxyId.value);
+    d.UpdateUInt64(sys.sectorId.value);
+    d.UpdateUInt64(sys.systemId.value);
+    d.UpdateUInt32(sys.generationVersion);
+    d.UpdateString(sys.name);
+    UpdateQuantizedDouble(d, sys.galaxyPosition.value.x);
+    UpdateQuantizedDouble(d, sys.galaxyPosition.value.y);
+    UpdateQuantizedDouble(d, sys.galaxyPosition.value.z);
+    UpdateQuantizedDouble(d, sys.habitableZoneInnerAU);
+    UpdateQuantizedDouble(d, sys.habitableZoneOuterAU);
+    UpdateQuantizedDouble(d, sys.frostLineAU);
+    d.UpdateBool(sys.hasLatticeBeacon);
+    d.UpdateBool(sys.beaconActivated);
+
+    d.UpdateUInt64(static_cast<uint64_t>(sys.stars.size()));
+    for (const auto& s : sys.stars)
+    {
+        d.UpdateUInt64(s.id.value);
+        d.UpdateString(s.name);
+        d.UpdateUInt32(static_cast<uint32_t>(s.spectralClass));
+        UpdateQuantizedDouble(d, s.massSolar);
+        UpdateQuantizedDouble(d, s.radiusSolar);
+        UpdateQuantizedDouble(d, s.temperatureK);
+        UpdateQuantizedDouble(d, s.luminositySolar);
+        UpdateQuantizedDouble(d, s.ageGyr);
+        UpdateQuantizedColor(d, s.colorRGB);
+        UpdateQuantizedDouble(d, s.localPositionMeters.x);
+        UpdateQuantizedDouble(d, s.localPositionMeters.y);
+        UpdateQuantizedDouble(d, s.localPositionMeters.z);
+        UpdateQuantizedDouble(d, s.muM3PerS2);
+    }
+
+    d.UpdateUInt64(static_cast<uint64_t>(sys.planets.size()));
+    for (const auto& p : sys.planets)
+    {
+        d.UpdateUInt64(p.id.value);
+        d.UpdateString(p.name);
+        d.UpdateUInt32(static_cast<uint32_t>(p.archetype));
+        UpdateQuantizedOrbital(d, p.orbit);
+        UpdateQuantizedDouble(d, p.massEarth);
+        UpdateQuantizedDouble(d, p.radiusKm);
+        UpdateQuantizedDouble(d, p.surfaceGravityMps2);
+        UpdateQuantizedDouble(d, p.equilibriumTempK);
+        d.UpdateBool(p.atmosphere.hasAtmosphere);
+        UpdateQuantizedDouble(d, p.atmosphere.surfacePressureAtm);
+        d.UpdateBool(p.rings.hasRings);
+        UpdateQuantizedDouble(d, p.rings.outerRadiusKm);
+        d.UpdateBool(p.destroyed);
+        d.UpdateBool(p.scanned);
+        d.UpdateUInt64(static_cast<uint64_t>(p.moons.size()));
+        for (const auto& m : p.moons)
+        {
+            d.UpdateUInt64(m.id.value);
+            d.UpdateString(m.name);
+            UpdateQuantizedDouble(d, m.radiusKm);
+            UpdateQuantizedOrbital(d, m.orbit);
+            d.UpdateBool(m.destroyed);
+        }
+    }
+
+    d.UpdateUInt64(static_cast<uint64_t>(sys.phenomena.size()));
+    for (const auto& ph : sys.phenomena)
+    {
+        d.UpdateUInt64(ph.id.value);
+        d.UpdateUInt32(static_cast<uint32_t>(ph.type));
+        d.UpdateString(ph.name);
+        UpdateQuantizedDouble(d, ph.innerRadiusAU);
+        UpdateQuantizedDouble(d, ph.outerRadiusAU);
+        UpdateQuantizedDouble(d, ph.hazardRating);
+        d.UpdateUInt32(ph.instanceCountHint);
+        d.UpdateBool(ph.clearedOrDepleted);
+        d.UpdateBool(ph.activated);
+    }
+
+    return d.Digest();
+}
+
 SystemCoordMeters StarSystemGenerator::EvaluatePlanetPositionMeters(const PlanetData& planet, double timeSec)
 {
     const double periodSec = std::max(1.0, planet.orbit.orbitalPeriodDays * 86400.0);

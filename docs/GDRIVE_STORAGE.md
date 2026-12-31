@@ -10,8 +10,8 @@ GitHub holds source code, HLSL shaders, UE configs, documentation, CI workflows,
 | `SPACEWAR/02_Architecture_And_Docs/` | `1ayG5Kq_avVPMeb6GeNYWX1RReRpXGXvl` | Archived design/architecture snapshots |
 | `SPACEWAR/03_Procedural_Data_Snapshots/` | `17EpK7i2caLJqXMTZnwIVZpLMoZmFATcC` | Exported JSON star-system snapshots (`spacewar_debug_system.json`) |
 | `SPACEWAR/04_Engine_Assets_And_Builds/` | `1GOYPE0YMN9p5N-RbLNizQeTwxi3blKYr` | Future UE 5.9 `.uasset` packs, cooked Win64 builds |
-| `SPACEWAR/05_Audio_And_Shaders/` | `1-5TPT9YV3stnCgybOZ1yvt7RKWpvv7Kf` | Future MetaSounds stems, raw WAVs, LUT textures |
-| `SPACEWAR/06_Test_Reports_And_Profiles/` | `1OuV9cmLgwbsnNekvyshGSi5ZqrUxequb` | Test reports, CPU/GPU profile traces, determinism logs |
+| `SPACEWAR/05_Audio_And_Shaders/` | `1-5TPT9YV3stnCgybOZ1yvt7RKWpvv7Kf` | Compiled DXIL shader harness (`ShaderCompileHarness.dxil`), future MetaSounds stems, raw WAVs, LUT textures |
+| `SPACEWAR/06_Test_Reports_And_Profiles/` | `1OuV9cmLgwbsnNekvyshGSi5ZqrUxequb` | Vertical-slice reports (`vertical_slice_report.json`), CPU/GPU profile traces, determinism logs |
 
 ## Sync Tool (`Tools/drive_sync.py`)
 ```bash

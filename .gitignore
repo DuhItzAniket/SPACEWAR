@@ -46,6 +46,7 @@ Testing/
 *.dll
 *.exe
 *.dylib
+*.dxil
 .DS_Store
 Thumbs.db
 

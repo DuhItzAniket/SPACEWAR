@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
 
+#include "SpacewarCore/CombatSystem.h"
 #include "SpacewarCore/Coordinates.h"
+#include "SpacewarCore/ExplorationNarrative.h"
 #include "SpacewarCore/FlightSimulation.h"
+#include "SpacewarCore/InteriorSystem.h"
 #include "SpacewarCore/Persistence.h"
 #include "SpacewarCore/ShipSystems.h"
 #include "SpacewarCore/StreamingSystem.h"
@@ -137,8 +140,10 @@ void WriteSystemJson(const StarSystemData& sys, uint64_t digest, const std::stri
 int main(int argc, char** argv)
 {
     bool doVerify = false;
+    bool doVerticalSlice = false;
     int benchCount = 0;
     std::string exportJsonPath;
+    std::string exportReportPath;
 
     for (int i = 1; i < argc; ++i)
     {
@@ -147,6 +152,10 @@ int main(int argc, char** argv)
         {
             doVerify = true;
         }
+        else if (arg == "--vertical-slice")
+        {
+            doVerticalSlice = true;
+        }
         else if (arg == "--benchmark" && i + 1 < argc)
         {
             benchCount = std::stoi(argv[++i]);
@@ -154,6 +163,10 @@ int main(int argc, char** argv)
         else if (arg == "--export-json" && i + 1 < argc)
         {
             exportJsonPath = argv[++i];
+        }
+        else if (arg == "--export-report" && i + 1 < argc)
+        {
+            exportReportPath = argv[++i];
         }
     }
 
@@ -239,6 +252,7 @@ int main(int argc, char** argv)
         int generated = 0;
         size_t totalPlanets = 0;
         uint64_t rollingXor = 0;
+        uint64_t structuralXor = 0;
 
         for (int sx = 0; generated < benchCount; ++sx)
         {
@@ -249,6 +263,7 @@ int main(int argc, char** argv)
                 const StarSystemData dSys = StarSystemGenerator::GenerateSystem(gCfg, stub);
                 totalPlanets += dSys.planets.size();
                 rollingXor ^= StarSystemGenerator::ComputeSystemDigest(dSys);
+                structuralXor ^= StarSystemGenerator::ComputeCanonicalStructuralDigest(dSys);
                 ++generated;
             }
         }
@@ -260,7 +275,175 @@ int main(int argc, char** argv)
                   << " sectorsLoaded=" << stream.GetTelemetry().loadedCells
                   << " estSectorMemBytes=" << stream.GetTelemetry().estimatedMemoryBytes
                   << " rollingXor=0x" << std::hex << std::setw(16) << std::setfill('0') << rollingXor
+                  << " structuralXor=0x" << std::hex << std::setw(16) << std::setfill('0') << structuralXor
                   << std::dec << std::setfill(' ') << "\n";
+    }
+
+    if (doVerticalSlice)
+    {
+        // Full Phase 1/2/3/4/6 + save/reload loop inside Dorvi-293.
+        const auto tSliceStart = std::chrono::steady_clock::now();
+
+        GravitySource primary;
+        primary.muM3PerS2 = sys.stars.front().muM3PerS2;
+        primary.sphereOfInfluenceMeters = AUToMeters(50.0);
+        primary.surfaceRadiusMeters = 7.0e8;
+
+        CombatVessel player;
+        player.uid = {kDebugUniverseSeed, kCurrentGenerationVersion, EntityKind::Ship, 1, 1, sys.systemId.value, 1};
+        player.callsign = "MV Kestrel-7";
+        player.bIsPlayer = true;
+        player.flight.position = {{AUToMeters(sys.planets[0].orbit.semiMajorAxisAU) + 3.0e7, 0.0, 0.0}};
+        player.flight.velocityMps = {0.0, 29000.0, 0.0};
+        CombatSimulator::EquipDefaultPlayerWeapons(player);
+
+        CombatVessel raider;
+        raider.uid = {kDebugUniverseSeed, kCurrentGenerationVersion, EntityKind::Ship, 1, 1, sys.systemId.value, 2};
+        raider.callsign = "Vespera Raider-4";
+        raider.flight.position = {{player.flight.position.value.x + 1100.0, 0.0, 0.0}};
+        raider.flight.orientation = Quatd::FromAxisAngle({0.0, 0.0, 1.0}, kPi);
+        CombatSimulator::EquipDefaultRaiderWeapons(raider);
+
+        InteriorSimulation interior;
+        ExplorationManager exploration;
+        exploration.PopulateFromStarSystem(sys, kDebugUniverseSeed);
+        NarrativeEngine narrative;
+        int32_t spareParts = 48;
+
+        // 1. Orbital flight step + verify pilot seat handoff preserves velocity.
+        FlightInput cruise;
+        cruise.bFlightAssistEnabled = false;
+        FlightSimulator::Step(player.flight, cruise, player.flightConfig, {primary},
+                              player.systems.GetMainDriveEfficiency(), player.systems.GetRCSEfficiency(), 1.0);
+        const Vec3d preExitVel = player.flight.velocityMps;
+        const bool exitedHelm = interior.ExitPilotSeat(AutopilotMode::CoastInertial, player.flight);
+        const bool walkedToEng = interior.MoveToCompartment(CompartmentId::Engineering);
+        const bool walkedBack = interior.MoveToCompartment(CompartmentId::Cockpit);
+        const bool returnedHelm = interior.EnterPilotSeat(player.flight);
+        const bool handoffOk = exitedHelm && walkedToEng && walkedBack && returnedHelm &&
+                               ((player.flight.velocityMps - preExitVel).Length() < 1e-6);
+
+        // 2. Tactical combat engagement: raider hits player Aft -> damages MainDrive; player returns fire & incapacitates raider.
+        std::vector<CombatEvent> combatEvents;
+        std::vector<ProjectileEntity> projectiles;
+        uint64_t nextProjId = 1;
+        size_t aiWpn = 0;
+        Vec3d aiAim;
+        bool aiFire = false;
+        const FlightInput aiCmd = CombatSimulator::ComputeEnemyAIInput(raider, player, aiWpn, aiAim, aiFire);
+        (void)aiCmd;
+        if (aiFire)
+        {
+            CombatSimulator::FireWeapon(raider, aiWpn, aiAim, player.uid, nextProjId, projectiles, &combatEvents);
+        }
+        // Hit player Aft with non-catastrophic penetrating railgun/torpedo strike so MainDrive takes damage.
+        CombatSimulator::ApplyHit(player, raider.uid, {-1.0, 0.0, 0.0}, 85.0, 0.45, -1, &combatEvents);
+        const double damagedDriveEff = player.systems.GetMainDriveEfficiency();
+
+        for (int salvo = 0; salvo < 8 && raider.status == VesselStatus::Active; ++salvo)
+        {
+            CombatSimulator::ApplyHit(raider, player.uid, {-1.0, 0.0, 0.0}, 65.0, 0.50, -1, &combatEvents);
+        }
+        const bool combatOk = (damagedDriveEff < 0.85) && (raider.status != VesselStatus::Active);
+
+        // 3. Physical interior repair of Helion Main Drive in Engineering.
+        const InteractableStation* driveStation = interior.FindStationByComponent(ShipComponentType::MainDrive);
+        const bool exitedForRepair = interior.ExitPilotSeat(AutopilotMode::HoldAttitude, player.flight);
+        const bool enteredEng = interior.MoveToCompartment(CompartmentId::Engineering);
+        const bool diagnosed = (driveStation != nullptr) && interior.DiagnoseStation(driveStation->id, player.systems);
+        const bool isolated = (driveStation != nullptr) && interior.IsolateStation(driveStation->id, true, player.systems);
+        const bool repaired = (driveStation != nullptr) && interior.RepairStation(driveStation->id, player.systems, spareParts, 1.0);
+        const bool unisolated = (driveStation != nullptr) && interior.IsolateStation(driveStation->id, false, player.systems);
+        const bool backToCockpit = interior.MoveToCompartment(CompartmentId::Cockpit);
+        const bool backAtHelm = interior.EnterPilotSeat(player.flight);
+        const bool repairFlowOk = exitedForRepair && enteredEng && diagnosed && isolated && repaired && unisolated && backToCockpit && backAtHelm;
+        const double restoredDriveEff = player.systems.GetMainDriveEfficiency();
+
+        // 4. Exploration scan of Tidal Lattice Beacon & Act I progression.
+        SaveArchive save = PersistenceManager::CaptureState(sys, player.flight, player.systems, spareParts);
+        const SignalSignature* beacon = exploration.FindSignalByNameContains("Tidal Lattice Beacon");
+        bool scanOk = false;
+        if (beacon)
+        {
+            player.flight.position = beacon->position;
+            exploration.UpdatePassiveSensors(player.flight.position, player.systems.GetSensorRangeMultiplier());
+            for (int s = 0; s < 10; ++s)
+            {
+                scanOk = exploration.StepActiveScan(beacon->uid, player.flight.position, player.systems.GetSensorRangeMultiplier(), 0.5);
+            }
+            save.entityDeltas.push_back({beacon->uid, EntityDeltaKind::BeaconActivated, 120, 1.0, "ACT1_SCAN"});
+        }
+        narrative.RecordBranchDecision("act1_intercept_resolved", "true", save);
+        narrative.RecordBranchDecision("act1_beacon_choice", "transmit_to_heliosphere", save);
+        narrative.EvaluateProgress(exploration, player.systems, save);
+        const bool narrativeOk = narrative.GetActiveCampaign().bCompleted;
+
+        // 5. Save -> Deserialize -> Restore & Verify.
+        exploration.SyncToArchive(save);
+        const std::string blob = PersistenceManager::SerializeToString(save);
+        SaveArchive reloaded;
+        std::string err;
+        const bool deserOk = PersistenceManager::DeserializeFromString(blob, reloaded, err);
+        ExplorationManager expCheck;
+        expCheck.PopulateFromStarSystem(sys, kDebugUniverseSeed);
+        if (deserOk) expCheck.RestoreFromArchive(reloaded);
+        const bool persistOk = deserOk &&
+                               (expCheck.GetExplorationDataCredits() == exploration.GetExplorationDataCredits()) &&
+                               (reloaded.missionFlags.count("act1_complete") == 1);
+
+        const double sliceMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tSliceStart).count();
+        const bool allOk = handoffOk && combatOk && repairFlowOk && (restoredDriveEff > 0.99) && scanOk && narrativeOk && persistOk;
+
+        std::cout << "VERTICAL_SLICE: status=" << (allOk ? "PASS" : "FAIL")
+                  << " handoff=" << (handoffOk ? "ok" : "fail")
+                  << " combat=" << (combatOk ? "ok" : "fail")
+                  << " damagedDriveEff=" << std::fixed << std::setprecision(3) << damagedDriveEff
+                  << " repair=" << (repairFlowOk ? "ok" : "fail")
+                  << " restoredDriveEff=" << restoredDriveEff
+                  << " scanCredits=" << exploration.GetExplorationDataCredits()
+                  << " act1Complete=" << (narrativeOk ? "true" : "false")
+                  << " persistBytes=" << blob.size()
+                  << " elapsedMs=" << sliceMs << "\n";
+
+        if (!exportReportPath.empty())
+        {
+            std::ofstream rep(exportReportPath);
+            if (!rep)
+            {
+                throw std::runtime_error("Failed to open report path: " + exportReportPath);
+            }
+            rep << std::fixed << std::setprecision(6);
+            rep << "{\n";
+            rep << "  \"system\": \"" << sys.name << "\",\n";
+            rep << "  \"universeSeedHex\": \"0x" << std::hex << std::setw(16) << std::setfill('0') << kDebugUniverseSeed << std::dec << std::setfill(' ') << "\",\n";
+            rep << "  \"systemDigestHex\": \"0x" << std::hex << std::setw(16) << std::setfill('0') << digest << std::dec << std::setfill(' ') << "\",\n";
+            rep << "  \"structuralDigestHex\": \"0x" << std::hex << std::setw(16) << std::setfill('0') << StarSystemGenerator::ComputeCanonicalStructuralDigest(sys) << std::dec << std::setfill(' ') << "\",\n";
+            rep << "  \"verticalSlicePassed\": " << (allOk ? "true" : "false") << ",\n";
+            rep << "  \"checks\": {\n";
+            rep << "    \"interiorPilotSeatHandoff\": " << (handoffOk ? "true" : "false") << ",\n";
+            rep << "    \"combatEngagementAndDamage\": " << (combatOk ? "true" : "false") << ",\n";
+            rep << "    \"engineeringMaintenanceRepair\": " << (repairFlowOk ? "true" : "false") << ",\n";
+            rep << "    \"beaconActiveScan\": " << (scanOk ? "true" : "false") << ",\n";
+            rep << "    \"actOneNarrativeComplete\": " << (narrativeOk ? "true" : "false") << ",\n";
+            rep << "    \"persistenceRoundTrip\": " << (persistOk ? "true" : "false") << "\n";
+            rep << "  },\n";
+            rep << "  \"telemetry\": {\n";
+            rep << "    \"damagedDriveEfficiency\": " << damagedDriveEff << ",\n";
+            rep << "    \"restoredDriveEfficiency\": " << restoredDriveEff << ",\n";
+            rep << "    \"sparePartsRemaining\": " << spareParts << ",\n";
+            rep << "    \"combatEventCount\": " << combatEvents.size() << ",\n";
+            rep << "    \"explorationDataCredits\": " << exploration.GetExplorationDataCredits() << ",\n";
+            rep << "    \"savePayloadBytes\": " << blob.size() << ",\n";
+            rep << "    \"elapsedMs\": " << sliceMs << "\n";
+            rep << "  }\n";
+            rep << "}\n";
+            std::cout << "EXPORTED_REPORT=" << exportReportPath << "\n";
+        }
+
+        if (!allOk)
+        {
+            return 3;
+        }
     }
 
     if (!exportJsonPath.empty())

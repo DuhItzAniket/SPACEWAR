@@ -44,8 +44,12 @@ public:
     // Canonical debug star system anchored to kDebugUniverseSeed.
     static StarSystemData GenerateDebugStarSystem();
 
-    // Canonical FNV-1a 64-bit checksum covering all deterministic system fields.
+    // Canonical FNV-1a 64-bit checksum covering all deterministic system fields (raw IEEE-754 bits).
     static uint64_t ComputeSystemDigest(const StarSystemData& system);
+
+    // Cross-OS canonical digest over IDs, names, counts, flags, and safely quantized physical values.
+    // Eliminates 1-ULP glibc vs UCRT libm transcendental noise while catching any structural/numerical drift.
+    static uint64_t ComputeCanonicalStructuralDigest(const StarSystemData& system);
 
     // Deterministic system-relative position of a planet along its Keplerian ellipse at timeSec.
     static SystemCoordMeters EvaluatePlanetPositionMeters(const PlanetData& planet, double timeSec);

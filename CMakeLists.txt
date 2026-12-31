@@ -13,6 +13,9 @@ add_library(SpacewarCore STATIC
     Source/SpacewarCore/Private/StreamingSystem.cpp
     Source/SpacewarCore/Private/FlightSimulation.cpp
     Source/SpacewarCore/Private/ShipSystems.cpp
+    Source/SpacewarCore/Private/InteriorSystem.cpp
+    Source/SpacewarCore/Private/CombatSystem.cpp
+    Source/SpacewarCore/Private/ExplorationNarrative.cpp
     Source/SpacewarCore/Private/Persistence.cpp
 )
 
@@ -40,6 +43,9 @@ add_executable(spacewar_core_tests
     Tests/TestStreaming.cpp
     Tests/TestFlightAndGravity.cpp
     Tests/TestShipSystems.cpp
+    Tests/TestInterior.cpp
+    Tests/TestCombat.cpp
+    Tests/TestExplorationNarrative.cpp
     Tests/TestPersistence.cpp
 )
 target_link_libraries(spacewar_core_tests PRIVATE SpacewarCore)
@@ -55,6 +61,9 @@ add_test(NAME UniverseGenerationSuite COMMAND spacewar_core_tests UniverseGenera
 add_test(NAME StreamingSuite COMMAND spacewar_core_tests Streaming)
 add_test(NAME FlightAndGravitySuite COMMAND spacewar_core_tests FlightAndGravity)
 add_test(NAME ShipSystemsSuite COMMAND spacewar_core_tests ShipSystems)
+add_test(NAME InteriorSuite COMMAND spacewar_core_tests Interior)
+add_test(NAME CombatSuite COMMAND spacewar_core_tests Combat)
+add_test(NAME ExplorationNarrativeSuite COMMAND spacewar_core_tests ExplorationNarrative)
 add_test(NAME PersistenceSuite COMMAND spacewar_core_tests Persistence)
 
 add_executable(spacewar_sim_cli

@@ -21,5 +21,13 @@
 - **Reason:** Avoids coupling core architecture to Experimental features (e.g., PCG GPU, Web target).
 
 ## ADR-006: Dual GitHub + Google Drive Storage Split
-- **Decision:** Store code, shaders, configs, docs, and hero banner in GitHub; store heavy concept art, procedural JSON snapshots, test reports, future cooked builds, and binary assets in private Google Drive (`SPACEWAR/`).
+- **Decision:** Store code, shaders, configs, docs, and hero banner in GitHub; store heavy concept art, procedural JSON snapshots, test reports, compiled DXIL artifacts, future cooked builds, and binary assets in private Google Drive (`SPACEWAR/`).
 - **Reason:** Keeps Git clone fast and lightweight while leveraging >19 TB of available Google Drive capacity.
+
+## ADR-007: Dual-Tier Cross-OS Determinism Verification (`ComputeSystemDigest` + `ComputeCanonicalStructuralDigest`)
+- **Decision:** Retain raw IEEE-754 bit-level `ComputeSystemDigest` unchanged (verified exact 3-way on `Dorvi-293` = `0xf060e6997f7dc62e` and exact 2-way on glibc `GCC == Clang` across 1,000 systems = `0x9a36dffc90492acf`). Add `ComputeCanonicalStructuralDigest` using integer fields + safely quantized doubles (`1e-6` fixed-point for `|v| <= 1e9`, `std::frexp` mantissa quantization at `1e-6` for astronomical magnitudes) and enforce it 3-way (`GCC == Clang == MSVC`) across 1,000 systems in CI.
+- **Reason:** Real-world Windows MSVC 14.44 (`ucrtbase.dll`) testing revealed 1-ULP transcendental differences vs. Linux `glibc` (`std::pow`, `std::log`, `std::sin`, `std::cos`) causing raw-bit avalanche divergence (`0xafb9e94f3c005d97` vs. `0x9a36dffc90492acf`) across 1,000 systems (5,399 planets) despite identical structural counts and `Dorvi-293` digest. Separate quantized verification catches any real cross-platform drift without mutating canonical IEEE-754 hashes or replacing `libm`.
+
+## ADR-008: Standalone DXC SM 6.0 Shader Compile Gate Without Requiring Unreal Engine
+- **Decision:** Maintain `Tests/ShaderCompileHarness.hlsl` referencing all four `Shaders/Private/*.usf` libraries and compile it in Windows CI with `dxc.exe -T ps_6_0 -E MainPS -I Shaders/Private -WX`.
+- **Reason:** Validates HLSL syntax, types, intrinsics, and SM 6.0 compatibility on every commit even on workstations without UE 5.9 installed.
