@@ -48,9 +48,9 @@ jobs:
             | tee digest-${{ matrix.compiler }}.txt
           ./build-${{ matrix.compiler }}/spacewar_sim_cli --vertical-slice \
             | tee -a digest-${{ matrix.compiler }}.txt
-          grep -E '^SYSTEM_DIGEST=0x[0-9a-f]{16}$' digest-${{ matrix.compiler }}.txt > system-digest-${{ matrix.compiler }}.txt
-          grep -oE 'structuralXor=0x[0-9a-f]{16}' digest-${{ matrix.compiler }}.txt > structural-xor-${{ matrix.compiler }}.txt
-          grep -oE 'rollingXor=0x[0-9a-f]{16}' digest-${{ matrix.compiler }}.txt > rolling-xor-${{ matrix.compiler }}.txt
+          grep -m1 -E '^SYSTEM_DIGEST=0x[0-9a-f]{16}$' digest-${{ matrix.compiler }}.txt > system-digest-${{ matrix.compiler }}.txt
+          grep -m1 -oE 'structuralXor=0x[0-9a-f]{16}' digest-${{ matrix.compiler }}.txt > structural-xor-${{ matrix.compiler }}.txt
+          grep -m1 -oE 'rollingXor=0x[0-9a-f]{16}' digest-${{ matrix.compiler }}.txt > rolling-xor-${{ matrix.compiler }}.txt
           grep -oE 'totalPlanets=[0-9]+|sectorsLoaded=[0-9]+' digest-${{ matrix.compiler }}.txt | tr '\n' ' ' > counts-${{ matrix.compiler }}.txt
 
       - name: Upload determinism digest artifacts
