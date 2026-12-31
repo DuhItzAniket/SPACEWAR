@@ -20,7 +20,7 @@ flowchart TB
         Save["PersistenceManager\nVersioned Delta SaveArchive"]
     end
 
-    subgraph UE59["Tier 2: Unreal Engine 5.9.0 Modules (SPACEWAR.exe Built & Linked)"]
+    subgraph UE59["Tier 2: Unreal Engine 5.9.0 Modules (Editor & Game Built — 6/6 DX12 Pass)"]
         Sub["USpacewarUniverseSubsystem"]
         StarActor["ASpacewarStarSystemActor\nBinary Stars, Planets, Rings, Beacon"]
         Starfield["USpacewarStarfieldComponent"]

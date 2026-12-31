@@ -33,13 +33,19 @@
 - Result: Exit code `0`, zero warnings/errors, `8,532 B` DXIL output.
 
 ## Unreal Engine 5.9.0 Compilation & Runtime Verification
-- **`SPACEWAR Win64 Development` (`CL 61469031`):** `UBT_EXIT=0` (`Binaries/Win64/SPACEWAR.exe`, `367,565,824 B`, 56.33 s incremental UBA).
-- **Runtime Shader Path Mount:** Launching `SPACEWAR.exe -NullRHI` verified `LogSpacewarRendering: Mapped virtual shader path /Project/SPACEWAR -> .../Downloads/SPACEWAR/Shaders`.
-- **6 Authored UE 5.9 Automation Tests (`Source/Spacewar/Private/SpacewarAutomationTests.cpp`):**
-  1. `Spacewar.Core.DebugSystemDeterminism`
-  2. `Spacewar.Rendering.VirtualShaderMapping`
-  3. `Spacewar.Gameplay.StarSystemActorAssembly`
-  4. `Spacewar.Gameplay.ShipPawnFlightCameraAndInterior`
-  5. `Spacewar.Gameplay.CombatAndExploration`
-  6. `Spacewar.Gameplay.EnemyShipAndBinarySystem`
-- **Pending Editor Execution (`NetFxSDK`):** `SPACEWAREditor` requires `.NET Framework SDK >= 4.6.0` (`SwarmInterface.Build.cs`). Run `Tools/build_ue59_editor.ps1` in an Administrator PowerShell to compile `SPACEWAREditor` and execute all 6 UE 5.9 automation tests on DX12 RTX 4050. Uncooked `SPACEWAR.exe` stops at `FlushAsyncLoading(8)` missing cooked `AssetRegistry.bin` (expected UE5 behavior).
+- **`SPACEWAREditor Win64 Development` (`CL 61469031`):** `UBT_EDITOR_EXIT=0` (`144.65 s`, 44 actions) — generated `UnrealEditor-SpacewarCore.dll`, `UnrealEditor-SpacewarRendering.dll`, `UnrealEditor-Spacewar.dll`, and `SPACEWAR.sln`.
+- **`SPACEWAR Win64 Development`:** `UBT_EXIT=0` (`Binaries/Win64/SPACEWAR.exe`, `367,565,824 B`).
+- **6/6 UE 5.9.0 Automation Tests (`SpacewarAutomationTests.cpp`):**
+  - **`-NullRHI`:** `6 succeeded, 0 failed, 0 warnings` (`0.153 s`, `NULLRHI_EXIT=0`).
+  - **`-d3d12 -PreferNvidia` (`NVIDIA GeForce RTX 4050 Laptop GPU`, `Adapter Id 0`, `D3D12 (SM6)`):** `6 succeeded, 0 failed, 0 warnings` (`0.192 s`, `DX12_EXIT=0`).
+  1. `Spacewar.Core.DebugSystemDeterminism` — Success
+  2. `Spacewar.Rendering.VirtualShaderMapping` — Success
+  3. `Spacewar.Gameplay.StarSystemActorAssembly` — Success (`2 stars, 8 planets, 4 rings, beacon=yes, 1010 asteroids`)
+  4. `Spacewar.Gameplay.ShipPawnFlightCameraAndInterior` — Success
+  5. `Spacewar.Gameplay.CombatAndExploration` — Success
+  6. `Spacewar.Gameplay.EnemyShipAndBinarySystem` — Success (`Vespera Raider-4` incapacitated on sustained hits)
+- **Live `-game -d3d12` GameInstance Smoke Launch (`GAMEMODE_EXIT=0`):**
+  - `LogSpacewarRendering: Mapped virtual shader path /Project/SPACEWAR -> ../../../../../Downloads/SPACEWAR/Shaders`
+  - `LogSpacewar: Generated debug system 'Dorvi-293' (8 planets, digest=0xf060e6997f7dc62e)`
+  - `LogSpacewar: Built StarSystemActor 'Dorvi-293' (2 stars, 8 planets, 4 rings, beacon=yes, 1010 asteroids)`
+  - `LogSpacewar: SpacewarGameMode spawned ASpacewarStarSystemActor and ASpacewarEnemyShipActor.`
