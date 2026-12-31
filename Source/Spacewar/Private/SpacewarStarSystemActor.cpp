@@ -108,6 +108,12 @@ void ASpacewarStarSystemActor::BuildFromData(
     }
     RingMeshes.Empty();
 
+    for (UStaticMeshComponent* OldMesh : NebulaMeshes)
+    {
+        if (OldMesh) OldMesh->DestroyComponent();
+    }
+    NebulaMeshes.Empty();
+
     for (UStaticMeshComponent* OldMesh : PlanetMeshes)
     {
         if (OldMesh) OldMesh->DestroyComponent();
@@ -458,14 +464,68 @@ void ASpacewarStarSystemActor::BuildFromData(
         break;
     }
 
+    // 5. Volumetric nebula pockets via authored M_SpacewarNebula (only when authored translucent shader exists).
+    int32 NebulaIndex = 0;
+    for (const SpacewarCore::PhenomenonData& Ph : SystemData.phenomena)
+    {
+        if (Ph.type != SpacewarCore::PhenomenonType::NebulaPocket || Ph.clearedOrDepleted || !SphereMeshAsset) continue;
+
+        bool bNebFallback = true;
+        if (UMaterialInstanceDynamic* NebMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(this, ESpacewarMaterialSlot::Nebula, false, bNebFallback))
+        {
+            if (!bNebFallback)
+            {
+                bAnyAuthoredMaterial = true;
+                SpacewarCore::PCG32 NebRng(Ph.id.value ^ 0x4E4542554C41ULL);
+                const double Angle = NebRng.NextRangeDouble(0.0, SpacewarCore::kTwoPi);
+                const double MidAU = FMath::Max(0.6, 0.5 * (Ph.innerRadiusAU + Ph.outerRadiusAU));
+                const double DistM = SpacewarCore::AUToMeters(MidAU);
+                const double ZM = NebRng.NextRangeDouble(-Ph.thicknessMeters * 0.25, Ph.thicknessMeters * 0.25);
+                const SpacewarCore::SystemCoordMeters NebPosM{{FMath::Cos(Angle) * DistM, FMath::Sin(Angle) * DistM, ZM}};
+                const SpacewarCore::UnrealRenderCoordCm NebCm = OriginFrame.SystemToUnrealCm(NebPosM, Scale);
+                const FVector NebLocCm(NebCm.value.x, NebCm.value.y, NebCm.value.z);
+
+                const double BandWidthAU = FMath::Max(0.25, Ph.outerRadiusAU - Ph.innerRadiusAU);
+                const double SphereRadiusCm = FMath::Clamp(SpacewarCore::AUToMeters(BandWidthAU) * Scale.distanceCompression * 100.0 * 0.45, 2500.0, 28000.0);
+                const FVector LightDir = (PrimaryStarLocationCm - NebLocCm).GetSafeNormal();
+
+                NebMID->SetVectorParameterValue(TEXT("PrimaryColor"), FLinearColor(0.08f, 0.34f, 0.46f, 1.0f));
+                NebMID->SetVectorParameterValue(TEXT("SecondaryColor"), FLinearColor(0.56f, 0.24f, 0.14f, 1.0f));
+                NebMID->SetVectorParameterValue(TEXT("FilamentColor"), FLinearColor(0.32f, 0.92f, 0.86f, 1.0f));
+                NebMID->SetVectorParameterValue(TEXT("LightDir"), FLinearColor(LightDir.X, LightDir.Y, LightDir.Z, 1.0f));
+                NebMID->SetScalarParameterValue(TEXT("DensityScale"), FMath::Clamp(static_cast<float>(0.8 + Ph.density * 1.4), 0.6f, 2.2f));
+                NebMID->SetScalarParameterValue(TEXT("AbsorptionCoeff"), 1.35f);
+                NebMID->SetScalarParameterValue(TEXT("AnisotropyG"), 0.55f);
+                NebMID->SetScalarParameterValue(TEXT("SeedOffset"), static_cast<float>((Ph.id.value % 313ULL) * 0.29 + 2.1));
+                NebMID->SetScalarParameterValue(TEXT("MaxSteps"), 22.0f);
+                NebMID->SetScalarParameterValue(TEXT("Intensity"), 1.85f);
+                // MaterialExpressionLocalPosition evaluates pre-scale mesh space; BasicShapes/Sphere always has radius 50 cm.
+                NebMID->SetScalarParameterValue(TEXT("SphereRadiusCm"), 50.0f);
+
+                const FName NebName(*FString::Printf(TEXT("NebulaPocket_%d"), NebulaIndex++));
+                UStaticMeshComponent* NebComp = NewObject<UStaticMeshComponent>(this, NebName);
+                NebComp->SetupAttachment(SystemRoot);
+                NebComp->SetStaticMesh(SphereMeshAsset);
+                NebComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                NebComp->SetCastShadow(false);
+                NebComp->SetRelativeLocation(NebLocCm);
+                NebComp->SetRelativeScale3D(FVector(SphereRadiusCm / 50.0));
+                NebComp->SetMaterial(0, NebMID);
+                NebComp->RegisterComponent();
+                NebulaMeshes.Add(NebComp);
+            }
+        }
+    }
+
     bUsingAuthoredMaterials = bAnyAuthoredMaterial;
 
-    UE_LOG(LogSpacewar, Log, TEXT("Built StarSystemActor '%s' (%d stars, %d planets, %d atmospheres, %d rings, beacon=%s, %d asteroids, authoredMats=%s)"),
+    UE_LOG(LogSpacewar, Log, TEXT("Built StarSystemActor '%s' (%d stars, %d planets, %d atmospheres, %d rings, %d nebulae, beacon=%s, %d asteroids, authoredMats=%s)"),
         UTF8_TO_TCHAR(SystemData.name.c_str()),
         BuiltStarCount,
         PlanetMeshes.Num(),
         AtmosphereMeshes.Num(),
         RingMeshes.Num(),
+        NebulaMeshes.Num(),
         BeaconMesh ? TEXT("yes") : TEXT("no"),
         AsteroidBeltISM->GetInstanceCount(),
         bUsingAuthoredMaterials ? TEXT("yes") : TEXT("fallback"));

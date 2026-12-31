@@ -15,6 +15,16 @@ class USceneComponent;
 class USpacewarShipSystemsComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
+class UTextRenderComponent;
+
+UENUM(BlueprintType)
+enum class ESpacewarInteriorSurfaceType : uint8
+{
+    Hull = 0,
+    Deck = 1,
+    Emissive = 2,
+    Glass = 3
+};
 
 USTRUCT(BlueprintType)
 struct SPACEWAR_API FSpacewarBulkheadDoorVisual
@@ -57,8 +67,16 @@ struct SPACEWAR_API FSpacewarBulkheadDoorVisual
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Interior")
     TObjectPtr<UStaticMeshComponent> StatusBar = nullptr;
 
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Interior")
+    TObjectPtr<UTextRenderComponent> ForeLabelText = nullptr;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Interior")
+    TObjectPtr<UTextRenderComponent> AftLabelText = nullptr;
+
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInstanceDynamic> StatusBarMID = nullptr;
+
+    FString LastRenderedDoorLabel;
 };
 
 USTRUCT(BlueprintType)
@@ -94,8 +112,23 @@ struct SPACEWAR_API FSpacewarInteriorStationPoint
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Interior")
     TObjectPtr<USceneComponent> AnchorComponent = nullptr;
 
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Interior")
+    TObjectPtr<UTextRenderComponent> StatusDisplayText = nullptr;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Interior")
+    TObjectPtr<UStaticMeshComponent> BeaconStripMesh = nullptr;
+
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInstanceDynamic> StatusScreenMID = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> BeaconStripMID = nullptr;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Interior")
+    FString StatusStateLabel;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Interior")
+    FString LastRenderedDisplayText;
 
     SpacewarCore::ShipComponentType GetLinkedComponentType() const
     {
@@ -107,15 +140,16 @@ struct SPACEWAR_API FSpacewarInteriorStationPoint
  * Physical 4-compartment walkable interior for the MV Kestrel-7 survey cutter.
  *
  * Compartments (fore +X to aft -X in interior-local centimeters, deck floor at Z = 0):
- *  0. Flight Deck / Cockpit  [+260 .. +660 cm]: canopy framing, pilot chair & helm, Lidar, Fire Control
+ *  0. Flight Deck / Cockpit  [+260 .. +660 cm]: canopy framing & tinted glass, pilot chair & helm, Lidar, Fire Control
  *  1. Engineering Core       [-260 .. +260 cm]: Fusion Core Reactor, Power Bus, Helion Drive, Shields,
  *                                               color-coded teal (coolant) / ochre (power) / chalk (O2) conduits
  *  2. Dorsal Cargo Bay       [-640 .. -260 cm]: O2 Scrubber, Amber Radiator Valve, Spare Parts Locker
- *  3. Ventral Airlock        [-900 .. -640 cm]: RCS Thruster Inspection, Ceramic Hull Frame Hatch, EVA Hatch
+ *  3. Ventral Airlock        [-900 .. -640 cm]: RCS Thruster Inspection, Ceramic Hull Frame Hatch, EVA Hatch + pressure beacons
  *
- * Uses absolute scale on InteriorRoot so attaching to ASpacewarShipPawn never inherits
- * non-uniform placeholder HullMesh scaling, and synchronizes sliding bulkhead doors,
- * station status screens, and emergency brownout/overheat point lighting every tick.
+ * Loads authored uncheckered PBR materials (/Game/Spacewar/Materials/M_SpacewarInteriorHull,
+ * M_SpacewarInteriorDeck, M_SpacewarInteriorEmissive, M_SpacewarInteriorGlass) with safe fallback,
+ * drives live 3D world-space diegetic UTextRenderComponent maintenance panels + status beacon strips
+ * at all stations, animates 3 sliding bulkhead doors, and responds to thermal/brownout/airlock-pressure alarms.
  */
 UCLASS()
 class SPACEWAR_API ASpacewarInteriorActor : public AActor
@@ -123,12 +157,21 @@ class SPACEWAR_API ASpacewarInteriorActor : public AActor
     GENERATED_BODY()
 
 public:
+    static constexpr const TCHAR* InteriorHullMaterialPkg = TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorHull");
+    static constexpr const TCHAR* InteriorHullMaterialObj = TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorHull.M_SpacewarInteriorHull");
+    static constexpr const TCHAR* InteriorDeckMaterialPkg = TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorDeck");
+    static constexpr const TCHAR* InteriorDeckMaterialObj = TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorDeck.M_SpacewarInteriorDeck");
+    static constexpr const TCHAR* InteriorEmissiveMaterialPkg = TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorEmissive");
+    static constexpr const TCHAR* InteriorEmissiveMaterialObj = TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorEmissive.M_SpacewarInteriorEmissive");
+    static constexpr const TCHAR* InteriorGlassMaterialPkg = TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorGlass");
+    static constexpr const TCHAR* InteriorGlassMaterialObj = TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorGlass.M_SpacewarInteriorGlass");
+
     ASpacewarInteriorActor();
 
     virtual void PostInitializeComponents() override;
     virtual void Tick(float DeltaTime) override;
 
-    // Builds all 4 compartments, conduits, consoles, sliding bulkheads, and station anchors (idempotent).
+    // Builds all 4 compartments, conduits, consoles, sliding bulkheads, 3D maintenance displays, and station anchors (idempotent).
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Interior")
     void BuildInteriorGeometry();
 
@@ -144,15 +187,15 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Interior")
     bool ToggleDoor(int32 DoorId, bool bOverridePressureSafety = false);
 
-    // Synchronizes all 3 sliding doors and status strips with USpacewarInteriorComponent::GetSimulation().
+    // Synchronizes all 3 sliding doors, status strips, and doorway labels with USpacewarInteriorComponent::GetSimulation().
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Interior")
     void SyncDoorsFromSimulation(float DeltaTime, bool bSnapImmediately = false);
 
-    // Updates compartment point lights (dim/flicker on brownout, red-shift on overheat/depressurization).
+    // Updates compartment point lights (dim/flicker on brownout, thermal amber/red alarm on overheat, airlock pressure red beacons).
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Interior")
     void UpdateLightingFromShipSystems(float DeltaTime);
 
-    // Refreshes diegetic console status screens from live SpacewarCore::ShipComponent health/isolation state.
+    // Refreshes diegetic 3D world-space maintenance displays, beacon strips, and console screens from live ShipSystems state.
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Interior")
     void UpdateStationStatusVisuals();
 
@@ -182,7 +225,16 @@ public:
     bool FindStationById(int32 StationId, FSpacewarInteriorStationPoint& OutStation) const;
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
+    FString GetStationDisplayText(int32 StationId) const;
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
+    FString GetStationStatusLabel(int32 StationId) const;
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
     UPointLightComponent* GetCompartmentLight(ESpacewarCompartment Compartment) const;
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
+    UPointLightComponent* GetAirlockPressureWarningLight() const { return AirlockPressureWarningLight; }
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
     FLinearColor GetCompartmentLightColor(ESpacewarCompartment Compartment) const;
@@ -192,6 +244,27 @@ public:
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
     bool IsEmergencyLightingActive() const { return bEmergencyLightingActive; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
+    bool IsBrownoutLightingActive() const { return bBrownoutLightingActive; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
+    bool IsOverheatAlarmLightingActive() const { return bOverheatAlarmLightingActive; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
+    bool IsAirlockPressureWarningActive() const { return bAirlockPressureWarningActive; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
+    bool IsUsingAuthoredInteriorMaterials() const;
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
+    int32 GetAuthoredInteriorMaterialCount() const;
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
+    bool HasAuthoredCanopyGlass() const { return bUsingAuthoredGlassMaterial; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
+    int32 GetDiegeticDisplayCount() const;
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Interior")
     int32 GetCompartmentCount() const { return 4; }
@@ -242,6 +315,9 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Lighting")
     TObjectPtr<UPointLightComponent> ReactorCoreLight;
 
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Lighting")
+    TObjectPtr<UPointLightComponent> AirlockPressureWarningLight;
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPACEWAR|Interior")
     float DoorSlideSpeed = 3.5f;
 
@@ -250,7 +326,18 @@ protected:
 
 private:
     void EnsureBasicShapeAssets();
-    UMaterialInstanceDynamic* CreateTintedMaterial(const FLinearColor& Color);
+    UMaterialInterface* TryLoadAuthoredMaterial(const TCHAR* PackagePath, const TCHAR* ObjectPath, bool& bOutAuthored) const;
+    UMaterialInterface* GetSurfaceBaseMaterial(ESpacewarInteriorSurfaceType SurfaceType) const;
+    UMaterialInstanceDynamic* CreateSurfaceMaterial(
+        ESpacewarInteriorSurfaceType SurfaceType,
+        const FLinearColor& Color,
+        float EmissiveStrength = 1.0f);
+    void ApplyColorToMID(
+        UMaterialInstanceDynamic* MID,
+        ESpacewarInteriorSurfaceType SurfaceType,
+        const FLinearColor& Color,
+        float EmissiveStrength = 1.0f) const;
+
     UStaticMeshComponent* AddBoxPart(
         USceneComponent* Parent,
         const FString& PartName,
@@ -259,7 +346,9 @@ private:
         const FLinearColor& Color,
         bool bSolidCollision = true,
         const FRotator& Rotation = FRotator::ZeroRotator,
-        UMaterialInstanceDynamic** OutMID = nullptr);
+        UMaterialInstanceDynamic** OutMID = nullptr,
+        ESpacewarInteriorSurfaceType SurfaceType = ESpacewarInteriorSurfaceType::Hull,
+        float EmissiveStrength = 1.0f);
     UStaticMeshComponent* AddCylinderPart(
         USceneComponent* Parent,
         const FString& PartName,
@@ -269,7 +358,17 @@ private:
         const FRotator& Rotation,
         const FLinearColor& Color,
         bool bSolidCollision = false,
-        UMaterialInstanceDynamic** OutMID = nullptr);
+        UMaterialInstanceDynamic** OutMID = nullptr,
+        ESpacewarInteriorSurfaceType SurfaceType = ESpacewarInteriorSurfaceType::Hull,
+        float EmissiveStrength = 1.0f);
+    UTextRenderComponent* AddDiegeticTextDisplay(
+        USceneComponent* Parent,
+        const FString& DisplayName,
+        const FVector& LocalPosCm,
+        const FRotator& LocalRot,
+        float WorldSizeCm,
+        const FString& InitialText,
+        const FColor& TextColor);
 
     void BuildFlightDeck();
     void BuildEngineeringCore();
@@ -293,6 +392,10 @@ private:
         bool bIsPilotSeat,
         bool bIsPartsLocker,
         UMaterialInstanceDynamic* StatusScreenMID,
+        const FVector& DisplayPosCm,
+        const FRotator& DisplayRot,
+        const FVector& BeaconMinCm,
+        const FVector& BeaconMaxCm,
         float InteractionRadiusCm = 220.0f);
 
     bool IsLocalPointWalkable(const FVector& LocalPosCm, float CapsuleRadiusCm) const;
@@ -315,6 +418,21 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInterface> BasicShapeMaterialAsset = nullptr;
 
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInterface> DefaultFallbackMaterialAsset = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInterface> InteriorHullMaterial = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInterface> InteriorDeckMaterial = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInterface> InteriorEmissiveMaterial = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInterface> InteriorGlassMaterial = nullptr;
+
     UPROPERTY(VisibleAnywhere, Category="SPACEWAR|Interior")
     TArray<FSpacewarBulkheadDoorVisual> BulkheadDoors;
 
@@ -325,16 +443,32 @@ private:
     TArray<TObjectPtr<UStaticMeshComponent>> GeneratedStructureMeshes;
 
     UPROPERTY(Transient)
+    TArray<TObjectPtr<UStaticMeshComponent>> CanopyGlassMeshes;
+
+    UPROPERTY(Transient)
     TArray<TObjectPtr<UMaterialInstanceDynamic>> DynamicMaterials;
 
     UPROPERTY(Transient)
     TObjectPtr<UMaterialInstanceDynamic> ReactorPlasmaMID = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> AirlockOuterHatchBeaconMID = nullptr;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UMaterialInstanceDynamic> AirlockInnerHatchBeaconMID = nullptr;
 
     TWeakObjectPtr<ASpacewarShipPawn> AttachedShip;
     TWeakObjectPtr<USpacewarInteriorComponent> BoundInteriorComponent;
     TWeakObjectPtr<USpacewarShipSystemsComponent> BoundShipSystemsComponent;
 
     bool bInteriorGeometryBuilt = false;
+    bool bUsingAuthoredHullMaterial = false;
+    bool bUsingAuthoredDeckMaterial = false;
+    bool bUsingAuthoredEmissiveMaterial = false;
+    bool bUsingAuthoredGlassMaterial = false;
     bool bEmergencyLightingActive = false;
+    bool bBrownoutLightingActive = false;
+    bool bOverheatAlarmLightingActive = false;
+    bool bAirlockPressureWarningActive = false;
     float LightingElapsedSeconds = 0.0f;
 };

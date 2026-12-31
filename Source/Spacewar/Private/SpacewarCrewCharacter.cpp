@@ -133,6 +133,11 @@ void ASpacewarCrewCharacter::EnsureRuntimeInputAssets()
         RepairAction = NewObject<UInputAction>(this, TEXT("IA_SpacewarCrewRepair"));
         RepairAction->ValueType = EInputActionValueType::Boolean;
     }
+    if (!ToggleDoorAction)
+    {
+        ToggleDoorAction = NewObject<UInputAction>(this, TEXT("IA_SpacewarCrewToggleDoor"));
+        ToggleDoorAction->ValueType = EInputActionValueType::Boolean;
+    }
     if (!ReturnToSeatAction)
     {
         ReturnToSeatAction = NewObject<UInputAction>(this, TEXT("IA_SpacewarCrewReturnToSeat"));
@@ -169,11 +174,13 @@ void ASpacewarCrewCharacter::EnsureRuntimeInputAssets()
             LeftMap.Modifiers.Add(NewObject<UInputModifierNegate>(RuntimeCrewMappingContext));
         }
 
-        // Mouse look & context interactions
+        // Mouse look & explicit physical maintenance controls:
+        // [E] Diagnose/Interact/Sit | [I] Toggle Isolation | [R] Repair | [T] Toggle Door | [F] Pilot Seat | [L] Helmet Light
         RuntimeCrewMappingContext->MapKey(LookAction, EKeys::Mouse2D);
         RuntimeCrewMappingContext->MapKey(InteractAction, EKeys::E);
         RuntimeCrewMappingContext->MapKey(IsolateAction, EKeys::I);
         RuntimeCrewMappingContext->MapKey(RepairAction, EKeys::R);
+        RuntimeCrewMappingContext->MapKey(ToggleDoorAction, EKeys::T);
         RuntimeCrewMappingContext->MapKey(ReturnToSeatAction, EKeys::F);
         RuntimeCrewMappingContext->MapKey(HelmetLightAction, EKeys::L);
     }
@@ -237,6 +244,10 @@ void ASpacewarCrewCharacter::SetupPlayerInputComponent(UInputComponent* PlayerIn
         if (RepairAction)
         {
             EIC->BindAction(RepairAction, ETriggerEvent::Started, this, &ASpacewarCrewCharacter::HandleRepair);
+        }
+        if (ToggleDoorAction)
+        {
+            EIC->BindAction(ToggleDoorAction, ETriggerEvent::Started, this, &ASpacewarCrewCharacter::HandleToggleNearestDoor);
         }
         if (ReturnToSeatAction)
         {
@@ -353,6 +364,7 @@ bool ASpacewarCrewCharacter::EnterInteriorFromShip(
         }
     }
 
+    InInterior->UpdateStationStatusVisuals();
     RefreshFocusedInteractable();
     LastInteractionStatus = FString::Printf(
         TEXT("Exited pilot seat into %s (flight velocity preserved)"),
@@ -404,6 +416,11 @@ bool ASpacewarCrewCharacter::RequestReturnToPilotSeat(bool bForceMoveToCockpit)
     bActiveInInterior = false;
     SetActorHiddenInGame(true);
     SetActorTickEnabled(false);
+
+    if (ASpacewarInteriorActor* Interior = InteriorActor.Get())
+    {
+        Interior->UpdateStationStatusVisuals();
+    }
 
     if (PC)
     {
@@ -480,7 +497,7 @@ bool ASpacewarCrewCharacter::TeleportToCompartment(ESpacewarCompartment TargetCo
 
     if (!Ship->InteriorComponent->MoveToCompartment(TargetCompartment))
     {
-        LastInteractionStatus = TEXT("Bulkhead closed — open connecting doors to enter compartment");
+        LastInteractionStatus = TEXT("Bulkhead closed — press [T] or [E] at door to open");
         return false;
     }
 
@@ -538,11 +555,88 @@ ESpacewarCompartment ASpacewarCrewCharacter::GetCurrentCompartment() const
     return ESpacewarCompartment::Cockpit;
 }
 
+int32 ASpacewarCrewCharacter::FindBestMaintenanceStationId() const
+{
+    if (FocusedTarget.TargetType == ESpacewarInteractTargetType::SystemStation && FocusedTarget.TargetId > 0)
+    {
+        return FocusedTarget.TargetId;
+    }
+
+    const ASpacewarInteriorActor* Interior = InteriorActor.Get();
+    if (!Interior)
+    {
+        return 0;
+    }
+
+    const ESpacewarCompartment CurrentComp = GetCurrentCompartment();
+    const FVector EyeLocal = ShipLocalPositionCm + FVector(0.0, 0.0, kCrewCapsuleHalfHeightCm + kCrewCameraOffsetZCm);
+
+    int32 BestStationId = 0;
+    double BestDistSq = TNumericLimits<double>::Max();
+
+    for (const FSpacewarInteriorStationPoint& Station : Interior->GetStationPoints())
+    {
+        if (Station.Compartment != CurrentComp || Station.bIsPilotSeat || Station.bIsPartsLocker)
+        {
+            continue;
+        }
+
+        const double MaxRange = static_cast<double>(FMath::Max(MaxInteractDistanceCm, Station.InteractionRadiusCm));
+        const double DistSq = FVector::DistSquared(EyeLocal, Station.LocalLocationCm);
+        if (DistSq <= (MaxRange * MaxRange) && DistSq < BestDistSq)
+        {
+            BestDistSq = DistSq;
+            BestStationId = Station.StationId;
+        }
+    }
+
+    return BestStationId;
+}
+
+int32 ASpacewarCrewCharacter::FindNearestBulkheadDoorId(float MaxDistanceCm) const
+{
+    if (FocusedTarget.TargetType == ESpacewarInteractTargetType::BulkheadDoor && FocusedTarget.TargetId > 0)
+    {
+        return FocusedTarget.TargetId;
+    }
+
+    const ASpacewarInteriorActor* Interior = InteriorActor.Get();
+    if (!Interior)
+    {
+        return 0;
+    }
+
+    const ESpacewarCompartment CurrentComp = GetCurrentCompartment();
+    const FVector EyeLocal = ShipLocalPositionCm + FVector(0.0, 0.0, kCrewCapsuleHalfHeightCm + kCrewCameraOffsetZCm);
+    const double MaxDistSq = static_cast<double>(MaxDistanceCm) * static_cast<double>(MaxDistanceCm);
+
+    int32 BestDoorId = 0;
+    double BestDistSq = TNumericLimits<double>::Max();
+
+    for (const FSpacewarBulkheadDoorVisual& Door : Interior->GetBulkheadDoors())
+    {
+        if (Door.CompartmentA != CurrentComp && Door.CompartmentB != CurrentComp)
+        {
+            continue;
+        }
+
+        const FVector DoorAnchor(Door.LocalXCm, 0.0, 125.0);
+        const double DistSq = FVector::DistSquared(EyeLocal, DoorAnchor);
+        if (DistSq <= MaxDistSq && DistSq < BestDistSq)
+        {
+            BestDistSq = DistSq;
+            BestDoorId = Door.DoorId;
+        }
+    }
+
+    return BestDoorId;
+}
+
 FString ASpacewarCrewCharacter::BuildStationActionPrompt(const FSpacewarInteriorStationPoint& Station) const
 {
     if (Station.bIsPilotSeat)
     {
-        return TEXT("[E] Re-enter Pilot Seat");
+        return TEXT("[E] / [F] Re-enter Pilot Seat");
     }
 
     const ASpacewarShipPawn* Ship = OwningShip.Get();
@@ -561,25 +655,125 @@ FString ASpacewarCrewCharacter::BuildStationActionPrompt(const FSpacewarInterior
             const int32 Pct = FMath::RoundToInt32(Comp->health * 100.0);
             if (!Comp->bDiagnosed)
             {
-                return FString::Printf(TEXT("[E] Diagnose %s (%d%%)"), *Station.StationName, Pct);
+                return FString::Printf(TEXT("[E] Diagnose %s (%d%%) | [I] Isolate | [R] Repair"), *Station.StationName, Pct);
             }
             if (Comp->health < 0.999)
             {
                 if (Comp->bRequiresIsolationForRepair && !Comp->bIsolated)
                 {
-                    return FString::Printf(TEXT("[E] Isolate %s for Repair (%d%%)"), *Station.StationName, Pct);
+                    return FString::Printf(TEXT("[I] / [E] Isolate %s for Repair (%d%%)"), *Station.StationName, Pct);
                 }
-                return FString::Printf(TEXT("[E] Repair %s (%d%% | Parts: %d)"), *Station.StationName, Pct, ShipSys->SpareParts);
+                return FString::Printf(TEXT("[R] / [E] Repair %s (%d%% | Parts: %d)"), *Station.StationName, Pct, ShipSys->SpareParts);
             }
             if (Comp->bIsolated)
             {
-                return FString::Printf(TEXT("[E] Re-enable %s"), *Station.StationName);
+                return FString::Printf(TEXT("[I] / [E] Re-enable %s"), *Station.StationName);
             }
             return FString::Printf(TEXT("[E] Inspect %s (Nominal %d%% | [I] Isolate)"), *Station.StationName, Pct);
         }
     }
 
     return FString::Printf(TEXT("[E] Interact: %s"), *Station.StationName);
+}
+
+FString ASpacewarCrewCharacter::BuildStationStatusReadout(const FSpacewarInteriorStationPoint& Station) const
+{
+    if (Station.bIsPilotSeat)
+    {
+        return TEXT("PILOT SEAT & HELM CONSOLE [READY] | [E]/[F] RETURN TO HELM");
+    }
+
+    const ASpacewarShipPawn* Ship = OwningShip.Get();
+    USpacewarShipSystemsComponent* ShipSys = Ship ? Ship->ShipSystemsComponent.Get() : nullptr;
+
+    if (Station.bIsPartsLocker)
+    {
+        const int32 Parts = ShipSys ? ShipSys->SpareParts : 0;
+        return FString::Printf(TEXT("SPARE PARTS LOCKER [%d PARTS] | [E] INSPECT INVENTORY"), Parts);
+    }
+
+    if (ShipSys)
+    {
+        const SpacewarCore::ShipSystemsManager& Mgr = ShipSys->GetMutableManager();
+        if (const SpacewarCore::ShipComponent* Comp = Mgr.FindByType(Station.GetLinkedComponentType()))
+        {
+            const int32 Pct = FMath::RoundToInt32(Comp->health * 100.0);
+            FString StateTag = TEXT("NOMINAL");
+            if (Comp->bIsolated)
+            {
+                StateTag = TEXT("ISOLATED");
+            }
+            else
+            {
+                switch (Comp->damageState)
+                {
+                case SpacewarCore::DamageState::Nominal:   StateTag = TEXT("NOMINAL");   break;
+                case SpacewarCore::DamageState::Degraded:  StateTag = TEXT("DEGRADED");  break;
+                case SpacewarCore::DamageState::Critical:  StateTag = TEXT("CRITICAL");  break;
+                case SpacewarCore::DamageState::Destroyed: StateTag = TEXT("DESTROYED"); break;
+                case SpacewarCore::DamageState::Offline:   StateTag = TEXT("OFFLINE");   break;
+                }
+            }
+
+            const FString PowerTag = (Comp->type == SpacewarCore::ShipComponentType::Reactor)
+                ? FString::Printf(TEXT("OUT +%.0f kW"), Mgr.GetTelemetry().availablePowerKw)
+                : ((Comp->powerDrawKw > 0.0)
+                    ? FString::Printf(TEXT("PWR %.1f/%.0f kW"), Comp->allocatedPowerKw, Comp->powerDrawKw)
+                    : TEXT("STRUCTURAL"));
+
+            const FString IsoTag = Comp->bRequiresIsolationForRepair ? TEXT(" [HV-ISO REQ]") : TEXT("");
+            return FString::Printf(
+                TEXT("%s [%s] %d%% | %s%s | [E] DIAGNOSE  [I] ISOLATE  [R] REPAIR"),
+                *Station.StationName.ToUpper(),
+                *StateTag,
+                Pct,
+                *PowerTag,
+                *IsoTag);
+        }
+    }
+
+    return FString::Printf(TEXT("%s | [E] DIAGNOSE  [I] ISOLATE  [R] REPAIR"), *Station.StationName.ToUpper());
+}
+
+FString ASpacewarCrewCharacter::GetFocusedStationStatusText() const
+{
+    const ASpacewarInteriorActor* Interior = InteriorActor.Get();
+    if (!Interior)
+    {
+        return FString();
+    }
+
+    if (FocusedTarget.IsValid())
+    {
+        if (FocusedTarget.TargetType == ESpacewarInteractTargetType::BulkheadDoor)
+        {
+            const bool bOpen = Interior->IsDoorOpen(FocusedTarget.TargetId);
+            return FString::Printf(
+                TEXT("%s [%s] | [E]/[T] %s DOOR"),
+                *FocusedTarget.DisplayName.ToUpper(),
+                bOpen ? TEXT("OPEN") : TEXT("SEALED"),
+                bOpen ? TEXT("CLOSE") : TEXT("OPEN"));
+        }
+
+        FSpacewarInteriorStationPoint Station;
+        if (Interior->FindStationById(FocusedTarget.TargetId, Station))
+        {
+            return BuildStationStatusReadout(Station);
+        }
+    }
+
+    // Fall back to nearest maintenance station in the current compartment so [I]/[R] context is always readable.
+    const int32 NearestStationId = FindBestMaintenanceStationId();
+    if (NearestStationId > 0)
+    {
+        FSpacewarInteriorStationPoint NearestStation;
+        if (Interior->FindStationById(NearestStationId, NearestStation))
+        {
+            return BuildStationStatusReadout(NearestStation);
+        }
+    }
+
+    return FString();
 }
 
 FSpacewarInteractTarget ASpacewarCrewCharacter::RefreshFocusedInteractable()
@@ -641,7 +835,7 @@ FSpacewarInteractTarget ASpacewarCrewCharacter::RefreshFocusedInteractable()
             }
             else
             {
-                FocusedTarget.ActionPrompt = FString::Printf(TEXT("[E] %s %s"), bOpen ? TEXT("Close") : TEXT("Open"), *Door.DoorName);
+                FocusedTarget.ActionPrompt = FString::Printf(TEXT("[E] / [T] %s %s"), bOpen ? TEXT("Close") : TEXT("Open"), *Door.DoorName);
             }
         }
     }
@@ -718,6 +912,19 @@ bool ASpacewarCrewCharacter::TriggerInteract()
     }
 }
 
+bool ASpacewarCrewCharacter::ToggleNearestBulkheadDoor(bool bOverridePressureSafety)
+{
+    RefreshFocusedInteractable();
+    const int32 DoorId = FindNearestBulkheadDoorId(MaxInteractDistanceCm * 1.4f);
+    if (DoorId <= 0)
+    {
+        LastInteractionStatus = TEXT("No bulkhead door within reach");
+        return false;
+    }
+
+    return InteractWithDoor(DoorId, bOverridePressureSafety);
+}
+
 bool ASpacewarCrewCharacter::InteractWithDoor(int32 DoorId, bool bOverridePressureSafety)
 {
     ASpacewarInteriorActor* Interior = InteriorActor.Get();
@@ -737,6 +944,7 @@ bool ASpacewarCrewCharacter::InteractWithDoor(int32 DoorId, bool bOverridePressu
         LastInteractionStatus = FString::Printf(TEXT("Bulkhead Door #%d blocked (locked or pressure mismatch)"), DoorId);
     }
 
+    Interior->UpdateLightingFromShipSystems(0.0f);
     RefreshFocusedInteractable();
     OnInteractionExecuted.Broadcast(FocusedTarget, LastInteractionStatus);
     return bToggled;
@@ -783,7 +991,7 @@ bool ASpacewarCrewCharacter::InteractWithStation(int32 StationId)
         bSuccess = Ship->InteriorComponent->DiagnoseStation(StationId, Ship->ShipSystemsComponent);
         LastInteractionStatus = bSuccess
             ? FString::Printf(TEXT("Diagnosed %s: %.0f%% health%s"), *Station.StationName, Comp->health * 100.0,
-                Comp->bRequiresIsolationForRepair ? TEXT(" (requires isolation)") : TEXT(""))
+                Comp->bRequiresIsolationForRepair ? TEXT(" (requires [I] isolation)") : TEXT(""))
             : FString::Printf(TEXT("Cannot diagnose %s from current compartment"), *Station.StationName);
     }
     else if (Comp->health < 0.999)
@@ -826,17 +1034,33 @@ bool ASpacewarCrewCharacter::InteractWithStation(int32 StationId)
 bool ASpacewarCrewCharacter::DiagnoseFocusedStation()
 {
     RefreshFocusedInteractable();
+    SyncCompartmentWithSimulation();
+
     ASpacewarShipPawn* Ship = OwningShip.Get();
-    if (!Ship || !Ship->InteriorComponent || !Ship->ShipSystemsComponent ||
-        FocusedTarget.TargetType != ESpacewarInteractTargetType::SystemStation)
+    ASpacewarInteriorActor* Interior = InteriorActor.Get();
+    if (!Ship || !Ship->InteriorComponent || !Ship->ShipSystemsComponent || !Interior)
     {
         return false;
     }
 
-    const bool bOk = Ship->InteriorComponent->DiagnoseStation(FocusedTarget.TargetId, Ship->ShipSystemsComponent);
+    const int32 StationId = FindBestMaintenanceStationId();
+    if (StationId <= 0)
+    {
+        LastInteractionStatus = TEXT("No ship system station within reach to diagnose");
+        return false;
+    }
+
+    FSpacewarInteriorStationPoint Station;
+    if (!Interior->FindStationById(StationId, Station))
+    {
+        return false;
+    }
+
+    const bool bOk = Ship->InteriorComponent->DiagnoseStation(StationId, Ship->ShipSystemsComponent);
     LastInteractionStatus = bOk
-        ? FString::Printf(TEXT("Diagnosed %s"), *FocusedTarget.DisplayName)
-        : FString::Printf(TEXT("Failed to diagnose %s"), *FocusedTarget.DisplayName);
+        ? FString::Printf(TEXT("Diagnosed %s"), *Station.StationName)
+        : FString::Printf(TEXT("Failed to diagnose %s"), *Station.StationName);
+    Interior->UpdateStationStatusVisuals();
     RefreshFocusedInteractable();
     OnInteractionExecuted.Broadcast(FocusedTarget, LastInteractionStatus);
     return bOk;
@@ -845,16 +1069,24 @@ bool ASpacewarCrewCharacter::DiagnoseFocusedStation()
 bool ASpacewarCrewCharacter::ToggleIsolateFocusedStation()
 {
     RefreshFocusedInteractable();
+    SyncCompartmentWithSimulation();
+
     ASpacewarShipPawn* Ship = OwningShip.Get();
     ASpacewarInteriorActor* Interior = InteriorActor.Get();
-    if (!Ship || !Ship->InteriorComponent || !Ship->ShipSystemsComponent || !Interior ||
-        FocusedTarget.TargetType != ESpacewarInteractTargetType::SystemStation)
+    if (!Ship || !Ship->InteriorComponent || !Ship->ShipSystemsComponent || !Interior)
     {
         return false;
     }
 
+    const int32 StationId = FindBestMaintenanceStationId();
+    if (StationId <= 0)
+    {
+        LastInteractionStatus = TEXT("No station breaker within reach");
+        return false;
+    }
+
     FSpacewarInteriorStationPoint Station;
-    if (!Interior->FindStationById(FocusedTarget.TargetId, Station))
+    if (!Interior->FindStationById(StationId, Station))
     {
         return false;
     }
@@ -866,10 +1098,10 @@ bool ASpacewarCrewCharacter::ToggleIsolateFocusedStation()
     }
 
     const bool bNewIsolated = !Comp->bIsolated;
-    const bool bOk = Ship->InteriorComponent->IsolateStation(FocusedTarget.TargetId, bNewIsolated, Ship->ShipSystemsComponent);
+    const bool bOk = Ship->InteriorComponent->IsolateStation(StationId, bNewIsolated, Ship->ShipSystemsComponent);
     LastInteractionStatus = bOk
-        ? FString::Printf(TEXT("%s %s"), bNewIsolated ? TEXT("Isolated") : TEXT("Re-enabled"), *Station.StationName)
-        : FString::Printf(TEXT("Failed to toggle isolation on %s"), *Station.StationName);
+        ? FString::Printf(TEXT("%s %s breaker"), bNewIsolated ? TEXT("Isolated") : TEXT("Re-enabled"), *Station.StationName)
+        : FString::Printf(TEXT("Failed to toggle isolation breaker on %s"), *Station.StationName);
     Interior->UpdateStationStatusVisuals();
     Interior->UpdateLightingFromShipSystems(0.0f);
     RefreshFocusedInteractable();
@@ -880,18 +1112,58 @@ bool ASpacewarCrewCharacter::ToggleIsolateFocusedStation()
 bool ASpacewarCrewCharacter::RepairFocusedStation(double InRepairAmount)
 {
     RefreshFocusedInteractable();
+    SyncCompartmentWithSimulation();
+
     ASpacewarShipPawn* Ship = OwningShip.Get();
     ASpacewarInteriorActor* Interior = InteriorActor.Get();
-    if (!Ship || !Ship->InteriorComponent || !Ship->ShipSystemsComponent || !Interior ||
-        FocusedTarget.TargetType != ESpacewarInteractTargetType::SystemStation)
+    if (!Ship || !Ship->InteriorComponent || !Ship->ShipSystemsComponent || !Interior)
     {
         return false;
     }
 
-    const bool bOk = Ship->InteriorComponent->RepairStation(FocusedTarget.TargetId, Ship->ShipSystemsComponent, InRepairAmount);
+    const int32 StationId = FindBestMaintenanceStationId();
+    if (StationId <= 0)
+    {
+        LastInteractionStatus = TEXT("No repairable station within reach");
+        return false;
+    }
+
+    FSpacewarInteriorStationPoint Station;
+    if (!Interior->FindStationById(StationId, Station))
+    {
+        return false;
+    }
+
+    const SpacewarCore::ShipComponent* Comp = Ship->ShipSystemsComponent->GetMutableManager().FindByType(Station.GetLinkedComponentType());
+    if (!Comp)
+    {
+        return false;
+    }
+
+    if (Comp->health >= 0.999)
+    {
+        LastInteractionStatus = FString::Printf(TEXT("%s already at 100%% integrity"), *Station.StationName);
+        return false;
+    }
+
+    if (Comp->bRequiresIsolationForRepair && !Comp->bIsolated)
+    {
+        LastInteractionStatus = FString::Printf(TEXT("SAFETY INTERLOCK: Press [I] to isolate %s before repairing"), *Station.StationName);
+        OnInteractionExecuted.Broadcast(FocusedTarget, LastInteractionStatus);
+        return false;
+    }
+
+    if (Ship->ShipSystemsComponent->SpareParts <= 0)
+    {
+        LastInteractionStatus = TEXT("Insufficient spare parts for repair");
+        OnInteractionExecuted.Broadcast(FocusedTarget, LastInteractionStatus);
+        return false;
+    }
+
+    const bool bOk = Ship->InteriorComponent->RepairStation(StationId, Ship->ShipSystemsComponent, InRepairAmount);
     LastInteractionStatus = bOk
-        ? FString::Printf(TEXT("Repaired %s (Parts left: %d)"), *FocusedTarget.DisplayName, Ship->ShipSystemsComponent->SpareParts)
-        : FString::Printf(TEXT("Repair blocked on %s (isolate high-voltage units first or check parts)"), *FocusedTarget.DisplayName);
+        ? FString::Printf(TEXT("Repaired %s -> %.0f%% (Parts left: %d)"), *Station.StationName, Comp->health * 100.0, Ship->ShipSystemsComponent->SpareParts)
+        : FString::Printf(TEXT("Repair blocked on %s (check isolation safety & spare parts)"), *Station.StationName);
     Interior->UpdateStationStatusVisuals();
     Interior->UpdateLightingFromShipSystems(0.0f);
     RefreshFocusedInteractable();
@@ -933,6 +1205,11 @@ void ASpacewarCrewCharacter::HandleIsolate()
 void ASpacewarCrewCharacter::HandleRepair()
 {
     RepairFocusedStation(DefaultRepairStepAmount);
+}
+
+void ASpacewarCrewCharacter::HandleToggleNearestDoor()
+{
+    ToggleNearestBulkheadDoor(false);
 }
 
 void ASpacewarCrewCharacter::HandleReturnToSeat()

@@ -42,6 +42,7 @@ SHADER_STARFIELD = "/Project/SPACEWAR/Private/ProceduralStarfield.usf"
 SHADER_PLANET = "/Project/SPACEWAR/Private/ProceduralPlanetSurface.usf"
 SHADER_ATMOSPHERE = "/Project/SPACEWAR/Private/AtmosphericScattering.usf"
 SHADER_BLACKHOLE = "/Project/SPACEWAR/Private/BlackHoleLensing.usf"
+SHADER_NEBULA = "/Project/SPACEWAR/Private/VolumetricNebula.usf"
 
 MEL = unreal.MaterialEditingLibrary
 EAL = unreal.EditorAssetLibrary
@@ -171,8 +172,7 @@ def _make_constant(mat, value: float, x: int, y: int):
     return node
 
 
-def _make_world_to_local_normal(mat, x: int, y: int):
-    wn = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, x - 260, y)
+def _make_world_to_local_vector(mat, src_expr, x: int, y: int):
     xform = MEL.create_material_expression(mat, unreal.MaterialExpressionTransform, x, y)
     xform.set_editor_property(
         "transform_source_type",
@@ -182,7 +182,13 @@ def _make_world_to_local_normal(mat, x: int, y: int):
         "transform_type",
         unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL,
     )
-    _connect_expr(wn, "", xform, "")
+    _connect_expr(src_expr, "", xform, "")
+    return xform
+
+
+def _make_world_to_local_normal(mat, x: int, y: int):
+    wn = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, x - 260, y)
+    xform = _make_world_to_local_vector(mat, wn, x, y)
     return wn, xform
 
 
@@ -697,9 +703,398 @@ return ringAlbedo;
     return mat
 
 
+def build_m_spacewar_nebula():
+    mat = _get_or_create_material("M_SpacewarNebula")
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("two_sided", True)
+
+    local_pos = MEL.create_material_expression(mat, unreal.MaterialExpressionLocalPosition, -620, -340)
+    cam_vec = MEL.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS, -880, -240)
+    cam_local = _make_world_to_local_vector(mat, cam_vec, -620, -240)
+    time_node = MEL.create_material_expression(mat, unreal.MaterialExpressionTime, -620, -140)
+
+    p_primary = _make_vector_param(mat, "PrimaryColor", (0.12, 0.36, 0.72, 1.0), -620, -40)
+    p_secondary = _make_vector_param(mat, "SecondaryColor", (0.58, 0.16, 0.34, 1.0), -620, 130)
+    p_filament = _make_vector_param(mat, "FilamentColor", (1.0, 0.62, 0.28, 1.0), -620, 300)
+    p_light_dir = _make_vector_param(mat, "LightDir", (0.75, -0.55, 0.35, 1.0), -620, 470)
+    p_density = _make_scalar_param(mat, "DensityScale", 1.45, -620, 640)
+    p_absorb = _make_scalar_param(mat, "AbsorptionCoeff", 1.85, -620, 730)
+    p_g = _make_scalar_param(mat, "AnisotropyG", 0.55, -620, 820)
+    p_seed = _make_scalar_param(mat, "SeedOffset", 7.3, -620, 910)
+    p_steps = _make_scalar_param(mat, "MaxSteps", 20.0, -620, 1000)
+    p_intensity = _make_scalar_param(mat, "Intensity", 1.85, -620, 1090)
+    p_radius = _make_scalar_param(mat, "SphereRadiusCm", 50.0, -620, 1180)
+
+    hlsl_code = """
+float3 pSurface = LocalPos / max(SphereRadiusCm, 1.0);
+float3 rayDir = normalize(-ViewDirLocal + float3(1e-5, 0.0, 0.0));
+if (dot(pSurface, rayDir) > 0.0)
+{
+    rayDir = -rayDir;
+}
+FSWNebulaSample neb = SW_EvaluateVolumetricNebula(
+    pSurface * 0.995,
+    rayDir,
+    LightDir,
+    PrimaryColor,
+    SecondaryColor,
+    FilamentColor,
+    DensityScale,
+    AbsorptionCoeff,
+    AnisotropyG,
+    SeedOffset,
+    TimeSec,
+    MaxSteps);
+OutOpacity = saturate(neb.Opacity * 0.92);
+return neb.Radiance * max(Intensity, 0.1);
+""".strip()
+
+    custom = _make_custom_node(
+        mat,
+        description="SW_VolumetricNebula",
+        code=hlsl_code,
+        output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        include_paths=[SHADER_NEBULA],
+        input_specs=[
+            ("LocalPos", local_pos, ""),
+            ("ViewDirLocal", cam_local, ""),
+            ("LightDir", p_light_dir, "RGB"),
+            ("PrimaryColor", p_primary, "RGB"),
+            ("SecondaryColor", p_secondary, "RGB"),
+            ("FilamentColor", p_filament, "RGB"),
+            ("DensityScale", p_density, ""),
+            ("AbsorptionCoeff", p_absorb, ""),
+            ("AnisotropyG", p_g, ""),
+            ("SeedOffset", p_seed, ""),
+            ("TimeSec", time_node, ""),
+            ("MaxSteps", p_steps, ""),
+            ("Intensity", p_intensity, ""),
+            ("SphereRadiusCm", p_radius, ""),
+        ],
+        additional_outputs=[
+            ("OutOpacity", unreal.CustomMaterialOutputType.CMOT_FLOAT1),
+        ],
+    )
+    _connect_prop(custom, "return", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    _connect_prop(custom, "OutOpacity", unreal.MaterialProperty.MP_OPACITY)
+
+    def _fallback(m):
+        c1 = _make_vector_param(m, "PrimaryColor", (0.12, 0.36, 0.72, 1.0), -420, -80)
+        fres = MEL.create_material_expression(m, unreal.MaterialExpressionFresnel, -420, 100)
+        mul = MEL.create_material_expression(m, unreal.MaterialExpressionMultiply, -180, 0)
+        _connect_expr(c1, "RGB", mul, "A")
+        _connect_expr(fres, "", mul, "B")
+        _connect_prop(mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        _connect_prop(_make_constant(m, 0.35, -180, 160), "", unreal.MaterialProperty.MP_OPACITY)
+
+    _finalize_material_with_fallback(mat, _fallback)
+    return mat
+
+
+def build_m_spacewar_interior_hull():
+    """Matte ceramic-titanium spacecraft bulkhead panels with micro-panel seams & fastener detail."""
+    mat = _get_or_create_material("M_SpacewarInteriorHull")
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property("two_sided", False)
+
+    local_pos = MEL.create_material_expression(mat, unreal.MaterialExpressionLocalPosition, -620, -300)
+    _wn, local_n = _make_world_to_local_normal(mat, -620, -200)
+    obj_bounds = MEL.create_material_expression(mat, unreal.MaterialExpressionObjectBounds, -620, -100)
+
+    p_color = _make_vector_param(mat, "Color", (0.26, 0.29, 0.33, 1.0), -620, 10)
+    p_panel_scale = _make_scalar_param(mat, "PanelScale", 0.012, -620, 180)
+    p_seam_width = _make_scalar_param(mat, "SeamWidth", 0.032, -620, 270)
+    p_metallic = _make_scalar_param(mat, "Metallic", 0.26, -620, 360)
+    p_roughness = _make_scalar_param(mat, "Roughness", 0.54, -620, 450)
+    p_emissive = _make_scalar_param(mat, "EmissiveBoost", 0.0, -620, 540)
+
+    hlsl_code = """
+float3 scaleFactor = max(ObjBounds / 50.0, float3(0.08, 0.08, 0.08));
+float3 posCm = LocalPos * scaleFactor;
+float3 absN = abs(normalize(LocalNormal + float3(1e-5, 0.0, 0.0)));
+
+// Tri-planar physical UV in cm so walls/bulkheads/consoles never stretch or show checker tiles
+float2 planeUV = (absN.z > absN.x && absN.z > absN.y) ? posCm.xy :
+                 ((absN.x > absN.y) ? posCm.yz : posCm.xz);
+
+float2 tileCoord = planeUV * max(PanelScale, 0.001);
+float2 tileId = floor(tileCoord);
+float2 f = frac(tileCoord);
+float edgeDist = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+
+float seamW = clamp(SeamWidth, 0.005, 0.12);
+float seamMask = 1.0 - smoothstep(seamW * 0.45, seamW, edgeDist);
+float bevelHighlight = smoothstep(seamW, seamW * 2.2, edgeDist) * (1.0 - smoothstep(seamW * 2.2, seamW * 3.8, edgeDist));
+
+// Subtle recessed aerospace panel fasteners at tile corners
+float2 cornerDelta = abs(f - 0.5) - 0.41;
+float rivetDist = length(cornerDelta);
+float rivetMask = 1.0 - smoothstep(0.012, 0.024, rivetDist);
+
+// Per-panel subtle ceramic-titanium tone variation & micro-brushed grain
+float panelHash = SW_Hash31(float3(tileId.x, tileId.y, 3.7));
+float microGrain = SW_ValueNoise3D(posCm * 0.18 + float3(1.1, 2.3, 4.7));
+float brushStreak = SW_ValueNoise3D(float3(planeUV.x * 0.35, planeUV.y * 0.06, 2.1));
+
+float toneShift = lerp(0.93, 1.07, panelHash) * lerp(0.95, 1.05, microGrain);
+float3 baseCol = Color * toneShift;
+baseCol = lerp(baseCol, baseCol * 0.36, seamMask);
+baseCol += baseCol * bevelHighlight * 0.12;
+baseCol = lerp(baseCol, baseCol * 0.52, rivetMask * 0.75);
+
+OutMetallic = saturate(Metallic + (brushStreak - 0.5) * 0.10 - seamMask * 0.15);
+OutRoughness = saturate(Roughness + (microGrain - 0.5) * 0.14 + seamMask * 0.28);
+OutEmissive = baseCol * max(EmissiveBoost, 0.0);
+return baseCol;
+""".strip()
+
+    custom = _make_custom_node(
+        mat,
+        description="SW_InteriorHullPBR",
+        code=hlsl_code,
+        output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        include_paths=[SHADER_PLANET],
+        input_specs=[
+            ("LocalPos", local_pos, ""),
+            ("LocalNormal", local_n, ""),
+            ("ObjBounds", obj_bounds, ""),
+            ("Color", p_color, "RGB"),
+            ("PanelScale", p_panel_scale, ""),
+            ("SeamWidth", p_seam_width, ""),
+            ("Metallic", p_metallic, ""),
+            ("Roughness", p_roughness, ""),
+            ("EmissiveBoost", p_emissive, ""),
+        ],
+        additional_outputs=[
+            ("OutMetallic", unreal.CustomMaterialOutputType.CMOT_FLOAT1),
+            ("OutRoughness", unreal.CustomMaterialOutputType.CMOT_FLOAT1),
+            ("OutEmissive", unreal.CustomMaterialOutputType.CMOT_FLOAT3),
+        ],
+    )
+    _connect_prop(custom, "return", unreal.MaterialProperty.MP_BASE_COLOR)
+    _connect_prop(custom, "OutMetallic", unreal.MaterialProperty.MP_METALLIC)
+    _connect_prop(custom, "OutRoughness", unreal.MaterialProperty.MP_ROUGHNESS)
+    _connect_prop(custom, "OutEmissive", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+
+    def _fallback(m):
+        c = _make_vector_param(m, "Color", (0.26, 0.29, 0.33, 1.0), -420, -80)
+        met = _make_scalar_param(m, "Metallic", 0.26, -420, 80)
+        rgh = _make_scalar_param(m, "Roughness", 0.54, -420, 170)
+        _connect_prop(c, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
+        _connect_prop(met, "", unreal.MaterialProperty.MP_METALLIC)
+        _connect_prop(rgh, "", unreal.MaterialProperty.MP_ROUGHNESS)
+
+    _finalize_material_with_fallback(mat, _fallback)
+    return mat
+
+
+def build_m_spacewar_interior_deck():
+    """Dark anti-slip grated steel spacecraft deck plating with recessed ribs & plate seams."""
+    mat = _get_or_create_material("M_SpacewarInteriorDeck")
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property("two_sided", False)
+
+    local_pos = MEL.create_material_expression(mat, unreal.MaterialExpressionLocalPosition, -620, -280)
+    _wn, local_n = _make_world_to_local_normal(mat, -620, -180)
+    obj_bounds = MEL.create_material_expression(mat, unreal.MaterialExpressionObjectBounds, -620, -80)
+
+    p_color = _make_vector_param(mat, "Color", (0.11, 0.13, 0.16, 1.0), -620, 30)
+    p_grate_scale = _make_scalar_param(mat, "GrateScale", 0.055, -620, 200)
+    p_metallic = _make_scalar_param(mat, "Metallic", 0.68, -620, 290)
+    p_roughness = _make_scalar_param(mat, "Roughness", 0.40, -620, 380)
+
+    hlsl_code = """
+float3 scaleFactor = max(ObjBounds / 50.0, float3(0.08, 0.08, 0.08));
+float3 posCm = LocalPos * scaleFactor;
+float3 absN = abs(normalize(LocalNormal + float3(1e-5, 0.0, 0.0)));
+
+float2 deckUV = (absN.z > 0.5) ? posCm.xy : ((absN.x > absN.y) ? posCm.yz : posCm.xz);
+
+// Large structural deck plate grid (~100 cm plates)
+float2 plateF = frac(deckUV * 0.01);
+float plateEdge = min(min(plateF.x, 1.0 - plateF.x), min(plateF.y, 1.0 - plateF.y));
+float plateSeam = 1.0 - smoothstep(0.012, 0.026, plateEdge);
+
+// Anti-slip steel grating + diamond tread bumps
+float2 gUV = frac(deckUV * max(GrateScale, 0.005));
+float barX = 1.0 - smoothstep(0.10, 0.18, min(gUV.x, 1.0 - gUV.x));
+float barY = 1.0 - smoothstep(0.10, 0.18, min(gUV.y, 1.0 - gUV.y));
+float grateRib = saturate(max(barX, barY));
+
+float2 diag = abs(gUV - 0.5);
+float diamond = 1.0 - smoothstep(0.16, 0.24, diag.x + diag.y);
+float raisedSteel = saturate(max(grateRib, diamond * 0.65));
+
+float wearNoise = SW_ValueNoise3D(posCm * 0.08 + float3(4.2, 1.9, 0.7));
+float3 recessCol = Color * 0.34;
+float3 ribCol = Color * lerp(1.05, 1.38, wearNoise);
+float3 deckCol = lerp(recessCol, ribCol, raisedSteel);
+deckCol = lerp(deckCol, Color * 0.22, plateSeam);
+
+OutMetallic = saturate(lerp(0.24, Metallic + 0.14, raisedSteel) * (1.0 - plateSeam * 0.5));
+OutRoughness = saturate(lerp(0.78, Roughness - 0.06, raisedSteel) + (wearNoise - 0.5) * 0.10);
+return deckCol;
+""".strip()
+
+    custom = _make_custom_node(
+        mat,
+        description="SW_InteriorDeckPBR",
+        code=hlsl_code,
+        output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        include_paths=[SHADER_PLANET],
+        input_specs=[
+            ("LocalPos", local_pos, ""),
+            ("LocalNormal", local_n, ""),
+            ("ObjBounds", obj_bounds, ""),
+            ("Color", p_color, "RGB"),
+            ("GrateScale", p_grate_scale, ""),
+            ("Metallic", p_metallic, ""),
+            ("Roughness", p_roughness, ""),
+        ],
+        additional_outputs=[
+            ("OutMetallic", unreal.CustomMaterialOutputType.CMOT_FLOAT1),
+            ("OutRoughness", unreal.CustomMaterialOutputType.CMOT_FLOAT1),
+        ],
+    )
+    _connect_prop(custom, "return", unreal.MaterialProperty.MP_BASE_COLOR)
+    _connect_prop(custom, "OutMetallic", unreal.MaterialProperty.MP_METALLIC)
+    _connect_prop(custom, "OutRoughness", unreal.MaterialProperty.MP_ROUGHNESS)
+
+    def _fallback(m):
+        c = _make_vector_param(m, "Color", (0.11, 0.13, 0.16, 1.0), -420, -80)
+        met = _make_scalar_param(m, "Metallic", 0.68, -420, 80)
+        rgh = _make_scalar_param(m, "Roughness", 0.40, -420, 170)
+        _connect_prop(c, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
+        _connect_prop(met, "", unreal.MaterialProperty.MP_METALLIC)
+        _connect_prop(rgh, "", unreal.MaterialProperty.MP_ROUGHNESS)
+
+    _finalize_material_with_fallback(mat, _fallback)
+    return mat
+
+
+def build_m_spacewar_interior_emissive():
+    """Glowing amber/teal avionics strips, reactor plasma & color-coded conduits."""
+    mat = _get_or_create_material("M_SpacewarInteriorEmissive")
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_OPAQUE)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property("two_sided", False)
+
+    uv_node = MEL.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -560, -200)
+    time_node = MEL.create_material_expression(mat, unreal.MaterialExpressionTime, -560, -100)
+    p_color = _make_vector_param(mat, "Color", (0.18, 0.88, 0.78, 1.0), -560, 0)
+    p_intensity = _make_scalar_param(mat, "EmissiveIntensity", 3.2, -560, 170)
+    p_pulse = _make_scalar_param(mat, "PulseSpeed", 0.0, -560, 260)
+    p_scan = _make_scalar_param(mat, "ScanlineDensity", 18.0, -560, 350)
+    c_met = _make_constant(mat, 0.15, -180, 220)
+    c_rgh = _make_constant(mat, 0.24, -180, 300)
+
+    hlsl_code = """
+float scan = 0.88 + 0.12 * sin(UV.y * max(ScanlineDensity, 1.0) * 6.2831853);
+float edgeDist = min(min(UV.x, 1.0 - UV.x), min(UV.y, 1.0 - UV.y));
+float bezel = smoothstep(0.015, 0.06, edgeDist);
+float pulse = (PulseSpeed > 0.01) ? (0.62 + 0.38 * sin(TimeSec * PulseSpeed * 6.2831853)) : 1.0;
+
+float3 baseCol = Color * lerp(0.28, 0.85, bezel);
+OutEmissive = Color * max(EmissiveIntensity, 0.0) * scan * pulse * lerp(0.35, 1.12, bezel);
+return baseCol;
+""".strip()
+
+    custom = _make_custom_node(
+        mat,
+        description="SW_InteriorEmissive",
+        code=hlsl_code,
+        output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        input_specs=[
+            ("UV", uv_node, ""),
+            ("TimeSec", time_node, ""),
+            ("Color", p_color, "RGB"),
+            ("EmissiveIntensity", p_intensity, ""),
+            ("PulseSpeed", p_pulse, ""),
+            ("ScanlineDensity", p_scan, ""),
+        ],
+        additional_outputs=[
+            ("OutEmissive", unreal.CustomMaterialOutputType.CMOT_FLOAT3),
+        ],
+    )
+    _connect_prop(custom, "return", unreal.MaterialProperty.MP_BASE_COLOR)
+    _connect_prop(custom, "OutEmissive", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    _connect_prop(c_met, "", unreal.MaterialProperty.MP_METALLIC)
+    _connect_prop(c_rgh, "", unreal.MaterialProperty.MP_ROUGHNESS)
+
+    def _fallback(m):
+        c = _make_vector_param(m, "Color", (0.18, 0.88, 0.78, 1.0), -420, -60)
+        e = _make_scalar_param(m, "EmissiveIntensity", 3.2, -420, 120)
+        mul = MEL.create_material_expression(m, unreal.MaterialExpressionMultiply, -180, 0)
+        _connect_expr(c, "RGB", mul, "A")
+        _connect_expr(e, "", mul, "B")
+        _connect_prop(c, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
+        _connect_prop(mul, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+
+    _finalize_material_with_fallback(mat, _fallback)
+    return mat
+
+
+def build_m_spacewar_interior_glass():
+    """Translucent dark-tinted cockpit canopy glass with aerospace Fresnel reflection sheen."""
+    mat = _get_or_create_material("M_SpacewarInteriorGlass")
+    mat.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("two_sided", True)
+
+    wn = MEL.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -560, -220)
+    cam_vec = MEL.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS, -560, -120)
+    p_color = _make_vector_param(mat, "Color", (0.06, 0.15, 0.22, 1.0), -560, -10)
+    p_base_op = _make_scalar_param(mat, "Opacity", 0.16, -560, 160)
+    p_fres_op = _make_scalar_param(mat, "FresnelOpacity", 0.46, -560, 250)
+    p_spec_tint = _make_scalar_param(mat, "SpecularTint", 0.55, -560, 340)
+
+    hlsl_code = """
+float3 nWorld = normalize(WorldNormal + float3(1e-5, 0.0, 0.0));
+float3 vDir = normalize(ViewDir + float3(1e-5, 0.0, 0.0));
+float ndotv = abs(dot(nWorld, vDir));
+float fresnel = pow(max(1.0 - ndotv, 1e-4), 3.4);
+
+float3 canopyGlow = lerp(Color * 0.45, Color * 1.45 + float3(0.18, 0.30, 0.38) * max(SpecularTint, 0.0), fresnel);
+OutOpacity = saturate(clamp(BaseOpacity, 0.02, 0.85) + fresnel * clamp(FresnelOpacity, 0.0, 0.90));
+return canopyGlow;
+""".strip()
+
+    custom = _make_custom_node(
+        mat,
+        description="SW_InteriorCanopyGlass",
+        code=hlsl_code,
+        output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+        input_specs=[
+            ("WorldNormal", wn, ""),
+            ("ViewDir", cam_vec, ""),
+            ("Color", p_color, "RGB"),
+            ("BaseOpacity", p_base_op, ""),
+            ("FresnelOpacity", p_fres_op, ""),
+            ("SpecularTint", p_spec_tint, ""),
+        ],
+        additional_outputs=[
+            ("OutOpacity", unreal.CustomMaterialOutputType.CMOT_FLOAT1),
+        ],
+    )
+    _connect_prop(custom, "return", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    _connect_prop(custom, "OutOpacity", unreal.MaterialProperty.MP_OPACITY)
+
+    def _fallback(m):
+        c = _make_vector_param(m, "Color", (0.06, 0.15, 0.22, 1.0), -420, -60)
+        op = _make_scalar_param(m, "Opacity", 0.22, -420, 120)
+        _connect_prop(c, "RGB", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        _connect_prop(op, "", unreal.MaterialProperty.MP_OPACITY)
+
+    _finalize_material_with_fallback(mat, _fallback)
+    return mat
+
+
 def generate_all_materials():
-    """Creates and compiles all 6 SPACEWAR materials under /Game/Spacewar/Materials/."""
-    _log(f"Authoring procedural DX12/SM6 materials in {MATERIALS_DIR}...")
+    """Creates and compiles all 11 SPACEWAR materials under /Game/Spacewar/Materials/."""
+    _log(f"Authoring procedural DX12/SM6 celestial & PBR interior materials in {MATERIALS_DIR}...")
     materials = {
         "M_SpacewarStar": build_m_spacewar_star(),
         "M_SpacewarPlanet": build_m_spacewar_planet(),
@@ -707,6 +1102,11 @@ def generate_all_materials():
         "M_SpacewarBlackHole": build_m_spacewar_black_hole(),
         "M_SpacewarStarfield": build_m_spacewar_starfield(),
         "M_SpacewarRing": build_m_spacewar_ring(),
+        "M_SpacewarNebula": build_m_spacewar_nebula(),
+        "M_SpacewarInteriorHull": build_m_spacewar_interior_hull(),
+        "M_SpacewarInteriorDeck": build_m_spacewar_interior_deck(),
+        "M_SpacewarInteriorEmissive": build_m_spacewar_interior_emissive(),
+        "M_SpacewarInteriorGlass": build_m_spacewar_interior_glass(),
     }
     _log(f"Created/updated {len(materials)} materials: {', '.join(materials.keys())}")
     return materials
@@ -738,14 +1138,31 @@ def generate_dorvi293_map() -> bool:
     if not EAL.does_directory_exist(MAPS_DIR):
         EAL.make_directory(MAPS_DIR)
 
-    _log(f"Creating deep-space playable map {DORVI293_MAP_PATH}...")
+    _log(f"Creating/updating deep-space playable map {DORVI293_MAP_PATH}...")
     level_sub = _get_level_editor_subsystem()
-    if level_sub is not None:
-        ok = level_sub.new_level(DORVI293_MAP_PATH, is_partitioned_world=False)
+    if EAL.does_asset_exist(DORVI293_MAP_PATH):
+        if level_sub is not None:
+            ok = level_sub.load_level(DORVI293_MAP_PATH)
+        else:
+            ok = unreal.EditorLevelLibrary.load_level(DORVI293_MAP_PATH)
+        if not ok:
+            raise RuntimeError(f"Failed to load existing level at {DORVI293_MAP_PATH}")
+        # Clean previously authored level actors so regenerating L_Dorvi293 stays strictly idempotent.
+        rebuild_classes = (
+            unreal.PostProcessVolume,
+            unreal.PlayerStart,
+            unreal.CameraActor,
+        )
+        for actor in _get_all_level_actors():
+            if isinstance(actor, rebuild_classes):
+                _destroy_actor(actor)
     else:
-        ok = unreal.EditorLevelLibrary.new_level(DORVI293_MAP_PATH)
-    if not ok:
-        raise RuntimeError(f"Failed to create blank level at {DORVI293_MAP_PATH}")
+        if level_sub is not None:
+            ok = level_sub.new_level(DORVI293_MAP_PATH, is_partitioned_world=False)
+        else:
+            ok = unreal.EditorLevelLibrary.new_level(DORVI293_MAP_PATH)
+        if not ok:
+            raise RuntimeError(f"Failed to create blank level at {DORVI293_MAP_PATH}")
 
     # Guarantee zero daytime sky, fog, clouds, or floor actors exist in the blank map.
     unwanted_classes = (
@@ -1229,6 +1646,471 @@ def capture_dorvi293_screenshots(output_dir: str, width: int = 1920, height: int
     return captured_paths
 
 
+def capture_sprint2_screenshots(output_dir: str, width: int = 1920, height: int = 1080):
+    """
+    Captures live GPU-rendered 1920x1080 RTX 4050 showcase frames for Sprint 2 (v0.6.0-alpha):
+      1. dorvi293_volumetric_nebula.png  — Volumetric ray-marched nebula + Dorvi-293 binary star, ringed planet & starfield
+      2. kestrel7_pbr_interior_panels.png — Uncheckered PBR MV Kestrel-7 interior with live 3D diegetic maintenance displays
+      3. dorvi293_combat_exchange.png     — Live 3D tactical combat projectile exchange (railgun, pulse laser, torpedo, shields)
+    All preview actors are strictly transient and destroyed before returning so L_Dorvi293.umap stays untouched.
+    """
+    world = _get_editor_world()
+    if world is None:
+        raise RuntimeError("No active editor UWorld available for Sprint 2 screenshot capture.")
+
+    sphere = EAL.load_asset("/Engine/BasicShapes/Sphere")
+    cube = EAL.load_asset("/Engine/BasicShapes/Cube")
+    cone = EAL.load_asset("/Engine/BasicShapes/Cone")
+    cylinder = EAL.load_asset("/Engine/BasicShapes/Cylinder")
+    plane = EAL.load_asset("/Engine/BasicShapes/Plane")
+
+    m_star = EAL.load_asset(f"{MATERIALS_DIR}/M_SpacewarStar")
+    m_planet = EAL.load_asset(f"{MATERIALS_DIR}/M_SpacewarPlanet")
+    m_atmo = EAL.load_asset(f"{MATERIALS_DIR}/M_SpacewarAtmosphere")
+    m_bh = EAL.load_asset(f"{MATERIALS_DIR}/M_SpacewarBlackHole")
+    m_starfield = EAL.load_asset(f"{MATERIALS_DIR}/M_SpacewarStarfield")
+    m_ring = EAL.load_asset(f"{MATERIALS_DIR}/M_SpacewarRing")
+    m_nebula = EAL.load_asset(f"{MATERIALS_DIR}/M_SpacewarNebula")
+    m_hull = EAL.load_asset(f"{MATERIALS_DIR}/M_SpacewarInteriorHull")
+    m_deck = EAL.load_asset(f"{MATERIALS_DIR}/M_SpacewarInteriorDeck")
+    m_emissive = EAL.load_asset(f"{MATERIALS_DIR}/M_SpacewarInteriorEmissive")
+    m_glass = EAL.load_asset(f"{MATERIALS_DIR}/M_SpacewarInteriorGlass")
+
+    for mat_asset in (
+        m_star, m_planet, m_atmo, m_bh, m_starfield, m_ring,
+        m_nebula, m_hull, m_deck, m_emissive, m_glass,
+    ):
+        if mat_asset is not None:
+            _recompile_material_safe(mat_asset)
+
+    spawned = []
+    captured_paths = []
+    os.makedirs(os.path.abspath(output_dir), exist_ok=True)
+
+    try:
+        # -------------------------------------------------------------------
+        # Shared Dorvi-293 + Volumetric Nebula + Starfield backdrop
+        # -------------------------------------------------------------------
+        star_loc = unreal.Vector(4600.0, -2400.0, 950.0)
+        star_mid = _create_mid(world, m_star)
+        if star_mid:
+            star_mid.set_vector_parameter_value("Color", unreal.LinearColor(1.0, 0.84, 0.56, 1.0))
+            star_mid.set_scalar_parameter_value("EmissiveIntensity", 5.0)
+        spawned.append(
+            _spawn_transient_mesh(
+                sphere, star_mid or m_star, star_loc, unreal.Rotator(0, 0, 0), unreal.Vector(14.0, 14.0, 14.0), "S2_Dorvi293A"
+            )
+        )
+
+        star_light = _spawn_actor(unreal.PointLight, star_loc, transient=True)
+        if star_light is not None:
+            plc = star_light.point_light_component
+            plc.set_mobility(unreal.ComponentMobility.MOVABLE)
+            plc.set_editor_property("use_inverse_squared_falloff", False)
+            plc.set_editor_property("light_falloff_exponent", 1.15)
+            plc.set_intensity(15.0)
+            plc.set_attenuation_radius(60000.0)
+            plc.set_light_color(unreal.LinearColor(1.0, 0.91, 0.76, 1.0))
+            spawned.append(star_light)
+
+        pulsar_loc = unreal.Vector(6600.0, 3100.0, 1650.0)
+        pulsar_mid = _create_mid(world, m_star)
+        if pulsar_mid:
+            pulsar_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.35, 0.82, 1.0, 1.0))
+            pulsar_mid.set_scalar_parameter_value("EmissiveIntensity", 6.5)
+            pulsar_mid.set_scalar_parameter_value("GranulationScale", 11.0)
+        spawned.append(
+            _spawn_transient_mesh(
+                sphere, pulsar_mid or m_star, pulsar_loc, unreal.Rotator(0, 0, 0), unreal.Vector(4.5, 4.5, 4.5), "S2_Dorvi293B_Pulsar"
+            )
+        )
+
+        # Layered Volumetric Nebula Pockets (M_SpacewarNebula ray-marched FBM + ionized filaments)
+        neb1_loc = unreal.Vector(5400.0, 1800.0, 1200.0)
+        neb1_mid = _create_mid(world, m_nebula)
+        if neb1_mid:
+            neb1_mid.set_vector_parameter_value("PrimaryColor", unreal.LinearColor(0.10, 0.42, 0.84, 1.0))
+            neb1_mid.set_vector_parameter_value("SecondaryColor", unreal.LinearColor(0.68, 0.18, 0.36, 1.0))
+            neb1_mid.set_vector_parameter_value("FilamentColor", unreal.LinearColor(1.0, 0.64, 0.28, 1.0))
+            neb1_mid.set_vector_parameter_value("LightDir", unreal.LinearColor(-0.25, -0.88, -0.10, 1.0))
+            neb1_mid.set_scalar_parameter_value("DensityScale", 1.75)
+            neb1_mid.set_scalar_parameter_value("AbsorptionCoeff", 1.85)
+            neb1_mid.set_scalar_parameter_value("AnisotropyG", 0.58)
+            neb1_mid.set_scalar_parameter_value("SeedOffset", 7.3)
+            neb1_mid.set_scalar_parameter_value("MaxSteps", 24.0)
+            neb1_mid.set_scalar_parameter_value("Intensity", 2.15)
+        spawned.append(
+            _spawn_transient_mesh(
+                sphere, neb1_mid or m_nebula, neb1_loc, unreal.Rotator(14.0, 22.0, -18.0), unreal.Vector(64.0, 48.0, 38.0), "S2_VolumetricNebula_Main"
+            )
+        )
+
+        neb2_loc = unreal.Vector(3400.0, -3900.0, -850.0)
+        neb2_mid = _create_mid(world, m_nebula)
+        if neb2_mid:
+            neb2_mid.set_vector_parameter_value("PrimaryColor", unreal.LinearColor(0.14, 0.56, 0.68, 1.0))
+            neb2_mid.set_vector_parameter_value("SecondaryColor", unreal.LinearColor(0.38, 0.18, 0.66, 1.0))
+            neb2_mid.set_vector_parameter_value("FilamentColor", unreal.LinearColor(0.45, 0.92, 1.0, 1.0))
+            neb2_mid.set_vector_parameter_value("LightDir", unreal.LinearColor(0.45, 0.62, 0.64, 1.0))
+            neb2_mid.set_scalar_parameter_value("DensityScale", 1.45)
+            neb2_mid.set_scalar_parameter_value("AbsorptionCoeff", 1.65)
+            neb2_mid.set_scalar_parameter_value("AnisotropyG", 0.50)
+            neb2_mid.set_scalar_parameter_value("SeedOffset", 19.8)
+            neb2_mid.set_scalar_parameter_value("MaxSteps", 20.0)
+            neb2_mid.set_scalar_parameter_value("Intensity", 1.85)
+        spawned.append(
+            _spawn_transient_mesh(
+                sphere, neb2_mid or m_nebula, neb2_loc, unreal.Rotator(-10.0, 15.0, 32.0), unreal.Vector(44.0, 34.0, 28.0), "S2_VolumetricNebula_Secondary"
+            )
+        )
+
+        # Hero Ringed Ocean Planet + Atmosphere + Banded Ring
+        planet_loc = unreal.Vector(0.0, 0.0, 0.0)
+        planet_mid = _create_mid(world, m_planet)
+        if planet_mid:
+            planet_mid.set_vector_parameter_value("PrimaryColor", unreal.LinearColor(0.06, 0.19, 0.44, 1.0))
+            planet_mid.set_vector_parameter_value("SecondaryColor", unreal.LinearColor(0.42, 0.36, 0.24, 1.0))
+            planet_mid.set_scalar_parameter_value("SeedOffset", 14.2)
+            planet_mid.set_scalar_parameter_value("CraterStrength", 0.18)
+            planet_mid.set_scalar_parameter_value("OceanLevel", 0.49)
+            planet_mid.set_scalar_parameter_value("VolcanicEmission", 0.0)
+        spawned.append(
+            _spawn_transient_mesh(
+                sphere, planet_mid or m_planet, planet_loc, unreal.Rotator(12.0, 0.0, 20.0), unreal.Vector(10.5, 10.5, 10.5), "S2_HeroPlanet"
+            )
+        )
+
+        sd_vec = unreal.Vector(star_loc.x - planet_loc.x, star_loc.y - planet_loc.y, star_loc.z - planet_loc.z)
+        sd_len = max(math.sqrt(sd_vec.x ** 2 + sd_vec.y ** 2 + sd_vec.z ** 2), 1e-4)
+        atmo_mid = _create_mid(world, m_atmo)
+        if atmo_mid:
+            atmo_mid.set_vector_parameter_value(
+                "SunDir", unreal.LinearColor(sd_vec.x / sd_len, sd_vec.y / sd_len, sd_vec.z / sd_len, 1.0)
+            )
+            atmo_mid.set_vector_parameter_value("RayleighColor", unreal.LinearColor(0.24, 0.58, 1.0, 1.0))
+            atmo_mid.set_scalar_parameter_value("OpticalDepth", 1.8)
+            atmo_mid.set_scalar_parameter_value("MieFactor", 0.55)
+            atmo_mid.set_scalar_parameter_value("Intensity", 2.8)
+        spawned.append(
+            _spawn_transient_mesh(
+                sphere, atmo_mid or m_atmo, planet_loc, unreal.Rotator(0, 0, 0), unreal.Vector(11.05, 11.05, 11.05), "S2_HeroAtmosphere"
+            )
+        )
+
+        ring_mid = _create_mid(world, m_ring)
+        if ring_mid:
+            ring_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.86, 0.79, 0.68, 1.0))
+            ring_mid.set_scalar_parameter_value("InnerRadiusRatio", 0.46)
+            ring_mid.set_scalar_parameter_value("OuterRadiusRatio", 0.98)
+            ring_mid.set_scalar_parameter_value("OpticalDepth", 0.85)
+            ring_mid.set_scalar_parameter_value("SeedOffset", 4.7)
+        spawned.append(
+            _spawn_transient_mesh(
+                plane, ring_mid or m_ring, planet_loc, unreal.Rotator(22.0, -14.0, 0.0), unreal.Vector(25.5, 25.5, 1.0), "S2_HeroRing"
+            )
+        )
+
+        # Black Hole Gravitational Anomaly
+        cam_loc_neb = unreal.Vector(-2650.0, -950.0, 720.0)
+        bh_loc = unreal.Vector(2400.0, 2250.0, 960.0)
+        to_cam = unreal.Vector(cam_loc_neb.x - bh_loc.x, cam_loc_neb.y - bh_loc.y, cam_loc_neb.z - bh_loc.z)
+        bh_rot = unreal.MathLibrary.make_rot_from_zy(to_cam, unreal.Vector(0.0, 0.22, 0.975))
+        bh_mid = _create_mid(world, m_bh)
+        if bh_mid:
+            bh_mid.set_scalar_parameter_value("SchwarzschildRadiusUV", 0.085)
+            bh_mid.set_scalar_parameter_value("DiskTiltY", 0.28)
+            bh_mid.set_scalar_parameter_value("Intensity", 2.4)
+        spawned.append(
+            _spawn_transient_mesh(
+                plane, bh_mid or m_bh, bh_loc, bh_rot, unreal.Vector(20.0, 20.0, 20.0), "S2_BlackHoleAnomaly"
+            )
+        )
+
+        # Multi-Spectral Instanced Starfield Backdrop
+        temps = [32000.0, 18000.0, 9200.0, 6800.0, 5778.0, 4400.0, 3200.0]
+        star_shell_r = 28000.0
+        golden_angle = math.pi * (3.0 - math.sqrt(5.0))
+        num_stars = 360
+        star_sys_cls = getattr(unreal, "SpacewarStarSystemActor", None)
+        if star_sys_cls is not None:
+            starfield_actor = _spawn_actor(star_sys_cls, unreal.Vector(0.0, 0.0, 0.0), transient=True)
+            starfield_actor.set_actor_label("S2_InstancedStarfield")
+            starfield_actor.primary_star_mesh.set_visibility(False)
+            starfield_actor.primary_star_light.set_intensity(0.0)
+            ism = starfield_actor.starfield_component
+            ism.set_static_mesh(sphere)
+            ism.set_cast_shadow(False)
+            if m_starfield is not None:
+                ism.set_material(0, m_starfield)
+            for i in range(num_stars):
+                y_n = 1.0 - (2.0 * (i + 0.5) / num_stars)
+                rad_xz = math.sqrt(max(0.0, 1.0 - y_n * y_n))
+                theta = golden_angle * i
+                sx = math.cos(theta) * rad_xz * star_shell_r
+                sy = math.sin(theta) * rad_xz * star_shell_r
+                sz = y_n * star_shell_r
+                scale_s = 0.55 + ((i * 37) % 100) / 100.0 * 1.45
+                idx = ism.add_instance(
+                    unreal.Transform(
+                        unreal.Vector(sx, sy, sz),
+                        unreal.Rotator(0.0, 0.0, 0.0),
+                        unreal.Vector(scale_s, scale_s, scale_s),
+                    ),
+                    True,
+                )
+                r_c, g_c, b_c = _kelvin_to_linear_rgb_py(temps[(i * 5) % len(temps)])
+                rel_mag = 0.55 + ((i * 19) % 100) / 100.0 * 1.75
+                ism.set_custom_data_value(idx, 0, float(r_c), False)
+                ism.set_custom_data_value(idx, 1, float(g_c), False)
+                ism.set_custom_data_value(idx, 2, float(b_c), False)
+                ism.set_custom_data_value(idx, 3, float(rel_mag), i == num_stars - 1)
+            spawned.append(starfield_actor)
+
+        # Frame 1: Volumetric Nebula + Dorvi-293 orbital vista
+        cam_rot_neb = _look_at_rotator(cam_loc_neb, unreal.Vector(1350.0, 350.0, 340.0))
+        captured_paths.append(
+            capture_scene_to_png(
+                world,
+                cam_loc_neb,
+                cam_rot_neb,
+                os.path.join(output_dir, "dorvi293_volumetric_nebula.png"),
+                width=width,
+                height=height,
+                fov_deg=60.0,
+            )
+        )
+
+        # -------------------------------------------------------------------
+        # Frame 2: Upgraded PBR MV Kestrel-7 Interior + Live 3D Maintenance Panels
+        # -------------------------------------------------------------------
+        interior_cls = getattr(unreal, "SpacewarInteriorActor", None)
+        if interior_cls is not None:
+            int_origin = unreal.Vector(0.0, 0.0, -25000.0)
+            interior_actor = _spawn_actor(interior_cls, int_origin, transient=True)
+            interior_actor.set_actor_label("S2_Kestrel7PBRInterior")
+
+            ship_cls = getattr(unreal, "SpacewarShipPawn", None)
+            if ship_cls is not None:
+                ship_ref = _spawn_actor(ship_cls, unreal.Vector(0.0, 0.0, -32000.0), transient=True)
+                if ship_ref is not None:
+                    spawned.append(ship_ref)
+                    if hasattr(interior_actor, "bind_ship_components"):
+                        interior_actor.bind_ship_components(
+                            ship_ref.interior_component,
+                            ship_ref.ship_systems_component,
+                        )
+
+            interior_actor.build_interior_geometry()
+            if hasattr(interior_actor, "update_lighting_from_ship_systems"):
+                interior_actor.update_lighting_from_ship_systems(0.016)
+            if hasattr(interior_actor, "update_station_status_visuals"):
+                interior_actor.update_station_status_visuals()
+            spawned.append(interior_actor)
+
+            cam_loc_int = unreal.Vector(int_origin.x - 235.0, int_origin.y + 112.0, int_origin.z + 156.0)
+            cam_rot_int = _look_at_rotator(
+                cam_loc_int,
+                unreal.Vector(int_origin.x + 250.0, int_origin.y - 10.0, int_origin.z + 128.0),
+            )
+            captured_paths.append(
+                capture_scene_to_png(
+                    world,
+                    cam_loc_int,
+                    cam_rot_int,
+                    os.path.join(output_dir, "kestrel7_pbr_interior_panels.png"),
+                    width=width,
+                    height=height,
+                    fov_deg=72.0,
+                )
+            )
+
+        # -------------------------------------------------------------------
+        # Frame 3: Live 3D Tactical Combat Projectile Exchange
+        # -------------------------------------------------------------------
+        combat_spawned = []
+        try:
+            kestrel_loc = unreal.Vector(-1850.0, -680.0, 420.0)
+            raider_loc = unreal.Vector(-420.0, 320.0, 620.0)
+            combat_dir = unreal.Vector(
+                raider_loc.x - kestrel_loc.x,
+                raider_loc.y - kestrel_loc.y,
+                raider_loc.z - kestrel_loc.z,
+            )
+            kestrel_rot = _look_at_rotator(kestrel_loc, raider_loc)
+            raider_rot = _look_at_rotator(raider_loc, kestrel_loc)
+
+            # MV Kestrel-7 hull (ceramic-titanium PBR + canopy glass + teal Helion thrusters)
+            kestrel_hull_mid = _create_mid(world, m_hull)
+            if kestrel_hull_mid:
+                kestrel_hull_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.32, 0.36, 0.42, 1.0))
+                kestrel_hull_mid.set_scalar_parameter_value("Metallic", 0.42)
+                kestrel_hull_mid.set_scalar_parameter_value("Roughness", 0.42)
+            # Cone points +Z by default; tilt -90 pitch so nose points along forward +X
+            kestrel_cone_rot = unreal.Rotator(kestrel_rot.roll, kestrel_rot.pitch - 90.0, kestrel_rot.yaw)
+            combat_spawned.append(
+                _spawn_transient_mesh(
+                    cone, kestrel_hull_mid or m_hull, kestrel_loc, kestrel_cone_rot, unreal.Vector(2.2, 1.4, 3.6), "S2_Combat_KestrelHull"
+                )
+            )
+            thruster_teal = _create_mid(world, m_emissive)
+            if thruster_teal:
+                thruster_teal.set_vector_parameter_value("Color", unreal.LinearColor(0.18, 0.90, 0.85, 1.0))
+                thruster_teal.set_scalar_parameter_value("EmissiveIntensity", 8.0)
+            kestrel_aft = unreal.Vector(
+                kestrel_loc.x - combat_dir.x * 0.11,
+                kestrel_loc.y - combat_dir.y * 0.11,
+                kestrel_loc.z - combat_dir.z * 0.11,
+            )
+            combat_spawned.append(
+                _spawn_transient_mesh(
+                    sphere, thruster_teal or m_emissive, kestrel_aft, unreal.Rotator(0, 0, 0), unreal.Vector(0.95, 0.95, 0.95), "S2_Combat_KestrelDrive"
+                )
+            )
+
+            # Hostile Vespera Raider-4 + shield shimmer shell
+            raider_cls = getattr(unreal, "SpacewarEnemyShipActor", None)
+            if raider_cls is not None:
+                raider_actor = _spawn_actor(raider_cls, raider_loc, raider_rot, transient=True)
+                if raider_actor is not None:
+                    raider_actor.set_actor_label("S2_Combat_VesperaRaider")
+                    combat_spawned.append(raider_actor)
+            else:
+                raider_hull_mid = _create_mid(world, m_hull)
+                if raider_hull_mid:
+                    raider_hull_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.32, 0.11, 0.11, 1.0))
+                raider_cone_rot = unreal.Rotator(raider_rot.roll, raider_rot.pitch - 90.0, raider_rot.yaw)
+                combat_spawned.append(
+                    _spawn_transient_mesh(
+                        cone, raider_hull_mid or m_hull, raider_loc, raider_cone_rot, unreal.Vector(2.4, 1.8, 3.4), "S2_Combat_RaiderHull"
+                    )
+                )
+
+            # Raider shield impact shell (glowing directional amber-cyan deflector hit)
+            shield_mid = _create_mid(world, m_atmo)
+            if shield_mid:
+                cd_len = max(math.sqrt(combat_dir.x ** 2 + combat_dir.y ** 2 + combat_dir.z ** 2), 1e-4)
+                shield_mid.set_vector_parameter_value(
+                    "SunDir",
+                    unreal.LinearColor(-combat_dir.x / cd_len, -combat_dir.y / cd_len, -combat_dir.z / cd_len, 1.0),
+                )
+                shield_mid.set_vector_parameter_value("RayleighColor", unreal.LinearColor(0.95, 0.55, 0.22, 1.0))
+                shield_mid.set_scalar_parameter_value("OpticalDepth", 2.4)
+                shield_mid.set_scalar_parameter_value("MieFactor", 0.9)
+                shield_mid.set_scalar_parameter_value("Intensity", 4.5)
+            combat_spawned.append(
+                _spawn_transient_mesh(
+                    sphere, shield_mid or m_atmo, raider_loc, unreal.Rotator(0, 0, 0), unreal.Vector(4.4, 4.4, 4.4), "S2_Combat_RaiderShieldHit"
+                )
+            )
+
+            # 3D Combat Projectiles in flight: Railgun amber slug, Pulse Laser cyan bolt, Guided Torpedo
+            amber_slug_mid = _create_mid(world, m_emissive)
+            if amber_slug_mid:
+                amber_slug_mid.set_vector_parameter_value("Color", unreal.LinearColor(1.0, 0.68, 0.16, 1.0))
+                amber_slug_mid.set_scalar_parameter_value("EmissiveIntensity", 14.0)
+            cyan_bolt_mid = _create_mid(world, m_emissive)
+            if cyan_bolt_mid:
+                cyan_bolt_mid.set_vector_parameter_value("Color", unreal.LinearColor(0.28, 0.95, 1.0, 1.0))
+                cyan_bolt_mid.set_scalar_parameter_value("EmissiveIntensity", 16.0)
+            red_salvo_mid = _create_mid(world, m_emissive)
+            if red_salvo_mid:
+                red_salvo_mid.set_vector_parameter_value("Color", unreal.LinearColor(1.0, 0.22, 0.12, 1.0))
+                red_salvo_mid.set_scalar_parameter_value("EmissiveIntensity", 14.0)
+
+            bolt_rot = unreal.Rotator(kestrel_rot.roll, kestrel_rot.pitch - 90.0, kestrel_rot.yaw)
+
+            def _lerp_vec(a, b, t, off=(0.0, 0.0, 0.0)):
+                return unreal.Vector(
+                    a.x + (b.x - a.x) * t + off[0],
+                    a.y + (b.y - a.y) * t + off[1],
+                    a.z + (b.z - a.z) * t + off[2],
+                )
+
+            # Outbound Kestrel-7 kinetic railgun slugs (amber)
+            for idx, frac_t in enumerate((0.28, 0.56, 0.84)):
+                combat_spawned.append(
+                    _spawn_transient_mesh(
+                        cylinder,
+                        amber_slug_mid or m_emissive,
+                        _lerp_vec(kestrel_loc, raider_loc, frac_t, (0.0, -18.0, 12.0)),
+                        bolt_rot,
+                        unreal.Vector(0.14, 0.14, 2.2),
+                        f"S2_Combat_RailgunSlug_{idx}",
+                    )
+                )
+
+            # Outbound Kestrel-7 pulse laser beam bolt (cyan-white)
+            combat_spawned.append(
+                _spawn_transient_mesh(
+                    cylinder,
+                    cyan_bolt_mid or m_emissive,
+                    _lerp_vec(kestrel_loc, raider_loc, 0.44, (0.0, 26.0, -14.0)),
+                    bolt_rot,
+                    unreal.Vector(0.10, 0.10, 4.4),
+                    "S2_Combat_PulseLaserBolt",
+                )
+            )
+
+            # Outbound Guided Torpedo curving high-arc toward raider
+            torp_loc = _lerp_vec(kestrel_loc, raider_loc, 0.66, (0.0, 95.0, 115.0))
+            combat_spawned.append(
+                _spawn_transient_mesh(
+                    sphere,
+                    star_mid or m_star,
+                    torp_loc,
+                    unreal.Rotator(0, 0, 0),
+                    unreal.Vector(0.42, 0.42, 0.42),
+                    "S2_Combat_GuidedTorpedo",
+                )
+            )
+
+            # Inbound Vespera Raider crimson return salvo
+            for idx, frac_t in enumerate((0.24, 0.62)):
+                combat_spawned.append(
+                    _spawn_transient_mesh(
+                        cylinder,
+                        red_salvo_mid or m_emissive,
+                        _lerp_vec(raider_loc, kestrel_loc, frac_t, (0.0, -64.0, -34.0)),
+                        bolt_rot,
+                        unreal.Vector(0.13, 0.13, 2.6),
+                        f"S2_Combat_RaiderSalvo_{idx}",
+                    )
+                )
+
+            # Local combat fill light so hull ceramic panels read cleanly against deep space
+            combat_light = _spawn_actor(unreal.PointLight, unreal.Vector(-1200.0, -180.0, 720.0), transient=True)
+            if combat_light is not None:
+                cplc = combat_light.point_light_component
+                cplc.set_mobility(unreal.ComponentMobility.MOVABLE)
+                cplc.set_editor_property("use_inverse_squared_falloff", False)
+                cplc.set_intensity(6.5)
+                cplc.set_attenuation_radius(6000.0)
+                cplc.set_light_color(unreal.LinearColor(1.0, 0.78, 0.55, 1.0))
+                combat_spawned.append(combat_light)
+
+            cam_loc_combat = unreal.Vector(-2380.0, -1080.0, 640.0)
+            cam_rot_combat = _look_at_rotator(cam_loc_combat, unreal.Vector(-620.0, 120.0, 560.0))
+            captured_paths.append(
+                capture_scene_to_png(
+                    world,
+                    cam_loc_combat,
+                    cam_rot_combat,
+                    os.path.join(output_dir, "dorvi293_combat_exchange.png"),
+                    width=width,
+                    height=height,
+                    fov_deg=54.0,
+                )
+            )
+        finally:
+            for c_actor in combat_spawned:
+                _destroy_actor(c_actor)
+    finally:
+        for actor in spawned:
+            _destroy_actor(actor)
+
+    return captured_paths
+
+
 # ---------------------------------------------------------------------------
 # CLI Entry Point
 # ---------------------------------------------------------------------------
@@ -1238,6 +2120,12 @@ def _parse_args(argv):
     parser.add_argument("--skip-materials", action="store_true", help="Do not generate/rebuild materials.")
     parser.add_argument("--skip-map", action="store_true", help="Do not regenerate /Game/Spacewar/Maps/L_Dorvi293.")
     parser.add_argument("--capture-dir", default=os.environ.get("SPACEWAR_CAPTURE_DIR", ""), help="Output dir for RTX 4050 PNG captures.")
+    parser.add_argument(
+        "--capture-mode",
+        choices=("sprint2", "sprint1", "all"),
+        default=os.environ.get("SPACEWAR_CAPTURE_MODE", "sprint2"),
+        help="Which RTX 4050 showcase capture suite to execute when --capture-dir is set (default: sprint2).",
+    )
     parser.add_argument(
         "--capture-only",
         action="store_true",
@@ -1272,7 +2160,11 @@ def main(argv=None) -> int:
                 level_sub.load_level(DORVI293_MAP_PATH)
             else:
                 unreal.EditorLevelLibrary.load_level(DORVI293_MAP_PATH)
-        paths = capture_dorvi293_screenshots(args.capture_dir, width=width, height=height)
+        paths = []
+        if args.capture_mode in ("sprint1", "all"):
+            paths.extend(capture_dorvi293_screenshots(args.capture_dir, width=width, height=height))
+        if args.capture_mode in ("sprint2", "all"):
+            paths.extend(capture_sprint2_screenshots(args.capture_dir, width=width, height=height))
         for p in paths:
             _log(f"SCREENSHOT_READY: {p}")
 

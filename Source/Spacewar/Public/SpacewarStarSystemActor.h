@@ -51,6 +51,9 @@ public:
     int32 GetBuiltAtmosphereCount() const { return AtmosphereMeshes.Num(); }
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
+    int32 GetBuiltNebulaCount() const { return NebulaMeshes.Num(); }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
     bool IsUsingAuthoredMaterials() const { return bUsingAuthoredMaterials; }
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|StarSystem")
@@ -110,6 +113,9 @@ private:
 
     UPROPERTY()
     TArray<TObjectPtr<UStaticMeshComponent>> RingMeshes;
+
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> NebulaMeshes;
 
     UPROPERTY()
     TObjectPtr<UStaticMeshComponent> BeaconMesh;

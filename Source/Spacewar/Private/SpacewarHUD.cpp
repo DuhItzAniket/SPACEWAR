@@ -18,6 +18,7 @@
 #include "SpacewarInteriorComponent.h"
 #include "SpacewarShipPawn.h"
 #include "SpacewarShipSystemsComponent.h"
+#include "SpacewarTacticalHudRenderer.h"
 #include "SpacewarTransitController.h"
 #include "SpacewarUniverseSubsystem.h"
 
@@ -104,16 +105,16 @@ void ASpacewarHUD::DrawHUD()
         }
         if (Crew && Crew->IsActiveInInterior())
         {
-            DrawText(TEXT("WASD: Walk | Mouse: Look | E: Interact | I: Isolate | R: Repair"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f); Ry += 16.0f;
+            DrawText(TEXT("WASD: Walk | E: Interact | I: Isolate | R: Repair | T: Door"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f); Ry += 16.0f;
             DrawText(TEXT("F: Pilot Seat | 1-4: Compartments | L: Helmet Light"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f);
         }
         else
         {
-            DrawText(TEXT("WASD/Space/Ctrl: Thrust | Q/E: Roll | V: Cam | Z: Assist"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f); Ry += 16.0f;
-            DrawText(TEXT("F: Seat | Tab: Scan | M: System Map | G: Galaxy | [/]: Target | J: Jump"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f);
+            DrawText(TEXT("WASD/Space/Ctrl: Thrust | Q/E: Roll | 1-3: Wpns | LMB: Fire | V/Z"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f); Ry += 16.0f;
+            DrawText(TEXT("F: Seat | Tab: Scan | M: 2.5D Map | G: Galaxy | J: Jump | Y/N: Act I"), FLinearColor(0.8f, 0.85f, 0.9f, 0.9f), Rx + 12.0f, Ry, Font, 0.9f);
         }
 
-        // On-foot reticle & diegetic station/bulkhead interaction prompt
+        // On-foot reticle & diegetic station/bulkhead interaction prompt + live status bar
         if (Crew && Crew->IsActiveInInterior())
         {
             const float Cx = Canvas->ClipX * 0.5f;
@@ -124,28 +125,38 @@ void ASpacewarHUD::DrawHUD()
             const FString Prompt = Crew->GetFocusedInteractionPrompt();
             if (!Prompt.IsEmpty())
             {
-                const float BoxW = 460.0f;
+                const float BoxW = 500.0f;
                 const float BoxX = Cx - BoxW * 0.5f;
-                const float BoxY = Cy + 36.0f;
-                DrawRect(PanelBg, BoxX, BoxY, BoxW, 34.0f);
-                DrawText(Prompt, Amber, BoxX + 14.0f, BoxY + 9.0f, Font, 1.05f);
+                const float BoxY = Cy + 34.0f;
+                DrawRect(PanelBg, BoxX, BoxY, BoxW, 32.0f);
+                DrawText(Prompt, Amber, BoxX + 14.0f, BoxY + 8.0f, Font, 1.02f);
+            }
+
+            const FString StationStatus = Crew->GetFocusedStationStatusText();
+            if (!StationStatus.IsEmpty())
+            {
+                const float BoxW = 620.0f;
+                const float BoxX = Cx - BoxW * 0.5f;
+                const float BoxY = Cy + 72.0f;
+                DrawRect(PanelBg, BoxX, BoxY, BoxW, 28.0f);
+                DrawText(StationStatus, Teal, BoxX + 14.0f, BoxY + 6.0f, Font, 0.92f);
             }
 
             const FString StatusMsg = Crew->GetLastInteractionStatus();
             if (!StatusMsg.IsEmpty())
             {
-                const float BoxW = 460.0f;
+                const float BoxW = 500.0f;
                 const float BoxX = Cx - BoxW * 0.5f;
-                const float BoxY = Cy + 78.0f;
-                DrawRect(PanelBg, BoxX, BoxY, BoxW, 28.0f);
-                DrawText(StatusMsg, Teal, BoxX + 14.0f, BoxY + 6.0f, Font, 0.95f);
+                const float BoxY = Cy + 106.0f;
+                DrawRect(PanelBg, BoxX, BoxY, BoxW, 26.0f);
+                DrawText(StatusMsg, FLinearColor(0.84f, 0.90f, 0.92f, 0.95f), BoxX + 14.0f, BoxY + 5.0f, Font, 0.9f);
             }
         }
 
         // Bottom-right panel: Nearest hostile target telemetry
+        ASpacewarEnemyShipActor* NearestEnemy = nullptr;
         if (UWorld* World = GetWorld())
         {
-            ASpacewarEnemyShipActor* NearestEnemy = nullptr;
             double BestDist = TNumericLimits<double>::Max();
             for (TActorIterator<ASpacewarEnemyShipActor> It(World); It; ++It)
             {
@@ -167,17 +178,46 @@ void ASpacewarHUD::DrawHUD()
             }
         }
 
+        const FBox2D ViewportBounds(FVector2D::ZeroVector, FVector2D(Canvas->ClipX, Canvas->ClipY));
+        const float WorldTimeSec = GetWorld() ? static_cast<float>(GetWorld()->GetTimeSeconds()) : 0.0f;
+
         if (Ship->TransitController && Ship->TransitController->IsGalaxyMapVisible())
         {
             FSpacewarGalaxyMapRenderer::DrawGalaxyMap(
                 Canvas,
                 Font,
-                FBox2D(FVector2D::ZeroVector, FVector2D(Canvas->ClipX, Canvas->ClipY)),
+                ViewportBounds,
                 Ship->TransitController);
         }
         else if (Ship->IsStarSystemMapVisible())
         {
-            DrawStarSystemMap(Canvas->ClipX * 0.5f, Canvas->ClipY * 0.5f, FMath::Min(Canvas->ClipX, Canvas->ClipY) * 0.34f);
+            FSpacewarTacticalHudRenderer::DrawStarSystemMap25D(
+                Canvas,
+                Font,
+                ViewportBounds,
+                Univ,
+                Ship,
+                NearestEnemy,
+                WorldTimeSec);
+        }
+        else
+        {
+            const FSpacewarTacticalHudState TacticalState = Ship->BuildTacticalHudState();
+            FSpacewarTacticalHudRenderer::DrawCombatTacticalOverlay(
+                Canvas,
+                Font,
+                ViewportBounds,
+                GetOwningPlayerController(),
+                Ship,
+                NearestEnemy,
+                TacticalState);
+            FSpacewarTacticalHudRenderer::DrawExplorationAndNarrativeOverlay(
+                Canvas,
+                Font,
+                ViewportBounds,
+                Ship,
+                Univ,
+                TacticalState);
         }
     }
 }

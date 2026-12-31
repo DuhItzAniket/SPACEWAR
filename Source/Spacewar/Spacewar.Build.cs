@@ -18,6 +18,7 @@ public class Spacewar : ModuleRules
             "InputCore",
             "EnhancedInput",
             "RenderCore",
+            "AudioMixer",
             "SpacewarCore",
             "SpacewarRendering"
         });

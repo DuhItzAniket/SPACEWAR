@@ -21,13 +21,19 @@ enum class ESpacewarMaterialSlot : uint8
     Atmosphere UMETA(DisplayName = "Atmosphere"),
     BlackHole UMETA(DisplayName = "Black Hole"),
     Starfield UMETA(DisplayName = "Starfield"),
-    Ring UMETA(DisplayName = "Planetary Ring")
+    Ring UMETA(DisplayName = "Planetary Ring"),
+    Nebula UMETA(DisplayName = "Volumetric Nebula"),
+    InteriorHull UMETA(DisplayName = "Interior Hull PBR"),
+    InteriorDeck UMETA(DisplayName = "Interior Deck PBR"),
+    InteriorEmissive UMETA(DisplayName = "Interior Emissive"),
+    InteriorGlass UMETA(DisplayName = "Interior Canopy Glass")
 };
 
 /**
- * Safe runtime material loader for SPACEWAR's procedural DX12/SM6 materials.
- * Verifies package existence prior to LoadObject so missing/unauthored assets never
- * spam linker warnings and always fall back cleanly to Engine BasicShapeMaterial.
+ * Safe runtime material loader for SPACEWAR's procedural DX12/SM6 celestial and
+ * PBR interior materials. Verifies package existence prior to LoadObject so
+ * missing/unauthored assets never spam linker warnings and always fall back
+ * cleanly to Engine BasicShapeMaterial.
  */
 UCLASS()
 class SPACEWARRENDERING_API USpacewarMaterialLibrary : public UBlueprintFunctionLibrary
@@ -47,6 +53,16 @@ public:
         TEXT("/Game/Spacewar/Materials/M_SpacewarStarfield.M_SpacewarStarfield");
     static constexpr const TCHAR* RingMaterialPath =
         TEXT("/Game/Spacewar/Materials/M_SpacewarRing.M_SpacewarRing");
+    static constexpr const TCHAR* NebulaMaterialPath =
+        TEXT("/Game/Spacewar/Materials/M_SpacewarNebula.M_SpacewarNebula");
+    static constexpr const TCHAR* InteriorHullMaterialPath =
+        TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorHull.M_SpacewarInteriorHull");
+    static constexpr const TCHAR* InteriorDeckMaterialPath =
+        TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorDeck.M_SpacewarInteriorDeck");
+    static constexpr const TCHAR* InteriorEmissiveMaterialPath =
+        TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorEmissive.M_SpacewarInteriorEmissive");
+    static constexpr const TCHAR* InteriorGlassMaterialPath =
+        TEXT("/Game/Spacewar/Materials/M_SpacewarInteriorGlass.M_SpacewarInteriorGlass");
     static constexpr const TCHAR* FallbackBasicMaterialPath =
         TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
 
@@ -81,4 +97,20 @@ public:
         ESpacewarMaterialSlot Slot,
         bool bAllowFallback,
         bool& bOutUsedFallback);
+
+    /** Convenience loaders for Sprint 2 Volumetric Nebula and MV Kestrel-7 PBR interior materials. */
+    UFUNCTION(BlueprintCallable, Category = "SPACEWAR|Rendering")
+    static UMaterialInterface* LoadNebulaMaterial(bool bAllowFallback = true);
+
+    UFUNCTION(BlueprintCallable, Category = "SPACEWAR|Rendering")
+    static UMaterialInterface* LoadInteriorHullMaterial(bool bAllowFallback = true);
+
+    UFUNCTION(BlueprintCallable, Category = "SPACEWAR|Rendering")
+    static UMaterialInterface* LoadInteriorDeckMaterial(bool bAllowFallback = true);
+
+    UFUNCTION(BlueprintCallable, Category = "SPACEWAR|Rendering")
+    static UMaterialInterface* LoadInteriorEmissiveMaterial(bool bAllowFallback = true);
+
+    UFUNCTION(BlueprintCallable, Category = "SPACEWAR|Rendering")
+    static UMaterialInterface* LoadInteriorGlassMaterial(bool bAllowFallback = true);
 };

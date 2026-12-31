@@ -4,9 +4,11 @@
 #include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/PackageName.h"
 #include "Spacewar.h"
 #include "SpacewarShipPawn.h"
 #include "SpacewarShipSystemsComponent.h"
@@ -14,26 +16,34 @@
 
 namespace
 {
-// Visual Style Guide ("Industrial Celestial Cartography") palette.
-const FLinearColor kMatteSlateWall(0.11f, 0.13f, 0.16f, 1.0f);
-const FLinearColor kDarkBulkhead(0.15f, 0.18f, 0.22f, 1.0f);
-const FLinearColor kDeckFloor(0.08f, 0.09f, 0.11f, 1.0f);
-const FLinearColor kDeckWalkwayStrip(0.17f, 0.20f, 0.24f, 1.0f);
-const FLinearColor kCeilingTruss(0.13f, 0.15f, 0.18f, 1.0f);
-const FLinearColor kConsoleChassis(0.19f, 0.22f, 0.26f, 1.0f);
-const FLinearColor kCeramicTile(0.35f, 0.34f, 0.30f, 1.0f);
-const FLinearColor kDoorLeafMetal(0.18f, 0.21f, 0.26f, 1.0f);
+// Visual Style Guide ("Industrial Celestial Cartography") PBR palette.
+const FLinearColor kMatteSlateWall(0.14f, 0.17f, 0.21f, 1.0f);
+const FLinearColor kDarkBulkhead(0.18f, 0.21f, 0.26f, 1.0f);
+const FLinearColor kDeckFloor(0.10f, 0.12f, 0.15f, 1.0f);
+const FLinearColor kDeckWalkwayStrip(0.20f, 0.24f, 0.29f, 1.0f);
+const FLinearColor kCeilingTruss(0.15f, 0.18f, 0.22f, 1.0f);
+const FLinearColor kConsoleChassis(0.21f, 0.25f, 0.30f, 1.0f);
+const FLinearColor kCeramicTile(0.38f, 0.36f, 0.32f, 1.0f);
+const FLinearColor kDoorLeafMetal(0.20f, 0.24f, 0.30f, 1.0f);
+const FLinearColor kCanopyGlassTint(0.10f, 0.22f, 0.26f, 0.22f);
 
 const FLinearColor kCoolantTeal(0.14f, 0.72f, 0.68f, 1.0f);
 const FLinearColor kPowerOchre(0.86f, 0.56f, 0.14f, 1.0f);
 const FLinearColor kOxygenChalk(0.84f, 0.87f, 0.90f, 1.0f);
 const FLinearColor kHazardOrange(0.94f, 0.48f, 0.10f, 1.0f);
 
-const FLinearColor kStatusTeal(0.26f, 1.30f, 1.22f, 1.0f);
-const FLinearColor kStatusAmber(1.40f, 0.86f, 0.22f, 1.0f);
-const FLinearColor kStatusRed(1.50f, 0.22f, 0.14f, 1.0f);
-const FLinearColor kStatusOffline(0.36f, 0.26f, 0.12f, 1.0f);
-const FLinearColor kReactorPlasmaNominal(0.28f, 1.35f, 1.65f, 1.0f);
+const FLinearColor kStatusTeal(0.22f, 0.92f, 0.86f, 1.0f);
+const FLinearColor kStatusAmber(0.98f, 0.64f, 0.16f, 1.0f);
+const FLinearColor kStatusRed(1.0f, 0.16f, 0.10f, 1.0f);
+const FLinearColor kStatusIsolated(0.40f, 0.58f, 0.80f, 1.0f);
+const FLinearColor kStatusOffline(0.90f, 0.34f, 0.12f, 1.0f);
+const FLinearColor kReactorPlasmaNominal(0.24f, 0.92f, 1.0f, 1.0f);
+
+const FColor kTextTeal(72, 238, 224, 255);
+const FColor kTextAmber(248, 178, 56, 255);
+const FColor kTextRed(255, 68, 48, 255);
+const FColor kTextIsolated(132, 178, 226, 255);
+const FColor kTextOffline(232, 118, 64, 255);
 
 constexpr float kBulkheadHalfThicknessCm = 7.0f;
 constexpr float kDoorwayHalfWidthCm = 74.0f;
@@ -44,6 +54,9 @@ constexpr float kDoorLeafOpenYCm = 114.0f;
 constexpr float kDoor1XCm = 260.0f;
 constexpr float kDoor2XCm = -260.0f;
 constexpr float kDoor3XCm = -640.0f;
+
+constexpr float kStationDisplayWorldSizeCm = 7.2f;
+constexpr float kDoorLabelWorldSizeCm = 6.4f;
 } // namespace
 
 ASpacewarInteriorActor::ASpacewarInteriorActor()
@@ -101,6 +114,13 @@ ASpacewarInteriorActor::ASpacewarInteriorActor()
     ReactorCoreLight->SetIntensity(1400.0f);
     ReactorCoreLight->SetLightColor(FLinearColor(0.22f, 0.88f, 0.96f));
 
+    AirlockPressureWarningLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("AirlockPressureWarningLight"));
+    AirlockPressureWarningLight->SetupAttachment(AirlockRoot);
+    AirlockPressureWarningLight->SetRelativeLocation(FVector(-856.0f, 0.0f, 206.0f));
+    AirlockPressureWarningLight->SetAttenuationRadius(460.0f);
+    AirlockPressureWarningLight->SetIntensity(280.0f);
+    AirlockPressureWarningLight->SetLightColor(FLinearColor(1.0f, 0.14f, 0.08f));
+
     static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeFinder(TEXT("/Engine/BasicShapes/Cube.Cube"));
     if (CubeFinder.Succeeded())
     {
@@ -123,6 +143,12 @@ ASpacewarInteriorActor::ASpacewarInteriorActor()
     if (MatFinder.Succeeded())
     {
         BasicShapeMaterialAsset = MatFinder.Object;
+    }
+
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> DefaultMatFinder(TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"));
+    if (DefaultMatFinder.Succeeded())
+    {
+        DefaultFallbackMaterialAsset = DefaultMatFinder.Object;
     }
 }
 
@@ -164,6 +190,28 @@ void ASpacewarInteriorActor::Tick(float DeltaTime)
     UpdateStationStatusVisuals();
 }
 
+UMaterialInterface* ASpacewarInteriorActor::TryLoadAuthoredMaterial(
+    const TCHAR* PackagePath,
+    const TCHAR* ObjectPath,
+    bool& bOutAuthored) const
+{
+    bOutAuthored = false;
+    if (PackagePath && ObjectPath && FPackageName::DoesPackageExist(PackagePath))
+    {
+        if (UMaterialInterface* AuthoredMat = LoadObject<UMaterialInterface>(nullptr, ObjectPath))
+        {
+            bOutAuthored = true;
+            return AuthoredMat;
+        }
+    }
+
+    if (BasicShapeMaterialAsset)
+    {
+        return BasicShapeMaterialAsset.Get();
+    }
+    return DefaultFallbackMaterialAsset.Get();
+}
+
 void ASpacewarInteriorActor::EnsureBasicShapeAssets()
 {
     if (!CubeMeshAsset)
@@ -182,19 +230,85 @@ void ASpacewarInteriorActor::EnsureBasicShapeAssets()
     {
         BasicShapeMaterialAsset = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     }
+    if (!DefaultFallbackMaterialAsset)
+    {
+        DefaultFallbackMaterialAsset = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial"));
+    }
+
+    // Load Sprint 2 authored uncheckered PBR interior materials with safe fallback.
+    InteriorHullMaterial = TryLoadAuthoredMaterial(InteriorHullMaterialPkg, InteriorHullMaterialObj, bUsingAuthoredHullMaterial);
+    InteriorDeckMaterial = TryLoadAuthoredMaterial(InteriorDeckMaterialPkg, InteriorDeckMaterialObj, bUsingAuthoredDeckMaterial);
+    InteriorEmissiveMaterial = TryLoadAuthoredMaterial(InteriorEmissiveMaterialPkg, InteriorEmissiveMaterialObj, bUsingAuthoredEmissiveMaterial);
+    InteriorGlassMaterial = TryLoadAuthoredMaterial(InteriorGlassMaterialPkg, InteriorGlassMaterialObj, bUsingAuthoredGlassMaterial);
 }
 
-UMaterialInstanceDynamic* ASpacewarInteriorActor::CreateTintedMaterial(const FLinearColor& Color)
+UMaterialInterface* ASpacewarInteriorActor::GetSurfaceBaseMaterial(ESpacewarInteriorSurfaceType SurfaceType) const
 {
-    if (!BasicShapeMaterialAsset)
+    switch (SurfaceType)
+    {
+    case ESpacewarInteriorSurfaceType::Hull:     return InteriorHullMaterial.Get();
+    case ESpacewarInteriorSurfaceType::Deck:     return InteriorDeckMaterial.Get();
+    case ESpacewarInteriorSurfaceType::Emissive: return InteriorEmissiveMaterial.Get();
+    case ESpacewarInteriorSurfaceType::Glass:    return InteriorGlassMaterial.Get();
+    }
+    return InteriorHullMaterial ? InteriorHullMaterial.Get() : BasicShapeMaterialAsset.Get();
+}
+
+void ASpacewarInteriorActor::ApplyColorToMID(
+    UMaterialInstanceDynamic* MID,
+    ESpacewarInteriorSurfaceType SurfaceType,
+    const FLinearColor& Color,
+    float EmissiveStrength) const
+{
+    if (!MID)
+    {
+        return;
+    }
+
+    // Set exact authored parameter names (matching Tools/ue59_generate_assets.py M_SpacewarInterior*).
+    const FLinearColor EffectiveColor = (SurfaceType == ESpacewarInteriorSurfaceType::Emissive && !bUsingAuthoredEmissiveMaterial)
+        ? FLinearColor(Color.R * EmissiveStrength, Color.G * EmissiveStrength, Color.B * EmissiveStrength, Color.A)
+        : Color;
+
+    MID->SetVectorParameterValue(TEXT("Color"), EffectiveColor);
+
+    switch (SurfaceType)
+    {
+    case ESpacewarInteriorSurfaceType::Hull:
+        MID->SetScalarParameterValue(TEXT("Roughness"), 0.54f);
+        MID->SetScalarParameterValue(TEXT("Metallic"), 0.28f);
+        break;
+    case ESpacewarInteriorSurfaceType::Deck:
+        MID->SetScalarParameterValue(TEXT("Roughness"), 0.40f);
+        MID->SetScalarParameterValue(TEXT("Metallic"), 0.68f);
+        break;
+    case ESpacewarInteriorSurfaceType::Emissive:
+        MID->SetScalarParameterValue(TEXT("EmissiveIntensity"), EmissiveStrength);
+        break;
+    case ESpacewarInteriorSurfaceType::Glass:
+        MID->SetScalarParameterValue(TEXT("Opacity"), FMath::Clamp(Color.A, 0.08f, 0.35f));
+        MID->SetScalarParameterValue(TEXT("BaseOpacity"), FMath::Clamp(Color.A, 0.08f, 0.35f));
+        MID->SetScalarParameterValue(TEXT("FresnelOpacity"), 0.46f);
+        MID->SetScalarParameterValue(TEXT("SpecularTint"), 0.55f);
+        break;
+    }
+}
+
+UMaterialInstanceDynamic* ASpacewarInteriorActor::CreateSurfaceMaterial(
+    ESpacewarInteriorSurfaceType SurfaceType,
+    const FLinearColor& Color,
+    float EmissiveStrength)
+{
+    UMaterialInterface* BaseMat = GetSurfaceBaseMaterial(SurfaceType);
+    if (!BaseMat)
     {
         return nullptr;
     }
 
-    UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BasicShapeMaterialAsset, this);
+    UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BaseMat, this);
     if (MID)
     {
-        MID->SetVectorParameterValue(TEXT("Color"), Color);
+        ApplyColorToMID(MID, SurfaceType, Color, EmissiveStrength);
         DynamicMaterials.Add(MID);
     }
     return MID;
@@ -208,7 +322,9 @@ UStaticMeshComponent* ASpacewarInteriorActor::AddBoxPart(
     const FLinearColor& Color,
     bool bSolidCollision,
     const FRotator& Rotation,
-    UMaterialInstanceDynamic** OutMID)
+    UMaterialInstanceDynamic** OutMID,
+    ESpacewarInteriorSurfaceType SurfaceType,
+    float EmissiveStrength)
 {
     if (!Parent || !CubeMeshAsset)
     {
@@ -222,7 +338,9 @@ UStaticMeshComponent* ASpacewarInteriorActor::AddBoxPart(
         FMath::Max(0.01, FMath::Abs(Size.Y) / 100.0),
         FMath::Max(0.01, FMath::Abs(Size.Z) / 100.0));
 
-    UStaticMeshComponent* MeshComp = NewObject<UStaticMeshComponent>(this, MakeUniqueObjectName(this, UStaticMeshComponent::StaticClass(), FName(*PartName)));
+    UStaticMeshComponent* MeshComp = NewObject<UStaticMeshComponent>(
+        this,
+        MakeUniqueObjectName(this, UStaticMeshComponent::StaticClass(), FName(*PartName)));
     if (!MeshComp)
     {
         return nullptr;
@@ -238,8 +356,14 @@ UStaticMeshComponent* ASpacewarInteriorActor::AddBoxPart(
     {
         MeshComp->SetCollisionProfileName(TEXT("BlockAll"));
     }
+    if (SurfaceType == ESpacewarInteriorSurfaceType::Glass)
+    {
+        MeshComp->SetCastShadow(false);
+        MeshComp->SetVisibility(bUsingAuthoredGlassMaterial);
+        CanopyGlassMeshes.Add(MeshComp);
+    }
 
-    UMaterialInstanceDynamic* MID = CreateTintedMaterial(Color);
+    UMaterialInstanceDynamic* MID = CreateSurfaceMaterial(SurfaceType, Color, EmissiveStrength);
     if (MID)
     {
         MeshComp->SetMaterial(0, MID);
@@ -263,14 +387,18 @@ UStaticMeshComponent* ASpacewarInteriorActor::AddCylinderPart(
     const FRotator& Rotation,
     const FLinearColor& Color,
     bool bSolidCollision,
-    UMaterialInstanceDynamic** OutMID)
+    UMaterialInstanceDynamic** OutMID,
+    ESpacewarInteriorSurfaceType SurfaceType,
+    float EmissiveStrength)
 {
     if (!Parent || !CylinderMeshAsset)
     {
         return nullptr;
     }
 
-    UStaticMeshComponent* MeshComp = NewObject<UStaticMeshComponent>(this, MakeUniqueObjectName(this, UStaticMeshComponent::StaticClass(), FName(*PartName)));
+    UStaticMeshComponent* MeshComp = NewObject<UStaticMeshComponent>(
+        this,
+        MakeUniqueObjectName(this, UStaticMeshComponent::StaticClass(), FName(*PartName)));
     if (!MeshComp)
     {
         return nullptr;
@@ -290,7 +418,7 @@ UStaticMeshComponent* ASpacewarInteriorActor::AddCylinderPart(
         MeshComp->SetCollisionProfileName(TEXT("BlockAll"));
     }
 
-    UMaterialInstanceDynamic* MID = CreateTintedMaterial(Color);
+    UMaterialInstanceDynamic* MID = CreateSurfaceMaterial(SurfaceType, Color, EmissiveStrength);
     if (MID)
     {
         MeshComp->SetMaterial(0, MID);
@@ -303,6 +431,42 @@ UStaticMeshComponent* ASpacewarInteriorActor::AddCylinderPart(
     MeshComp->RegisterComponent();
     GeneratedStructureMeshes.Add(MeshComp);
     return MeshComp;
+}
+
+UTextRenderComponent* ASpacewarInteriorActor::AddDiegeticTextDisplay(
+    USceneComponent* Parent,
+    const FString& DisplayName,
+    const FVector& LocalPosCm,
+    const FRotator& LocalRot,
+    float WorldSizeCm,
+    const FString& InitialText,
+    const FColor& TextColor)
+{
+    if (!Parent)
+    {
+        return nullptr;
+    }
+
+    UTextRenderComponent* TextComp = NewObject<UTextRenderComponent>(
+        this,
+        MakeUniqueObjectName(this, UTextRenderComponent::StaticClass(), FName(*DisplayName)));
+    if (!TextComp)
+    {
+        return nullptr;
+    }
+
+    TextComp->SetupAttachment(Parent);
+    TextComp->SetRelativeLocation(LocalPosCm);
+    TextComp->SetRelativeRotation(LocalRot);
+    TextComp->SetHorizontalAlignment(EHTA_Center);
+    TextComp->SetVerticalAlignment(EVRTA_TextCenter);
+    TextComp->SetWorldSize(WorldSizeCm);
+    TextComp->SetTextRenderColor(TextColor);
+    TextComp->SetText(FText::FromString(InitialText));
+    TextComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    TextComp->SetCastShadow(false);
+    TextComp->RegisterComponent();
+    return TextComp;
 }
 
 void ASpacewarInteriorActor::BuildInteriorGeometry()
@@ -321,6 +485,7 @@ void ASpacewarInteriorActor::BuildInteriorGeometry()
 
     BulkheadDoors.Empty();
     StationPoints.Empty();
+    CanopyGlassMeshes.Empty();
 
     BuildFlightDeck();
     BuildEngineeringCore();
@@ -336,16 +501,18 @@ void ASpacewarInteriorActor::BuildInteriorGeometry()
     bInteriorGeometryBuilt = true;
     SyncDoorsFromSimulation(0.0f, true);
     UpdateStationStatusVisuals();
+    UpdateLightingFromShipSystems(0.0f);
 
-    UE_LOG(LogSpacewar, Log, TEXT("Built ASpacewarInteriorActor MV Kestrel-7 (%d compartments, %d doors, %d stations, %d meshes)"),
-        GetCompartmentCount(), BulkheadDoors.Num(), StationPoints.Num(), GeneratedStructureMeshes.Num());
+    UE_LOG(LogSpacewar, Log, TEXT("Built ASpacewarInteriorActor MV Kestrel-7 (%d compartments, %d doors, %d stations, %d 3D panels, %d meshes, authoredPbr=%d/4)"),
+        GetCompartmentCount(), BulkheadDoors.Num(), StationPoints.Num(), GetDiegeticDisplayCount(),
+        GeneratedStructureMeshes.Num(), GetAuthoredInteriorMaterialCount());
 }
 
 void ASpacewarInteriorActor::BuildFlightDeck()
 {
-    // Floor, walkway trim, rear ceiling (leaving +480..+660 open for panoramic canopy view into space).
-    AddBoxPart(CockpitRoot, TEXT("Cockpit_Floor"), FVector(260.0, -200.0, -16.0), FVector(660.0, 200.0, 0.0), kDeckFloor);
-    AddBoxPart(CockpitRoot, TEXT("Cockpit_Walkway"), FVector(272.0, -54.0, -0.5), FVector(494.0, 54.0, 1.5), kDeckWalkwayStrip, false);
+    // Deck floor & walkway grating strips (Deck PBR).
+    AddBoxPart(CockpitRoot, TEXT("Cockpit_Floor"), FVector(260.0, -200.0, -16.0), FVector(660.0, 200.0, 0.0), kDeckFloor, true, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Deck);
+    AddBoxPart(CockpitRoot, TEXT("Cockpit_Walkway"), FVector(272.0, -54.0, -0.5), FVector(494.0, 54.0, 1.5), kDeckWalkwayStrip, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Deck);
     AddBoxPart(CockpitRoot, TEXT("Cockpit_RearCeiling"), FVector(260.0, -200.0, 265.0), FVector(485.0, 200.0, 279.0), kCeilingTruss);
 
     // Lower side hull skirts & rear upper side walls.
@@ -357,7 +524,7 @@ void ASpacewarInteriorActor::BuildFlightDeck()
     // Forward nose apron below canopy glass.
     AddBoxPart(CockpitRoot, TEXT("Cockpit_NoseApron"), FVector(644.0, -200.0, 0.0), FVector(660.0, 200.0, 108.0), kDarkBulkhead);
 
-    // Angular industrial canopy framing (open sightlines to stars/planets).
+    // Angular industrial canopy framing.
     AddBoxPart(CockpitRoot, TEXT("Canopy_BrowBeam"), FVector(476.0, -200.0, 250.0), FVector(494.0, 200.0, 268.0), kDarkBulkhead);
     AddBoxPart(CockpitRoot, TEXT("Canopy_NoseHeader"), FVector(638.0, -196.0, 206.0), FVector(656.0, 196.0, 222.0), kDarkBulkhead);
     AddBoxPart(CockpitRoot, TEXT("Canopy_NoseStanchionPort"), FVector(640.0, -76.0, 108.0), FVector(656.0, -64.0, 212.0), kDarkBulkhead);
@@ -372,12 +539,20 @@ void ASpacewarInteriorActor::BuildFlightDeck()
     AddBoxPart(CockpitRoot, TEXT("Canopy_MullionCenterPort"), FVector(480.0, -74.0, 229.0), FVector(652.0, -64.0, 240.0), kDarkBulkhead, false, CanopySlope);
     AddBoxPart(CockpitRoot, TEXT("Canopy_MullionCenterStbd"), FVector(480.0, 64.0, 229.0), FVector(652.0, 74.0, 240.0), kDarkBulkhead, false, CanopySlope);
 
-    // Helm avionics desk & vector glass screens (amber + phosphor-teal).
+    // Translucent dark-tinted cockpit canopy glass panes (visible when M_SpacewarInteriorGlass is authored).
+    AddBoxPart(CockpitRoot, TEXT("Canopy_GlassNoseCenter"), FVector(646.0, -64.0, 108.0), FVector(650.0, 64.0, 206.0), kCanopyGlassTint, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Glass);
+    AddBoxPart(CockpitRoot, TEXT("Canopy_GlassNosePort"), FVector(646.0, -184.0, 108.0), FVector(650.0, -76.0, 206.0), kCanopyGlassTint, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Glass);
+    AddBoxPart(CockpitRoot, TEXT("Canopy_GlassNoseStbd"), FVector(646.0, 76.0, 108.0), FVector(650.0, 184.0, 206.0), kCanopyGlassTint, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Glass);
+    AddBoxPart(CockpitRoot, TEXT("Canopy_GlassRoofCenter"), FVector(488.0, -64.0, 232.0), FVector(646.0, 64.0, 236.0), kCanopyGlassTint, false, CanopySlope, nullptr, ESpacewarInteriorSurfaceType::Glass);
+    AddBoxPart(CockpitRoot, TEXT("Canopy_GlassSidePort"), FVector(464.0, -193.0, 108.0), FVector(640.0, -189.0, 224.0), kCanopyGlassTint, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Glass);
+    AddBoxPart(CockpitRoot, TEXT("Canopy_GlassSideStbd"), FVector(464.0, 189.0, 108.0), FVector(640.0, 193.0, 224.0), kCanopyGlassTint, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Glass);
+
+    // Helm avionics desk & vector glass screens (amber + phosphor-teal emissives).
     AddBoxPart(CockpitRoot, TEXT("Helm_Desk"), FVector(578.0, -112.0, 0.0), FVector(644.0, 112.0, 82.0), kConsoleChassis);
     UMaterialInstanceDynamic* HelmScreenMID = nullptr;
-    AddBoxPart(CockpitRoot, TEXT("Helm_CenterAvionics"), FVector(574.0, -44.0, 82.0), FVector(588.0, 44.0, 116.0), kStatusTeal, false, FRotator(-24.0f, 0.0f, 0.0f), &HelmScreenMID);
-    AddBoxPart(CockpitRoot, TEXT("Helm_LeftTelemetry"), FVector(576.0, -102.0, 82.0), FVector(590.0, -52.0, 110.0), kStatusAmber, false, FRotator(-22.0f, 12.0f, 0.0f));
-    AddBoxPart(CockpitRoot, TEXT("Helm_RightTelemetry"), FVector(576.0, 52.0, 82.0), FVector(590.0, 102.0, 110.0), kStatusAmber, false, FRotator(-22.0f, -12.0f, 0.0f));
+    AddBoxPart(CockpitRoot, TEXT("Helm_CenterAvionics"), FVector(574.0, -44.0, 82.0), FVector(588.0, 44.0, 116.0), kStatusTeal, false, FRotator(-24.0f, 0.0f, 0.0f), &HelmScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.8f);
+    AddBoxPart(CockpitRoot, TEXT("Helm_LeftTelemetry"), FVector(576.0, -102.0, 82.0), FVector(590.0, -52.0, 110.0), kStatusAmber, false, FRotator(-22.0f, 12.0f, 0.0f), nullptr, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
+    AddBoxPart(CockpitRoot, TEXT("Helm_RightTelemetry"), FVector(576.0, 52.0, 82.0), FVector(590.0, 102.0, 110.0), kStatusAmber, false, FRotator(-22.0f, -12.0f, 0.0f), nullptr, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
 
     // Pilot Chair (Station 1).
     AddBoxPart(CockpitRoot, TEXT("PilotChair_Pedestal"), FVector(512.0, -18.0, 0.0), FVector(544.0, 18.0, 38.0), kDarkBulkhead);
@@ -385,32 +560,42 @@ void ASpacewarInteriorActor::BuildFlightDeck()
     AddBoxPart(CockpitRoot, TEXT("PilotChair_Backrest"), FVector(498.0, -30.0, 52.0), FVector(514.0, 30.0, 128.0), kCeramicTile);
     AddBoxPart(CockpitRoot, TEXT("PilotChair_ArmPort"), FVector(506.0, -40.0, 52.0), FVector(550.0, -32.0, 72.0), kConsoleChassis);
     AddBoxPart(CockpitRoot, TEXT("PilotChair_ArmStbd"), FVector(506.0, 32.0, 52.0), FVector(550.0, 40.0, 72.0), kConsoleChassis);
-    RegisterStationPoint(1, TEXT("Pilot Seat & Helm Console"), ESpacewarCompartment::Cockpit, FVector(520.0, 0.0, 95.0),
-        SpacewarCore::ShipComponentType::HullPlating, true, false, HelmScreenMID, 230.0f);
+    RegisterStationPoint(
+        1, TEXT("Pilot Seat & Helm Console"), ESpacewarCompartment::Cockpit, FVector(520.0, 0.0, 95.0),
+        SpacewarCore::ShipComponentType::HullPlating, true, false, HelmScreenMID,
+        FVector(568.0, 0.0, 138.0), FRotator(0.0f, 180.0f, 0.0f),
+        FVector(571.0, -46.0, 118.0), FVector(577.0, 46.0, 124.0),
+        230.0f);
 
     // Cartographic Lidar Rack (Station 2 - Starboard).
     AddBoxPart(CockpitRoot, TEXT("Lidar_Rack"), FVector(426.0, 146.0, 0.0), FVector(494.0, 186.0, 194.0), kConsoleChassis);
-    AddBoxPart(CockpitRoot, TEXT("Lidar_Trim"), FVector(424.0, 142.0, 178.0), FVector(496.0, 152.0, 190.0), kCoolantTeal, false);
+    AddBoxPart(CockpitRoot, TEXT("Lidar_Trim"), FVector(424.0, 142.0, 178.0), FVector(496.0, 152.0, 190.0), kCoolantTeal, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.8f);
     UMaterialInstanceDynamic* LidarScreenMID = nullptr;
-    AddBoxPart(CockpitRoot, TEXT("Lidar_Screen"), FVector(436.0, 142.0, 104.0), FVector(484.0, 147.0, 156.0), kStatusTeal, false, FRotator::ZeroRotator, &LidarScreenMID);
-    RegisterStationPoint(2, TEXT("Cartographic Lidar Rack"), ESpacewarCompartment::Cockpit, FVector(460.0, 144.0, 120.0),
-        SpacewarCore::ShipComponentType::Sensors, false, false, LidarScreenMID);
+    AddBoxPart(CockpitRoot, TEXT("Lidar_Screen"), FVector(436.0, 142.0, 104.0), FVector(484.0, 147.0, 156.0), kStatusTeal, false, FRotator::ZeroRotator, &LidarScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
+    RegisterStationPoint(
+        2, TEXT("Cartographic Lidar Rack"), ESpacewarCompartment::Cockpit, FVector(460.0, 144.0, 120.0),
+        SpacewarCore::ShipComponentType::Sensors, false, false, LidarScreenMID,
+        FVector(460.0, 139.0, 132.0), FRotator(0.0f, -90.0f, 0.0f),
+        FVector(432.0, 139.0, 160.0), FVector(488.0, 146.0, 166.0));
 
     // Orbital Defense Fire Control Console (Station 3 - Port).
     AddBoxPart(CockpitRoot, TEXT("FireCtrl_Console"), FVector(426.0, -186.0, 0.0), FVector(494.0, -146.0, 168.0), kConsoleChassis);
-    AddBoxPart(CockpitRoot, TEXT("FireCtrl_Trim"), FVector(424.0, -152.0, 154.0), FVector(496.0, -142.0, 164.0), kPowerOchre, false);
+    AddBoxPart(CockpitRoot, TEXT("FireCtrl_Trim"), FVector(424.0, -152.0, 154.0), FVector(496.0, -142.0, 164.0), kPowerOchre, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.8f);
     UMaterialInstanceDynamic* FireCtrlScreenMID = nullptr;
-    AddBoxPart(CockpitRoot, TEXT("FireCtrl_Screen"), FVector(436.0, -147.0, 96.0), FVector(484.0, -142.0, 142.0), kStatusAmber, false, FRotator::ZeroRotator, &FireCtrlScreenMID);
-    RegisterStationPoint(3, TEXT("Orbital Defense Fire Ctrl"), ESpacewarCompartment::Cockpit, FVector(460.0, -144.0, 118.0),
-        SpacewarCore::ShipComponentType::WeaponArray, false, false, FireCtrlScreenMID);
+    AddBoxPart(CockpitRoot, TEXT("FireCtrl_Screen"), FVector(436.0, -147.0, 96.0), FVector(484.0, -142.0, 142.0), kStatusAmber, false, FRotator::ZeroRotator, &FireCtrlScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
+    RegisterStationPoint(
+        3, TEXT("Orbital Defense Fire Ctrl"), ESpacewarCompartment::Cockpit, FVector(460.0, -144.0, 118.0),
+        SpacewarCore::ShipComponentType::WeaponArray, false, false, FireCtrlScreenMID,
+        FVector(460.0, -139.0, 122.0), FRotator(0.0f, 90.0f, 0.0f),
+        FVector(432.0, -146.0, 146.0), FVector(488.0, -139.0, 152.0));
 }
 
 void ASpacewarInteriorActor::BuildEngineeringCore()
 {
-    // Main deck floor, port/starboard aisles around the Fusion Core, walls, ceiling & structural ribs.
-    AddBoxPart(EngineeringRoot, TEXT("Eng_Floor"), FVector(-260.0, -240.0, -16.0), FVector(260.0, 240.0, 0.0), kDeckFloor);
-    AddBoxPart(EngineeringRoot, TEXT("Eng_WalkwayPort"), FVector(-248.0, -156.0, -0.5), FVector(248.0, -86.0, 1.5), kDeckWalkwayStrip, false);
-    AddBoxPart(EngineeringRoot, TEXT("Eng_WalkwayStbd"), FVector(-248.0, 86.0, -0.5), FVector(248.0, 156.0, 1.5), kDeckWalkwayStrip, false);
+    // Main deck floor & port/starboard aisles around the Fusion Core (Deck PBR).
+    AddBoxPart(EngineeringRoot, TEXT("Eng_Floor"), FVector(-260.0, -240.0, -16.0), FVector(260.0, 240.0, 0.0), kDeckFloor, true, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Deck);
+    AddBoxPart(EngineeringRoot, TEXT("Eng_WalkwayPort"), FVector(-248.0, -156.0, -0.5), FVector(248.0, -86.0, 1.5), kDeckWalkwayStrip, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Deck);
+    AddBoxPart(EngineeringRoot, TEXT("Eng_WalkwayStbd"), FVector(-248.0, 86.0, -0.5), FVector(248.0, 156.0, 1.5), kDeckWalkwayStrip, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Deck);
     AddBoxPart(EngineeringRoot, TEXT("Eng_Ceiling"), FVector(-260.0, -240.0, 275.0), FVector(260.0, 240.0, 289.0), kCeilingTruss);
     AddBoxPart(EngineeringRoot, TEXT("Eng_PortWall"), FVector(-260.0, -240.0, 0.0), FVector(260.0, -226.0, 275.0), kMatteSlateWall);
     AddBoxPart(EngineeringRoot, TEXT("Eng_StbdWall"), FVector(-260.0, 226.0, 0.0), FVector(260.0, 240.0, 275.0), kMatteSlateWall);
@@ -424,25 +609,32 @@ void ASpacewarInteriorActor::BuildEngineeringCore()
     AddCylinderPart(EngineeringRoot, TEXT("Reactor_BasePedestal"), FVector(0.0, 0.0, 21.0), 46.0f, 42.0f, FRotator::ZeroRotator, kDarkBulkhead, true);
     AddCylinderPart(EngineeringRoot, TEXT("Reactor_UpperCap"), FVector(0.0, 0.0, 251.0), 46.0f, 48.0f, FRotator::ZeroRotator, kDarkBulkhead, true);
     UMaterialInstanceDynamic* PlasmaMID = nullptr;
-    AddCylinderPart(EngineeringRoot, TEXT("Reactor_PlasmaColumn"), FVector(0.0, 0.0, 135.0), 24.0f, 188.0f, FRotator::ZeroRotator, kReactorPlasmaNominal, false, &PlasmaMID);
+    AddCylinderPart(EngineeringRoot, TEXT("Reactor_PlasmaColumn"), FVector(0.0, 0.0, 135.0), 24.0f, 188.0f, FRotator::ZeroRotator, kReactorPlasmaNominal, false, &PlasmaMID, ESpacewarInteriorSurfaceType::Emissive, 2.4f);
     ReactorPlasmaMID = PlasmaMID;
-    AddCylinderPart(EngineeringRoot, TEXT("Reactor_RingLower"), FVector(0.0, 0.0, 88.0), 44.0f, 10.0f, FRotator::ZeroRotator, kPowerOchre, false);
-    AddCylinderPart(EngineeringRoot, TEXT("Reactor_RingUpper"), FVector(0.0, 0.0, 182.0), 44.0f, 10.0f, FRotator::ZeroRotator, kCoolantTeal, false);
+    AddCylinderPart(EngineeringRoot, TEXT("Reactor_RingLower"), FVector(0.0, 0.0, 88.0), 44.0f, 10.0f, FRotator::ZeroRotator, kPowerOchre, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.85f);
+    AddCylinderPart(EngineeringRoot, TEXT("Reactor_RingUpper"), FVector(0.0, 0.0, 182.0), 44.0f, 10.0f, FRotator::ZeroRotator, kCoolantTeal, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.85f);
 
     // Fore-facing Reactor Access Panel terminal.
     AddBoxPart(EngineeringRoot, TEXT("Reactor_AccessPanel"), FVector(34.0, -28.0, 68.0), FVector(52.0, 28.0, 142.0), kConsoleChassis);
     UMaterialInstanceDynamic* ReactorScreenMID = nullptr;
-    AddBoxPart(EngineeringRoot, TEXT("Reactor_StatusScreen"), FVector(51.0, -22.0, 92.0), FVector(55.0, 22.0, 132.0), kStatusTeal, false, FRotator::ZeroRotator, &ReactorScreenMID);
-    RegisterStationPoint(4, TEXT("Fusion Core Access Panel"), ESpacewarCompartment::Engineering, FVector(52.0, 0.0, 115.0),
-        SpacewarCore::ShipComponentType::Reactor, false, false, ReactorScreenMID, 230.0f);
+    AddBoxPart(EngineeringRoot, TEXT("Reactor_StatusScreen"), FVector(51.0, -22.0, 92.0), FVector(55.0, 22.0, 132.0), kStatusTeal, false, FRotator::ZeroRotator, &ReactorScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
+    RegisterStationPoint(
+        4, TEXT("Fusion Core Access Panel"), ESpacewarCompartment::Engineering, FVector(52.0, 0.0, 115.0),
+        SpacewarCore::ShipComponentType::Reactor, false, false, ReactorScreenMID,
+        FVector(58.0, 0.0, 116.0), FRotator(0.0f, 0.0f, 0.0f),
+        FVector(49.0, -26.0, 135.0), FVector(57.0, 26.0, 141.0),
+        230.0f);
 
     // Main Power Bus Breaker (Station 5 - Starboard, Power Ochre housing).
     AddBoxPart(EngineeringRoot, TEXT("PowerBus_Cabinet"), FVector(16.0, 184.0, 0.0), FVector(104.0, 226.0, 212.0), kConsoleChassis);
-    AddBoxPart(EngineeringRoot, TEXT("PowerBus_OchreFrame"), FVector(14.0, 178.0, 166.0), FVector(106.0, 190.0, 196.0), kPowerOchre, false);
+    AddBoxPart(EngineeringRoot, TEXT("PowerBus_OchreFrame"), FVector(14.0, 178.0, 166.0), FVector(106.0, 190.0, 196.0), kPowerOchre, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.75f);
     UMaterialInstanceDynamic* PowerBusScreenMID = nullptr;
-    AddBoxPart(EngineeringRoot, TEXT("PowerBus_Screen"), FVector(28.0, 180.0, 96.0), FVector(92.0, 185.0, 148.0), kStatusTeal, false, FRotator::ZeroRotator, &PowerBusScreenMID);
-    RegisterStationPoint(5, TEXT("Main Power Bus Breaker"), ESpacewarCompartment::Engineering, FVector(60.0, 180.0, 118.0),
-        SpacewarCore::ShipComponentType::PowerDistribution, false, false, PowerBusScreenMID);
+    AddBoxPart(EngineeringRoot, TEXT("PowerBus_Screen"), FVector(28.0, 180.0, 96.0), FVector(92.0, 185.0, 148.0), kStatusTeal, false, FRotator::ZeroRotator, &PowerBusScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
+    RegisterStationPoint(
+        5, TEXT("Main Power Bus Breaker"), ESpacewarCompartment::Engineering, FVector(60.0, 180.0, 118.0),
+        SpacewarCore::ShipComponentType::PowerDistribution, false, false, PowerBusScreenMID,
+        FVector(60.0, 177.0, 126.0), FRotator(0.0f, -90.0f, 0.0f),
+        FVector(24.0, 177.0, 152.0), FVector(96.0, 184.0, 158.0));
 
     // Helion Drive Manifold (Station 6 - Twin flanking aft plasma injectors + overhead arch, unobstructed central aisle).
     AddCylinderPart(EngineeringRoot, TEXT("Helion_InjectorStbd"), FVector(-180.0, 178.0, 118.0), 34.0f, 236.0f, FRotator::ZeroRotator, kDarkBulkhead, true);
@@ -450,24 +642,31 @@ void ASpacewarInteriorActor::BuildEngineeringCore()
     AddBoxPart(EngineeringRoot, TEXT("Helion_OverheadBridge"), FVector(-208.0, -214.0, 224.0), FVector(-152.0, 214.0, 256.0), kConsoleChassis, false);
     AddBoxPart(EngineeringRoot, TEXT("Helion_ControlBox"), FVector(-204.0, 134.0, 70.0), FVector(-156.0, 154.0, 146.0), kConsoleChassis, false);
     UMaterialInstanceDynamic* HelionScreenMID = nullptr;
-    AddBoxPart(EngineeringRoot, TEXT("Helion_StatusScreen"), FVector(-198.0, 130.0, 92.0), FVector(-162.0, 135.0, 134.0), kStatusTeal, false, FRotator::ZeroRotator, &HelionScreenMID);
-    RegisterStationPoint(6, TEXT("Helion Drive Manifold"), ESpacewarCompartment::Engineering, FVector(-180.0, 0.0, 115.0),
-        SpacewarCore::ShipComponentType::MainDrive, false, false, HelionScreenMID, 240.0f);
+    AddBoxPart(EngineeringRoot, TEXT("Helion_StatusScreen"), FVector(-198.0, 130.0, 92.0), FVector(-162.0, 135.0, 134.0), kStatusTeal, false, FRotator::ZeroRotator, &HelionScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
+    RegisterStationPoint(
+        6, TEXT("Helion Drive Manifold"), ESpacewarCompartment::Engineering, FVector(-180.0, 0.0, 115.0),
+        SpacewarCore::ShipComponentType::MainDrive, false, false, HelionScreenMID,
+        FVector(-180.0, 127.0, 116.0), FRotator(0.0f, -90.0f, 0.0f),
+        FVector(-202.0, 127.0, 138.0), FVector(-158.0, 134.0, 144.0),
+        240.0f);
 
     // Deflector Field Coil Bay (Station 7 - Port, stacked emitter coils).
     AddBoxPart(EngineeringRoot, TEXT("ShieldBay_Cabinet"), FVector(16.0, -226.0, 0.0), FVector(104.0, -184.0, 206.0), kConsoleChassis);
-    AddCylinderPart(EngineeringRoot, TEXT("ShieldBay_Coil1"), FVector(34.0, -176.0, 108.0), 12.0f, 124.0f, FRotator::ZeroRotator, kCoolantTeal, false);
-    AddCylinderPart(EngineeringRoot, TEXT("ShieldBay_Coil2"), FVector(86.0, -176.0, 108.0), 12.0f, 124.0f, FRotator::ZeroRotator, kCoolantTeal, false);
+    AddCylinderPart(EngineeringRoot, TEXT("ShieldBay_Coil1"), FVector(34.0, -176.0, 108.0), 12.0f, 124.0f, FRotator::ZeroRotator, kCoolantTeal, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.75f);
+    AddCylinderPart(EngineeringRoot, TEXT("ShieldBay_Coil2"), FVector(86.0, -176.0, 108.0), 12.0f, 124.0f, FRotator::ZeroRotator, kCoolantTeal, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.75f);
     UMaterialInstanceDynamic* ShieldScreenMID = nullptr;
-    AddBoxPart(EngineeringRoot, TEXT("ShieldBay_Screen"), FVector(46.0, -185.0, 98.0), FVector(74.0, -180.0, 146.0), kStatusTeal, false, FRotator::ZeroRotator, &ShieldScreenMID);
-    RegisterStationPoint(7, TEXT("Deflector Field Coil Bay"), ESpacewarCompartment::Engineering, FVector(60.0, -180.0, 118.0),
-        SpacewarCore::ShipComponentType::ShieldGenerator, false, false, ShieldScreenMID);
+    AddBoxPart(EngineeringRoot, TEXT("ShieldBay_Screen"), FVector(46.0, -185.0, 98.0), FVector(74.0, -180.0, 146.0), kStatusTeal, false, FRotator::ZeroRotator, &ShieldScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
+    RegisterStationPoint(
+        7, TEXT("Deflector Field Coil Bay"), ESpacewarCompartment::Engineering, FVector(60.0, -180.0, 118.0),
+        SpacewarCore::ShipComponentType::ShieldGenerator, false, false, ShieldScreenMID,
+        FVector(60.0, -177.0, 126.0), FRotator(0.0f, 90.0f, 0.0f),
+        FVector(24.0, -184.0, 152.0), FVector(96.0, -177.0, 158.0));
 }
 
 void ASpacewarInteriorActor::BuildDorsalCargoBay()
 {
-    AddBoxPart(CargoBayRoot, TEXT("Cargo_Floor"), FVector(-640.0, -220.0, -16.0), FVector(-260.0, 220.0, 0.0), kDeckFloor);
-    AddBoxPart(CargoBayRoot, TEXT("Cargo_Walkway"), FVector(-628.0, -56.0, -0.5), FVector(-272.0, 56.0, 1.5), kDeckWalkwayStrip, false);
+    AddBoxPart(CargoBayRoot, TEXT("Cargo_Floor"), FVector(-640.0, -220.0, -16.0), FVector(-260.0, 220.0, 0.0), kDeckFloor, true, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Deck);
+    AddBoxPart(CargoBayRoot, TEXT("Cargo_Walkway"), FVector(-628.0, -56.0, -0.5), FVector(-272.0, 56.0, 1.5), kDeckWalkwayStrip, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Deck);
     AddBoxPart(CargoBayRoot, TEXT("Cargo_Ceiling"), FVector(-640.0, -220.0, 270.0), FVector(-260.0, 220.0, 284.0), kCeilingTruss);
     AddBoxPart(CargoBayRoot, TEXT("Cargo_PortWall"), FVector(-640.0, -220.0, 0.0), FVector(-260.0, -206.0, 270.0), kMatteSlateWall);
     AddBoxPart(CargoBayRoot, TEXT("Cargo_StbdWall"), FVector(-640.0, 206.0, 0.0), FVector(-260.0, 220.0, 270.0), kMatteSlateWall);
@@ -480,28 +679,37 @@ void ASpacewarInteriorActor::BuildDorsalCargoBay()
     AddCylinderPart(CargoBayRoot, TEXT("O2Scrubber_TankA"), FVector(-420.0, 158.0, 114.0), 16.0f, 156.0f, FRotator::ZeroRotator, kOxygenChalk, false);
     AddCylinderPart(CargoBayRoot, TEXT("O2Scrubber_TankB"), FVector(-380.0, 158.0, 114.0), 16.0f, 156.0f, FRotator::ZeroRotator, kOxygenChalk, false);
     UMaterialInstanceDynamic* O2ScreenMID = nullptr;
-    AddBoxPart(CargoBayRoot, TEXT("O2Scrubber_Screen"), FVector(-414.0, 164.0, 96.0), FVector(-386.0, 169.0, 140.0), kStatusTeal, false, FRotator::ZeroRotator, &O2ScreenMID);
-    RegisterStationPoint(8, TEXT("O2 Scrubber Cabinet"), ESpacewarCompartment::CargoBay, FVector(-400.0, 164.0, 118.0),
-        SpacewarCore::ShipComponentType::LifeSupport, false, false, O2ScreenMID);
+    AddBoxPart(CargoBayRoot, TEXT("O2Scrubber_Screen"), FVector(-414.0, 164.0, 96.0), FVector(-386.0, 169.0, 140.0), kStatusTeal, false, FRotator::ZeroRotator, &O2ScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
+    RegisterStationPoint(
+        8, TEXT("O2 Scrubber Cabinet"), ESpacewarCompartment::CargoBay, FVector(-400.0, 164.0, 118.0),
+        SpacewarCore::ShipComponentType::LifeSupport, false, false, O2ScreenMID,
+        FVector(-400.0, 140.0, 126.0), FRotator(0.0f, -90.0f, 0.0f),
+        FVector(-432.0, 161.0, 194.0), FVector(-368.0, 168.0, 201.0));
 
     // Amber Radiator Valve (Station 9 - Port, glowing amber radiator fins).
     AddBoxPart(CargoBayRoot, TEXT("Radiator_Housing"), FVector(-524.0, -206.0, 0.0), FVector(-436.0, -168.0, 198.0), kConsoleChassis);
-    AddBoxPart(CargoBayRoot, TEXT("Radiator_Fin1"), FVector(-516.0, -172.0, 52.0), FVector(-444.0, -162.0, 66.0), kStatusAmber, false);
-    AddBoxPart(CargoBayRoot, TEXT("Radiator_Fin2"), FVector(-516.0, -172.0, 82.0), FVector(-444.0, -162.0, 96.0), kStatusAmber, false);
-    AddBoxPart(CargoBayRoot, TEXT("Radiator_Fin3"), FVector(-516.0, -172.0, 112.0), FVector(-444.0, -162.0, 126.0), kStatusAmber, false);
+    AddBoxPart(CargoBayRoot, TEXT("Radiator_Fin1"), FVector(-516.0, -172.0, 52.0), FVector(-444.0, -162.0, 66.0), kStatusAmber, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Emissive, 1.9f);
+    AddBoxPart(CargoBayRoot, TEXT("Radiator_Fin2"), FVector(-516.0, -172.0, 82.0), FVector(-444.0, -162.0, 96.0), kStatusAmber, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Emissive, 1.9f);
+    AddBoxPart(CargoBayRoot, TEXT("Radiator_Fin3"), FVector(-516.0, -172.0, 112.0), FVector(-444.0, -162.0, 126.0), kStatusAmber, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Emissive, 1.9f);
     UMaterialInstanceDynamic* RadiatorScreenMID = nullptr;
-    AddBoxPart(CargoBayRoot, TEXT("Radiator_Screen"), FVector(-504.0, -170.0, 140.0), FVector(-456.0, -165.0, 180.0), kStatusTeal, false, FRotator::ZeroRotator, &RadiatorScreenMID);
-    RegisterStationPoint(9, TEXT("Amber Radiator Valve"), ESpacewarCompartment::CargoBay, FVector(-480.0, -164.0, 118.0),
-        SpacewarCore::ShipComponentType::ThermalRadiators, false, false, RadiatorScreenMID);
+    AddBoxPart(CargoBayRoot, TEXT("Radiator_Screen"), FVector(-504.0, -170.0, 140.0), FVector(-456.0, -165.0, 180.0), kStatusTeal, false, FRotator::ZeroRotator, &RadiatorScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
+    RegisterStationPoint(
+        9, TEXT("Amber Radiator Valve"), ESpacewarCompartment::CargoBay, FVector(-480.0, -164.0, 118.0),
+        SpacewarCore::ShipComponentType::ThermalRadiators, false, false, RadiatorScreenMID,
+        FVector(-480.0, -161.0, 160.0), FRotator(0.0f, 90.0f, 0.0f),
+        FVector(-512.0, -168.0, 184.0), FVector(-448.0, -161.0, 190.0));
 
     // Spare Parts Locker (Station 10 - Starboard-aft rack keeping corridor to Door 3 unobstructed).
     AddBoxPart(CargoBayRoot, TEXT("PartsLocker_Frame"), FVector(-596.0, 162.0, 0.0), FVector(-514.0, 206.0, 212.0), kDarkBulkhead);
     AddBoxPart(CargoBayRoot, TEXT("PartsLocker_Drawer1"), FVector(-588.0, 156.0, 20.0), FVector(-522.0, 164.0, 64.0), kPowerOchre, false);
     AddBoxPart(CargoBayRoot, TEXT("PartsLocker_Drawer2"), FVector(-588.0, 156.0, 74.0), FVector(-522.0, 164.0, 118.0), kPowerOchre, false);
     UMaterialInstanceDynamic* LockerScreenMID = nullptr;
-    AddBoxPart(CargoBayRoot, TEXT("PartsLocker_Label"), FVector(-582.0, 158.0, 134.0), FVector(-528.0, 163.0, 174.0), kStatusAmber, false, FRotator::ZeroRotator, &LockerScreenMID);
-    RegisterStationPoint(10, TEXT("Spare Parts Locker"), ESpacewarCompartment::CargoBay, FVector(-555.0, 158.0, 115.0),
-        SpacewarCore::ShipComponentType::HullPlating, false, true, LockerScreenMID);
+    AddBoxPart(CargoBayRoot, TEXT("PartsLocker_Label"), FVector(-582.0, 158.0, 134.0), FVector(-528.0, 163.0, 174.0), kStatusAmber, false, FRotator::ZeroRotator, &LockerScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.5f);
+    RegisterStationPoint(
+        10, TEXT("Spare Parts Locker"), ESpacewarCompartment::CargoBay, FVector(-555.0, 158.0, 115.0),
+        SpacewarCore::ShipComponentType::HullPlating, false, true, LockerScreenMID,
+        FVector(-555.0, 154.0, 154.0), FRotator(0.0f, -90.0f, 0.0f),
+        FVector(-588.0, 155.0, 180.0), FVector(-522.0, 162.0, 186.0));
 
     // Tied-down utility cargo crates along port-fore edge.
     AddBoxPart(CargoBayRoot, TEXT("Cargo_CrateA"), FVector(-348.0, -198.0, 0.0), FVector(-294.0, -148.0, 62.0), kCeramicTile, false);
@@ -510,31 +718,54 @@ void ASpacewarInteriorActor::BuildDorsalCargoBay()
 
 void ASpacewarInteriorActor::BuildVentralAirlock()
 {
-    AddBoxPart(AirlockRoot, TEXT("Airlock_Floor"), FVector(-900.0, -180.0, -16.0), FVector(-640.0, 180.0, 0.0), kDeckFloor);
-    AddBoxPart(AirlockRoot, TEXT("Airlock_HazardThreshold"), FVector(-882.0, -90.0, -0.5), FVector(-856.0, 90.0, 1.8), kHazardOrange, false);
+    AddBoxPart(AirlockRoot, TEXT("Airlock_Floor"), FVector(-900.0, -180.0, -16.0), FVector(-640.0, 180.0, 0.0), kDeckFloor, true, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Deck);
+    AddBoxPart(AirlockRoot, TEXT("Airlock_HazardThreshold"), FVector(-882.0, -90.0, -0.5), FVector(-856.0, 90.0, 1.8), kHazardOrange, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Deck);
     AddBoxPart(AirlockRoot, TEXT("Airlock_Ceiling"), FVector(-900.0, -180.0, 255.0), FVector(-640.0, 180.0, 269.0), kCeilingTruss);
     AddBoxPart(AirlockRoot, TEXT("Airlock_PortWall"), FVector(-900.0, -180.0, 0.0), FVector(-640.0, -166.0, 255.0), kMatteSlateWall);
     AddBoxPart(AirlockRoot, TEXT("Airlock_StbdWall"), FVector(-900.0, 166.0, 0.0), FVector(-640.0, 180.0, 255.0), kMatteSlateWall);
     AddBoxPart(AirlockRoot, TEXT("Airlock_AftBulkhead"), FVector(-900.0, -180.0, 0.0), FVector(-884.0, 180.0, 255.0), kDarkBulkhead);
 
-    // Outer EVA airlock hatch on aft bulkhead.
+    // Outer EVA airlock hatch on aft bulkhead + pressure-warning red indicator beacons.
     AddCylinderPart(AirlockRoot, TEXT("Airlock_OuterHatchRim"), FVector(-882.0, 0.0, 118.0), 68.0f, 10.0f, FRotator(90.0f, 0.0f, 0.0f), kHazardOrange, false);
     AddCylinderPart(AirlockRoot, TEXT("Airlock_OuterHatchDoor"), FVector(-880.0, 0.0, 118.0), 56.0f, 12.0f, FRotator(90.0f, 0.0f, 0.0f), kDoorLeafMetal, false);
 
+    UMaterialInstanceDynamic* OuterBeaconMID = nullptr;
+    AddBoxPart(AirlockRoot, TEXT("Airlock_OuterPressureBeacon"), FVector(-886.0, -44.0, 198.0), FVector(-876.0, 44.0, 210.0), kStatusRed, false, FRotator::ZeroRotator, &OuterBeaconMID, ESpacewarInteriorSurfaceType::Emissive, 1.4f);
+    AirlockOuterHatchBeaconMID = OuterBeaconMID;
+
+    UMaterialInstanceDynamic* InnerBeaconMID = nullptr;
+    AddBoxPart(AirlockRoot, TEXT("Airlock_InnerPressureBeacon"), FVector(-656.0, -42.0, 238.0), FVector(-648.0, 42.0, 248.0), kStatusRed, false, FRotator::ZeroRotator, &InnerBeaconMID, ESpacewarInteriorSurfaceType::Emissive, 0.9f);
+    AirlockInnerHatchBeaconMID = InnerBeaconMID;
+
+    AddDiegeticTextDisplay(
+        AirlockRoot,
+        TEXT("Airlock_OuterHatchLabel"),
+        FVector(-874.0, 0.0, 224.0),
+        FRotator(0.0f, 0.0f, 0.0f),
+        6.5f,
+        TEXT("OUTER EVA HATCH // VACUUM BOUNDARY"),
+        kTextAmber);
+
     // RCS Thruster Inspection Hatch (Station 11 - Starboard).
     AddBoxPart(AirlockRoot, TEXT("RCS_InspectionBay"), FVector(-818.0, 134.0, 0.0), FVector(-742.0, 166.0, 188.0), kConsoleChassis);
-    AddCylinderPart(AirlockRoot, TEXT("RCS_PropellantValve"), FVector(-780.0, 128.0, 74.0), 12.0f, 96.0f, FRotator::ZeroRotator, kCoolantTeal, false);
+    AddCylinderPart(AirlockRoot, TEXT("RCS_PropellantValve"), FVector(-780.0, 128.0, 74.0), 12.0f, 96.0f, FRotator::ZeroRotator, kCoolantTeal, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.55f);
     UMaterialInstanceDynamic* RcsScreenMID = nullptr;
-    AddBoxPart(AirlockRoot, TEXT("RCS_StatusScreen"), FVector(-806.0, 130.0, 114.0), FVector(-754.0, 135.0, 156.0), kStatusTeal, false, FRotator::ZeroRotator, &RcsScreenMID);
-    RegisterStationPoint(11, TEXT("RCS Thruster Inspection"), ESpacewarCompartment::Airlock, FVector(-780.0, 130.0, 118.0),
-        SpacewarCore::ShipComponentType::ManeuveringRCS, false, false, RcsScreenMID);
+    AddBoxPart(AirlockRoot, TEXT("RCS_StatusScreen"), FVector(-806.0, 130.0, 114.0), FVector(-754.0, 135.0, 156.0), kStatusTeal, false, FRotator::ZeroRotator, &RcsScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
+    RegisterStationPoint(
+        11, TEXT("RCS Thruster Inspection"), ESpacewarCompartment::Airlock, FVector(-780.0, 130.0, 118.0),
+        SpacewarCore::ShipComponentType::ManeuveringRCS, false, false, RcsScreenMID,
+        FVector(-780.0, 127.0, 136.0), FRotator(0.0f, -90.0f, 0.0f),
+        FVector(-810.0, 127.0, 160.0), FVector(-750.0, 134.0, 166.0));
 
     // Ceramic Hull Frame Hatch (Station 12 - Port).
     AddBoxPart(AirlockRoot, TEXT("HullFrame_InspectionBay"), FVector(-856.0, -166.0, 0.0), FVector(-780.0, -134.0, 192.0), kCeramicTile);
     UMaterialInstanceDynamic* HullScreenMID = nullptr;
-    AddBoxPart(AirlockRoot, TEXT("HullFrame_StatusScreen"), FVector(-842.0, -135.0, 110.0), FVector(-794.0, -130.0, 154.0), kStatusTeal, false, FRotator::ZeroRotator, &HullScreenMID);
-    RegisterStationPoint(12, TEXT("Ceramic Hull Frame Hatch"), ESpacewarCompartment::Airlock, FVector(-818.0, -130.0, 118.0),
-        SpacewarCore::ShipComponentType::HullPlating, false, false, HullScreenMID);
+    AddBoxPart(AirlockRoot, TEXT("HullFrame_StatusScreen"), FVector(-842.0, -135.0, 110.0), FVector(-794.0, -130.0, 154.0), kStatusTeal, false, FRotator::ZeroRotator, &HullScreenMID, ESpacewarInteriorSurfaceType::Emissive, 1.6f);
+    RegisterStationPoint(
+        12, TEXT("Ceramic Hull Frame Hatch"), ESpacewarCompartment::Airlock, FVector(-818.0, -130.0, 118.0),
+        SpacewarCore::ShipComponentType::HullPlating, false, false, HullScreenMID,
+        FVector(-818.0, -127.0, 134.0), FRotator(0.0f, 90.0f, 0.0f),
+        FVector(-846.0, -134.0, 158.0), FVector(-790.0, -127.0, 164.0));
 }
 
 void ASpacewarInteriorActor::BuildColorCodedConduits()
@@ -542,23 +773,26 @@ void ASpacewarInteriorActor::BuildColorCodedConduits()
     const FRotator AlongX(90.0f, 0.0f, 0.0f);
     const FRotator AlongY(0.0f, 0.0f, 90.0f);
 
+    // Subtle emissive conduit glow guides diegetic navigation naturally across compartments even during brownouts.
+    constexpr float kConduitGlow = 0.55f;
+
     // 1. COOLANT TEAL conduits: Engineering Reactor & Helion Drive <-> Cargo Bay Amber Radiator Valve.
-    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Coolant_MainPort"), FVector(-160.0, -196.0, 236.0), 6.5f, 640.0f, AlongX, kCoolantTeal);
-    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Coolant_ReactorCross"), FVector(0.0, -98.0, 236.0), 5.5f, 196.0f, AlongY, kCoolantTeal);
-    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Coolant_DriveBranch"), FVector(-180.0, -178.0, 236.0), 5.5f, 44.0f, AlongY, kCoolantTeal);
-    AddCylinderPart(CargoBayRoot, TEXT("Conduit_Coolant_RadiatorDrop"), FVector(-480.0, -188.0, 214.0), 6.0f, 54.0f, FRotator::ZeroRotator, kCoolantTeal);
+    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Coolant_MainPort"), FVector(-160.0, -196.0, 236.0), 6.5f, 640.0f, AlongX, kCoolantTeal, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, kConduitGlow);
+    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Coolant_ReactorCross"), FVector(0.0, -98.0, 236.0), 5.5f, 196.0f, AlongY, kCoolantTeal, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, kConduitGlow);
+    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Coolant_DriveBranch"), FVector(-180.0, -178.0, 236.0), 5.5f, 44.0f, AlongY, kCoolantTeal, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, kConduitGlow);
+    AddCylinderPart(CargoBayRoot, TEXT("Conduit_Coolant_RadiatorDrop"), FVector(-480.0, -188.0, 214.0), 6.0f, 54.0f, FRotator::ZeroRotator, kCoolantTeal, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, kConduitGlow);
 
     // 2. POWER OCHRE conduits: Main Power Bus Breaker <-> Reactor, Shields, Helion Drive, Cockpit.
-    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Power_MainStbd"), FVector(130.0, 196.0, 236.0), 6.5f, 660.0f, AlongX, kPowerOchre);
-    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Power_CrossBus"), FVector(60.0, 0.0, 248.0), 6.0f, 392.0f, AlongY, kPowerOchre);
-    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Power_BreakerRiser"), FVector(60.0, 196.0, 224.0), 6.0f, 36.0f, FRotator::ZeroRotator, kPowerOchre);
-    AddCylinderPart(CockpitRoot, TEXT("Conduit_Power_CockpitFeed"), FVector(370.0, 174.0, 238.0), 5.0f, 210.0f, AlongX, kPowerOchre);
+    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Power_MainStbd"), FVector(130.0, 196.0, 236.0), 6.5f, 660.0f, AlongX, kPowerOchre, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, kConduitGlow);
+    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Power_CrossBus"), FVector(60.0, 0.0, 248.0), 6.0f, 392.0f, AlongY, kPowerOchre, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, kConduitGlow);
+    AddCylinderPart(EngineeringRoot, TEXT("Conduit_Power_BreakerRiser"), FVector(60.0, 196.0, 224.0), 6.0f, 36.0f, FRotator::ZeroRotator, kPowerOchre, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, kConduitGlow);
+    AddCylinderPart(CockpitRoot, TEXT("Conduit_Power_CockpitFeed"), FVector(370.0, 174.0, 238.0), 5.0f, 210.0f, AlongX, kPowerOchre, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, kConduitGlow);
 
     // 3. O2 CHALK-WHITE conduits: Cargo Bay O2 Scrubber <-> Spine ductwork through all 4 compartments.
-    AddCylinderPart(InteriorRoot, TEXT("Conduit_O2_SpineStbd"), FVector(-170.0, 52.0, 248.0), 5.5f, 1220.0f, AlongX, kOxygenChalk);
-    AddCylinderPart(InteriorRoot, TEXT("Conduit_O2_SpinePort"), FVector(-170.0, -52.0, 248.0), 5.5f, 1220.0f, AlongX, kOxygenChalk);
-    AddCylinderPart(CargoBayRoot, TEXT("Conduit_O2_ScrubberCross"), FVector(-400.0, 118.0, 248.0), 5.5f, 134.0f, AlongY, kOxygenChalk);
-    AddCylinderPart(CargoBayRoot, TEXT("Conduit_O2_ScrubberRiser"), FVector(-400.0, 182.0, 224.0), 5.5f, 48.0f, FRotator::ZeroRotator, kOxygenChalk);
+    AddCylinderPart(InteriorRoot, TEXT("Conduit_O2_SpineStbd"), FVector(-170.0, 52.0, 248.0), 5.5f, 1220.0f, AlongX, kOxygenChalk, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.40f);
+    AddCylinderPart(InteriorRoot, TEXT("Conduit_O2_SpinePort"), FVector(-170.0, -52.0, 248.0), 5.5f, 1220.0f, AlongX, kOxygenChalk, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.40f);
+    AddCylinderPart(CargoBayRoot, TEXT("Conduit_O2_ScrubberCross"), FVector(-400.0, 118.0, 248.0), 5.5f, 134.0f, AlongY, kOxygenChalk, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.40f);
+    AddCylinderPart(CargoBayRoot, TEXT("Conduit_O2_ScrubberRiser"), FVector(-400.0, 182.0, 224.0), 5.5f, 48.0f, FRotator::ZeroRotator, kOxygenChalk, false, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.40f);
 }
 
 void ASpacewarInteriorActor::BuildBulkheadDoor(
@@ -579,9 +813,9 @@ void ASpacewarInteriorActor::BuildBulkheadDoor(
     AddBoxPart(InteriorRoot, Prefix + TEXT("_StbdWall"), FVector(MinX, kDoorwayHalfWidthCm, 0.0), FVector(MaxX, HalfWidthCm, CeilingZCm), kDarkBulkhead);
     AddBoxPart(InteriorRoot, Prefix + TEXT("_Lintel"), FVector(MinX, -kDoorwayHalfWidthCm, kDoorwayHeightCm), FVector(MaxX, kDoorwayHalfWidthCm, CeilingZCm), kDarkBulkhead);
 
-    // Doorframe visual trim strips & keypad control boxes on both sides.
-    AddBoxPart(InteriorRoot, Prefix + TEXT("_KeypadFore"), FVector(MaxX, kDoorwayHalfWidthCm + 4.0, 112.0), FVector(MaxX + 6.0, kDoorwayHalfWidthCm + 22.0, 146.0), kPowerOchre, false);
-    AddBoxPart(InteriorRoot, Prefix + TEXT("_KeypadAft"), FVector(MinX - 6.0, kDoorwayHalfWidthCm + 4.0, 112.0), FVector(MinX, kDoorwayHalfWidthCm + 22.0, 146.0), kPowerOchre, false);
+    // Doorframe keypad control boxes on both sides.
+    AddBoxPart(InteriorRoot, Prefix + TEXT("_KeypadFore"), FVector(MaxX, kDoorwayHalfWidthCm + 4.0, 112.0), FVector(MaxX + 6.0, kDoorwayHalfWidthCm + 22.0, 146.0), kPowerOchre, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.85f);
+    AddBoxPart(InteriorRoot, Prefix + TEXT("_KeypadAft"), FVector(MinX - 6.0, kDoorwayHalfWidthCm + 4.0, 112.0), FVector(MinX, kDoorwayHalfWidthCm + 22.0, 146.0), kPowerOchre, false, FRotator::ZeroRotator, nullptr, ESpacewarInteriorSurfaceType::Emissive, 0.85f);
 
     // Twin sliding pocket door leaves.
     UStaticMeshComponent* LeftLeaf = AddBoxPart(
@@ -600,7 +834,7 @@ void ASpacewarInteriorActor::BuildBulkheadDoor(
         kDoorLeafMetal,
         true);
 
-    // Dual-sided overhead status light strip visible from both adjoining compartments.
+    // Dual-sided overhead emissive status strip visible from both adjoining compartments.
     UMaterialInstanceDynamic* StatusMID = nullptr;
     UStaticMeshComponent* StatusBar = AddBoxPart(
         InteriorRoot,
@@ -610,7 +844,28 @@ void ASpacewarInteriorActor::BuildBulkheadDoor(
         kStatusTeal,
         false,
         FRotator::ZeroRotator,
-        &StatusMID);
+        &StatusMID,
+        ESpacewarInteriorSurfaceType::Emissive,
+        1.8f);
+
+    // Dual-sided diegetic doorway signage above the lintel.
+    const FString InitialLabel = FString::Printf(TEXT("%s [OPEN]"), *DoorName.ToUpper());
+    UTextRenderComponent* ForeLabel = AddDiegeticTextDisplay(
+        InteriorRoot,
+        Prefix + TEXT("_ForeLabel"),
+        FVector(MaxX + 2.5, 0.0, kDoorwayHeightCm + 22.0),
+        FRotator(0.0f, 0.0f, 0.0f),
+        kDoorLabelWorldSizeCm,
+        InitialLabel,
+        kTextTeal);
+    UTextRenderComponent* AftLabel = AddDiegeticTextDisplay(
+        InteriorRoot,
+        Prefix + TEXT("_AftLabel"),
+        FVector(MinX - 2.5, 0.0, kDoorwayHeightCm + 22.0),
+        FRotator(0.0f, 180.0f, 0.0f),
+        kDoorLabelWorldSizeCm,
+        InitialLabel,
+        kTextTeal);
 
     FSpacewarBulkheadDoorVisual DoorVisual;
     DoorVisual.DoorId = DoorId;
@@ -624,6 +879,9 @@ void ASpacewarInteriorActor::BuildBulkheadDoor(
     DoorVisual.RightLeaf = RightLeaf;
     DoorVisual.StatusBar = StatusBar;
     DoorVisual.StatusBarMID = StatusMID;
+    DoorVisual.ForeLabelText = ForeLabel;
+    DoorVisual.AftLabelText = AftLabel;
+    DoorVisual.LastRenderedDoorLabel = InitialLabel;
 
     ApplyDoorVisualPose(DoorVisual);
     BulkheadDoors.Add(DoorVisual);
@@ -638,6 +896,10 @@ void ASpacewarInteriorActor::RegisterStationPoint(
     bool bIsPilotSeat,
     bool bIsPartsLocker,
     UMaterialInstanceDynamic* StatusScreenMID,
+    const FVector& DisplayPosCm,
+    const FRotator& DisplayRot,
+    const FVector& BeaconMinCm,
+    const FVector& BeaconMaxCm,
     float InteractionRadiusCm)
 {
     USceneComponent* Anchor = NewObject<USceneComponent>(
@@ -650,6 +912,31 @@ void ASpacewarInteriorActor::RegisterStationPoint(
         Anchor->RegisterComponent();
     }
 
+    // Color-coded emissive status beacon strip above each physical station.
+    UMaterialInstanceDynamic* BeaconMID = nullptr;
+    UStaticMeshComponent* BeaconMesh = AddBoxPart(
+        InteriorRoot,
+        FString::Printf(TEXT("StationBeacon_%d"), StationId),
+        BeaconMinCm,
+        BeaconMaxCm,
+        kStatusTeal,
+        false,
+        FRotator::ZeroRotator,
+        &BeaconMID,
+        ESpacewarInteriorSurfaceType::Emissive,
+        1.9f);
+
+    // World-space diegetic maintenance readout directly in front of each station console.
+    const FString InitialText = FString::Printf(TEXT("%s\n[NOMINAL] 100%%\n[E] DIAGNOSE / [I] ISOLATE / [R] REPAIR"), *StationName.ToUpper());
+    UTextRenderComponent* DisplayText = AddDiegeticTextDisplay(
+        InteriorRoot,
+        FString::Printf(TEXT("StationDisplay_%d"), StationId),
+        DisplayPosCm,
+        DisplayRot,
+        kStationDisplayWorldSizeCm,
+        InitialText,
+        kTextTeal);
+
     FSpacewarInteriorStationPoint Point;
     Point.StationId = StationId;
     Point.StationName = StationName;
@@ -660,7 +947,12 @@ void ASpacewarInteriorActor::RegisterStationPoint(
     Point.bIsPartsLocker = bIsPartsLocker;
     Point.LinkedComponentTypeIndex = static_cast<int32>(LinkedType);
     Point.AnchorComponent = Anchor;
+    Point.StatusDisplayText = DisplayText;
+    Point.BeaconStripMesh = BeaconMesh;
     Point.StatusScreenMID = StatusScreenMID;
+    Point.BeaconStripMID = BeaconMID;
+    Point.StatusStateLabel = bIsPilotSeat ? TEXT("HELM") : (bIsPartsLocker ? TEXT("STOCK") : TEXT("NOMINAL"));
+    Point.LastRenderedDisplayText = InitialText;
 
     StationPoints.Add(Point);
 }
@@ -730,6 +1022,7 @@ bool ASpacewarInteriorActor::ToggleDoor(int32 DoorId, bool bOverridePressureSafe
             return false;
         }
         Door->bTargetOpen = !Door->bTargetOpen;
+        ApplyDoorVisualPose(*Door);
         return true;
     }
 
@@ -768,7 +1061,9 @@ void ASpacewarInteriorActor::SyncDoorsFromSimulation(float DeltaTime, bool bSnap
 
 void ASpacewarInteriorActor::ApplyDoorVisualPose(FSpacewarBulkheadDoorVisual& Door)
 {
-    const float LeafY = FMath::Lerp(kDoorLeafClosedYCm, kDoorLeafOpenYCm, FMath::Clamp(Door.OpenAlpha, 0.0f, 1.0f));
+    // Smooth eased hydraulic door leaf slide along Y.
+    const float EasedAlpha = FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(Door.OpenAlpha, 0.0f, 1.0f));
+    const float LeafY = FMath::Lerp(kDoorLeafClosedYCm, kDoorLeafOpenYCm, EasedAlpha);
     const float LeafZ = kDoorwayHeightCm * 0.5f;
     const bool bSolid = (Door.OpenAlpha < 0.7f);
     const ECollisionEnabled::Type LeafCollision = bSolid ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision;
@@ -783,18 +1078,66 @@ void ASpacewarInteriorActor::ApplyDoorVisualPose(FSpacewarBulkheadDoorVisual& Do
         Door.RightLeaf->SetRelativeLocation(FVector(Door.LocalXCm, LeafY, LeafZ));
         Door.RightLeaf->SetCollisionEnabled(LeafCollision);
     }
+
+    FLinearColor BarColor = kStatusTeal;
+    FColor LabelColor = kTextTeal;
+    FString StateTag = TEXT("OPEN");
+    float BarEmissive = 1.8f;
+
+    if (Door.bLocked)
+    {
+        BarColor = kStatusRed;
+        LabelColor = kTextRed;
+        StateTag = TEXT("LOCKED");
+        BarEmissive = 2.4f;
+    }
+    else if (Door.bPressureMismatch)
+    {
+        const float AlarmPulse = 0.45f + 0.55f * (0.5f + 0.5f * FMath::Sin(LightingElapsedSeconds * 8.0f));
+        BarColor = kStatusRed;
+        LabelColor = kTextRed;
+        StateTag = TEXT("PRESSURE LOCK");
+        BarEmissive = 2.8f * AlarmPulse;
+    }
+    else if (!Door.bTargetOpen)
+    {
+        BarColor = kStatusAmber;
+        LabelColor = kTextAmber;
+        StateTag = (Door.OpenAlpha > 0.05f) ? TEXT("SEALING") : TEXT("SEALED");
+        BarEmissive = 1.7f;
+    }
+    else if (Door.OpenAlpha < 0.95f)
+    {
+        StateTag = TEXT("OPENING");
+    }
+
     if (Door.StatusBarMID)
     {
-        FLinearColor BarColor = kStatusTeal;
-        if (Door.bLocked || Door.bPressureMismatch)
+        ApplyColorToMID(Door.StatusBarMID, ESpacewarInteriorSurfaceType::Emissive, BarColor, BarEmissive);
+    }
+
+    const FString NewLabel = FString::Printf(TEXT("%s [%s]"), *Door.DoorName.ToUpper(), *StateTag);
+    const bool bLabelChanged = (NewLabel != Door.LastRenderedDoorLabel);
+    if (bLabelChanged)
+    {
+        Door.LastRenderedDoorLabel = NewLabel;
+    }
+
+    if (Door.ForeLabelText)
+    {
+        if (bLabelChanged)
         {
-            BarColor = kStatusRed;
+            Door.ForeLabelText->SetText(FText::FromString(NewLabel));
         }
-        else if (!Door.bTargetOpen)
+        Door.ForeLabelText->SetTextRenderColor(LabelColor);
+    }
+    if (Door.AftLabelText)
+    {
+        if (bLabelChanged)
         {
-            BarColor = kStatusAmber;
+            Door.AftLabelText->SetText(FText::FromString(NewLabel));
         }
-        Door.StatusBarMID->SetVectorParameterValue(TEXT("Color"), BarColor);
+        Door.AftLabelText->SetTextRenderColor(LabelColor);
     }
 }
 
@@ -824,7 +1167,7 @@ void ASpacewarInteriorActor::UpdateLightingFromShipSystems(float DeltaTime)
         if (bOverheat)
         {
             const float RawHeat = static_cast<float>((Telemetry.hullTemperatureK - 550.0) / 300.0);
-            OverheatFactor = FMath::Clamp(FMath::Max(0.70f, RawHeat), 0.0f, 1.0f);
+            OverheatFactor = FMath::Clamp(FMath::Max(0.72f, RawHeat), 0.0f, 1.0f);
         }
         if (const SpacewarCore::ShipComponent* Reactor = Mgr.FindByType(SpacewarCore::ShipComponentType::Reactor))
         {
@@ -833,10 +1176,16 @@ void ASpacewarInteriorActor::UpdateLightingFromShipSystems(float DeltaTime)
     }
 
     const USpacewarInteriorComponent* InteriorComp = BoundInteriorComponent.Get();
+    bBrownoutLightingActive = bBrownout;
+    bOverheatAlarmLightingActive = bOverheat;
     bEmergencyLightingActive = bBrownout || bOverheat || bOxygenLow;
 
-    const float BrownoutFlicker = bBrownout ? (0.86f + 0.14f * FMath::Sin(LightingElapsedSeconds * 19.0f)) : 1.0f;
-    const float AlarmPulse = bOverheat ? (0.82f + 0.18f * FMath::Sin(LightingElapsedSeconds * 6.5f)) : 1.0f;
+    const float BrownoutFlicker = bBrownout
+        ? (0.82f + 0.18f * FMath::Sin(LightingElapsedSeconds * 19.0f) * FMath::Cos(LightingElapsedSeconds * 7.3f))
+        : 1.0f;
+    const float ThermalAlarmPulse = bOverheat
+        ? (0.74f + 0.26f * FMath::Sin(LightingElapsedSeconds * 6.5f))
+        : 1.0f;
 
     const ESpacewarCompartment Compartments[4] = {
         ESpacewarCompartment::Cockpit,
@@ -867,104 +1216,231 @@ void ASpacewarInteriorActor::UpdateLightingFromShipSystems(float DeltaTime)
 
         if (bBrownout)
         {
-            const float DimScale = FMath::Lerp(0.24f, 0.48f, PowerRatio) * BrownoutFlicker;
+            const float DimScale = FMath::Lerp(0.22f, 0.46f, PowerRatio) * BrownoutFlicker;
             TargetIntensity *= DimScale;
-            TargetColor = FMath::Lerp(TargetColor, FLinearColor(0.95f, 0.34f, 0.12f), 0.65f);
+            TargetColor = FMath::Lerp(TargetColor, FLinearColor(0.98f, 0.40f, 0.12f), 0.70f);
         }
 
         if (bOverheat)
         {
-            TargetColor = FMath::Lerp(TargetColor, FLinearColor(1.0f, 0.12f, 0.06f), OverheatFactor);
-            TargetIntensity *= AlarmPulse;
+            // Thermal cabin alarm shifts between hot amber and emergency crimson.
+            const float HeatOsc = 0.5f + 0.5f * FMath::Sin(LightingElapsedSeconds * 5.0f);
+            const FLinearColor ThermalAlarmTint = FMath::Lerp(
+                FLinearColor(1.0f, 0.34f, 0.08f),
+                FLinearColor(1.0f, 0.10f, 0.05f),
+                HeatOsc);
+            TargetColor = FMath::Lerp(TargetColor, ThermalAlarmTint, OverheatFactor);
+            TargetIntensity *= ThermalAlarmPulse;
         }
         else if (bDepressurized)
         {
-            TargetColor = FMath::Lerp(TargetColor, FLinearColor(1.0f, 0.18f, 0.08f), 0.80f);
-            TargetIntensity *= 0.72f;
+            TargetColor = FMath::Lerp(TargetColor, FLinearColor(1.0f, 0.14f, 0.06f), 0.84f);
+            TargetIntensity *= 0.70f;
         }
         else if (bOxygenLow)
         {
-            TargetColor = FMath::Lerp(TargetColor, FLinearColor(0.96f, 0.56f, 0.16f), 0.45f);
+            TargetColor = FMath::Lerp(TargetColor, FLinearColor(0.96f, 0.56f, 0.16f), 0.48f);
         }
 
         Light->SetLightColor(TargetColor);
         Light->SetIntensity(TargetIntensity);
     }
 
+    // Airlock pressure-warning red indicator light & inner/outer hatch warning beacons.
+    const bool bAirlockDepressurized = InteriorComp
+        ? !InteriorComp->GetSimulation().IsCompartmentPressurized(SpacewarCore::CompartmentId::Airlock)
+        : false;
+    const FSpacewarBulkheadDoorVisual* AirlockDoor = FindDoorVisual(3);
+    const bool bAirlockPressureMismatch = AirlockDoor && AirlockDoor->bPressureMismatch;
+    bAirlockPressureWarningActive = bAirlockDepressurized || bAirlockPressureMismatch;
+
+    const float PressurePulse = 0.40f + 0.60f * (0.5f + 0.5f * FMath::Sin(LightingElapsedSeconds * 9.0f));
+    if (AirlockPressureWarningLight)
+    {
+        if (bAirlockPressureWarningActive)
+        {
+            AirlockPressureWarningLight->SetLightColor(FLinearColor(1.0f, 0.08f, 0.05f));
+            AirlockPressureWarningLight->SetIntensity(2600.0f * PressurePulse);
+        }
+        else
+        {
+            // Persistent subtle red vacuum-boundary standby indicator at outer EVA hatch.
+            AirlockPressureWarningLight->SetLightColor(FLinearColor(0.95f, 0.22f, 0.12f));
+            AirlockPressureWarningLight->SetIntensity(bBrownout ? 140.0f : 320.0f);
+        }
+    }
+    if (AirlockOuterHatchBeaconMID)
+    {
+        const float OuterGlow = bAirlockPressureWarningActive ? (3.0f * PressurePulse) : 1.15f;
+        ApplyColorToMID(AirlockOuterHatchBeaconMID, ESpacewarInteriorSurfaceType::Emissive, kStatusRed, OuterGlow);
+        AirlockOuterHatchBeaconMID->SetScalarParameterValue(TEXT("PulseSpeed"), bAirlockPressureWarningActive ? 2.2f : 0.0f);
+    }
+    if (AirlockInnerHatchBeaconMID)
+    {
+        const FLinearColor InnerColor = bAirlockPressureWarningActive ? kStatusRed : kStatusAmber;
+        const float InnerGlow = bAirlockPressureWarningActive ? (2.8f * PressurePulse) : 0.75f;
+        ApplyColorToMID(AirlockInnerHatchBeaconMID, ESpacewarInteriorSurfaceType::Emissive, InnerColor, InnerGlow);
+        AirlockInnerHatchBeaconMID->SetScalarParameterValue(TEXT("PulseSpeed"), bAirlockPressureWarningActive ? 2.2f : 0.0f);
+    }
+
     if (ReactorCoreLight)
     {
-        FLinearColor CoreLightColor = bOverheat
-            ? FLinearColor(1.0f, 0.24f, 0.10f)
+        const FLinearColor CoreLightColor = bOverheat
+            ? FLinearColor(1.0f, 0.20f, 0.08f)
             : FLinearColor(0.22f, 0.88f, 0.96f);
-        const float CoreIntensity = 1400.0f * ReactorFactor * (bBrownout ? (0.45f * BrownoutFlicker) : 1.0f);
+        const float CoreIntensity = 1400.0f * ReactorFactor * (bBrownout ? (0.45f * BrownoutFlicker) : 1.0f) * ThermalAlarmPulse;
         ReactorCoreLight->SetLightColor(CoreLightColor);
         ReactorCoreLight->SetIntensity(CoreIntensity);
     }
 
     if (ReactorPlasmaMID)
     {
-        FLinearColor PlasmaTint = bOverheat
-            ? FLinearColor(1.55f, 0.28f, 0.12f, 1.0f)
-            : (kReactorPlasmaNominal * FMath::Max(0.2f, ReactorFactor));
-        PlasmaTint.A = 1.0f;
-        ReactorPlasmaMID->SetVectorParameterValue(TEXT("Color"), PlasmaTint);
+        const FLinearColor PlasmaColor = bOverheat ? kStatusRed : kReactorPlasmaNominal;
+        const float PlasmaGlow = bOverheat ? (2.8f * ThermalAlarmPulse) : (2.4f * FMath::Max(0.2f, ReactorFactor));
+        ApplyColorToMID(ReactorPlasmaMID, ESpacewarInteriorSurfaceType::Emissive, PlasmaColor, PlasmaGlow);
     }
 }
 
 void ASpacewarInteriorActor::UpdateStationStatusVisuals()
 {
     USpacewarShipSystemsComponent* ShipSys = BoundShipSystemsComponent.Get();
+    const USpacewarInteriorComponent* InteriorComp = BoundInteriorComponent.Get();
+    const float CriticalPulse = 0.45f + 0.55f * (0.5f + 0.5f * FMath::Sin(LightingElapsedSeconds * 8.0f));
 
     for (FSpacewarInteriorStationPoint& Station : StationPoints)
     {
-        if (!Station.StatusScreenMID)
-        {
-            continue;
-        }
+        FLinearColor EmissiveColor = kStatusTeal;
+        float EmissiveStrength = 1.6f;
+        FColor TextColor = kTextTeal;
+        FString StateLabel = TEXT("NOMINAL");
+        FString DisplayLines;
 
         if (Station.bIsPilotSeat)
         {
-            Station.StatusScreenMID->SetVectorParameterValue(TEXT("Color"), bEmergencyLightingActive ? kStatusAmber : kStatusTeal);
-            continue;
+            const bool bOnFoot = InteriorComp && (InteriorComp->GetControlMode() == ESpacewarControlMode::OnFootInterior);
+            StateLabel = bOnFoot ? TEXT("AUTOPILOT HOLD") : TEXT("PILOTING");
+            EmissiveColor = bEmergencyLightingActive ? kStatusAmber : kStatusTeal;
+            TextColor = bEmergencyLightingActive ? kTextAmber : kTextTeal;
+            EmissiveStrength = bEmergencyLightingActive ? 2.1f : 1.8f;
+            DisplayLines = FString::Printf(
+                TEXT("HELM // MV KESTREL-7\n[%s]\n[E] / [F] ENTER PILOT SEAT"),
+                *StateLabel);
+        }
+        else if (Station.bIsPartsLocker)
+        {
+            const int32 Parts = ShipSys ? ShipSys->SpareParts : 48;
+            const bool bHasParts = Parts > 0;
+            StateLabel = bHasParts ? TEXT("STOCK") : TEXT("EMPTY");
+            EmissiveColor = bHasParts ? kStatusAmber : kStatusRed;
+            TextColor = bHasParts ? kTextAmber : kTextRed;
+            EmissiveStrength = bHasParts ? 1.5f : (2.6f * CriticalPulse);
+            DisplayLines = FString::Printf(
+                TEXT("SPARE PARTS LOCKER\n[%s] %d PARTS\n[E] INSPECT INVENTORY"),
+                *StateLabel,
+                Parts);
+        }
+        else if (ShipSys)
+        {
+            const SpacewarCore::ShipSystemsManager& Mgr = ShipSys->GetMutableManager();
+            const SpacewarCore::ShipComponent* Comp = Mgr.FindByType(Station.GetLinkedComponentType());
+            if (Comp)
+            {
+                const int32 HealthPct = FMath::RoundToInt32(Comp->health * 100.0);
+                FString PowerStr;
+                if (Comp->type == SpacewarCore::ShipComponentType::Reactor)
+                {
+                    PowerStr = FString::Printf(TEXT("+%.0f kW"), Mgr.GetTelemetry().availablePowerKw);
+                }
+                else if (Comp->powerDrawKw > 0.0)
+                {
+                    PowerStr = FString::Printf(TEXT("%.1f/%.0f kW"), Comp->allocatedPowerKw, Comp->powerDrawKw);
+                }
+                else
+                {
+                    PowerStr = TEXT("STRUCTURAL");
+                }
+
+                FString ActionPrompt = TEXT("[E] DIAGNOSE / [I] ISOLATE / [R] REPAIR");
+                if (Comp->bIsolated)
+                {
+                    StateLabel = TEXT("ISOLATED");
+                    EmissiveColor = kStatusIsolated;
+                    TextColor = kTextIsolated;
+                    EmissiveStrength = 1.15f;
+                    ActionPrompt = (Comp->health < 0.999)
+                        ? TEXT("[R] REPAIR / [I] RE-ENABLE")
+                        : TEXT("[I] RE-ENABLE BREAKER");
+                }
+                else
+                {
+                    switch (Comp->damageState)
+                    {
+                    case SpacewarCore::DamageState::Nominal:
+                        StateLabel = TEXT("NOMINAL");
+                        EmissiveColor = kStatusTeal;
+                        TextColor = kTextTeal;
+                        EmissiveStrength = 1.6f;
+                        break;
+                    case SpacewarCore::DamageState::Degraded:
+                        StateLabel = TEXT("DEGRADED");
+                        EmissiveColor = kStatusAmber;
+                        TextColor = kTextAmber;
+                        EmissiveStrength = 2.0f;
+                        break;
+                    case SpacewarCore::DamageState::Critical:
+                    case SpacewarCore::DamageState::Destroyed:
+                        StateLabel = (Comp->damageState == SpacewarCore::DamageState::Destroyed) ? TEXT("DESTROYED") : TEXT("CRITICAL");
+                        EmissiveColor = kStatusRed;
+                        TextColor = kTextRed;
+                        EmissiveStrength = 2.8f * CriticalPulse;
+                        break;
+                    case SpacewarCore::DamageState::Offline:
+                        StateLabel = TEXT("OFFLINE");
+                        EmissiveColor = kStatusOffline;
+                        TextColor = kTextOffline;
+                        EmissiveStrength = 1.3f * CriticalPulse;
+                        break;
+                    }
+                }
+
+                DisplayLines = FString::Printf(
+                    TEXT("%s\n[%s] %d%% | %s\n%s"),
+                    *Station.StationName.ToUpper(),
+                    *StateLabel,
+                    HealthPct,
+                    *PowerStr,
+                    *ActionPrompt);
+            }
+        }
+        else
+        {
+            DisplayLines = FString::Printf(
+                TEXT("%s\n[NOMINAL] 100%%\n[E] DIAGNOSE / [I] ISOLATE / [R] REPAIR"),
+                *Station.StationName.ToUpper());
         }
 
-        if (Station.bIsPartsLocker)
-        {
-            const bool bHasParts = !ShipSys || ShipSys->SpareParts > 0;
-            Station.StatusScreenMID->SetVectorParameterValue(TEXT("Color"), bHasParts ? kStatusAmber : kStatusRed);
-            continue;
-        }
+        Station.StatusStateLabel = StateLabel;
 
-        if (!ShipSys)
+        const bool bIsCriticalPulsing = (StateLabel == TEXT("CRITICAL") || StateLabel == TEXT("DESTROYED"));
+        if (Station.StatusScreenMID)
         {
-            Station.StatusScreenMID->SetVectorParameterValue(TEXT("Color"), kStatusTeal);
-            continue;
+            ApplyColorToMID(Station.StatusScreenMID, ESpacewarInteriorSurfaceType::Emissive, EmissiveColor, EmissiveStrength);
+            Station.StatusScreenMID->SetScalarParameterValue(TEXT("PulseSpeed"), bIsCriticalPulsing ? 2.0f : 0.0f);
         }
-
-        const SpacewarCore::ShipComponent* Comp = ShipSys->GetMutableManager().FindByType(Station.GetLinkedComponentType());
-        if (!Comp)
+        if (Station.BeaconStripMID)
         {
-            continue;
+            ApplyColorToMID(Station.BeaconStripMID, ESpacewarInteriorSurfaceType::Emissive, EmissiveColor, EmissiveStrength * 1.15f);
+            Station.BeaconStripMID->SetScalarParameterValue(TEXT("PulseSpeed"), bIsCriticalPulsing ? 2.0f : 0.0f);
         }
-
-        FLinearColor ScreenColor = kStatusTeal;
-        switch (Comp->damageState)
+        if (Station.StatusDisplayText)
         {
-        case SpacewarCore::DamageState::Nominal:
-            ScreenColor = kStatusTeal;
-            break;
-        case SpacewarCore::DamageState::Degraded:
-            ScreenColor = kStatusAmber;
-            break;
-        case SpacewarCore::DamageState::Critical:
-        case SpacewarCore::DamageState::Destroyed:
-            ScreenColor = kStatusRed;
-            break;
-        case SpacewarCore::DamageState::Offline:
-            ScreenColor = kStatusOffline;
-            break;
+            if (DisplayLines != Station.LastRenderedDisplayText)
+            {
+                Station.LastRenderedDisplayText = DisplayLines;
+                Station.StatusDisplayText->SetText(FText::FromString(DisplayLines));
+            }
+            Station.StatusDisplayText->SetTextRenderColor(TextColor);
         }
-        Station.StatusScreenMID->SetVectorParameterValue(TEXT("Color"), ScreenColor);
     }
 }
 
@@ -1196,6 +1672,56 @@ bool ASpacewarInteriorActor::FindStationById(int32 StationId, FSpacewarInteriorS
         }
     }
     return false;
+}
+
+FString ASpacewarInteriorActor::GetStationDisplayText(int32 StationId) const
+{
+    for (const FSpacewarInteriorStationPoint& St : StationPoints)
+    {
+        if (St.StationId == StationId)
+        {
+            return St.LastRenderedDisplayText;
+        }
+    }
+    return FString();
+}
+
+FString ASpacewarInteriorActor::GetStationStatusLabel(int32 StationId) const
+{
+    for (const FSpacewarInteriorStationPoint& St : StationPoints)
+    {
+        if (St.StationId == StationId)
+        {
+            return St.StatusStateLabel;
+        }
+    }
+    return FString();
+}
+
+bool ASpacewarInteriorActor::IsUsingAuthoredInteriorMaterials() const
+{
+    return bUsingAuthoredHullMaterial && bUsingAuthoredDeckMaterial && bUsingAuthoredEmissiveMaterial && bUsingAuthoredGlassMaterial;
+}
+
+int32 ASpacewarInteriorActor::GetAuthoredInteriorMaterialCount() const
+{
+    return (bUsingAuthoredHullMaterial ? 1 : 0)
+        + (bUsingAuthoredDeckMaterial ? 1 : 0)
+        + (bUsingAuthoredEmissiveMaterial ? 1 : 0)
+        + (bUsingAuthoredGlassMaterial ? 1 : 0);
+}
+
+int32 ASpacewarInteriorActor::GetDiegeticDisplayCount() const
+{
+    int32 Count = 0;
+    for (const FSpacewarInteriorStationPoint& St : StationPoints)
+    {
+        if (St.StatusDisplayText)
+        {
+            ++Count;
+        }
+    }
+    return Count;
 }
 
 UPointLightComponent* ASpacewarInteriorActor::GetCompartmentLight(ESpacewarCompartment Compartment) const

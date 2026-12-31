@@ -11,6 +11,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
 #include "ShaderCore.h"
+#include "SpacewarAudioComponent.h"
 #include "SpacewarCombatComponent.h"
 #include "SpacewarCore/Coordinates.h"
 #include "SpacewarCore/StreamingSystem.h"
@@ -23,10 +24,12 @@
 #include "SpacewarInteriorActor.h"
 #include "SpacewarInteriorComponent.h"
 #include "SpacewarMaterialLibrary.h"
+#include "SpacewarProjectileActor.h"
 #include "SpacewarShipPawn.h"
 #include "SpacewarShipSystemsComponent.h"
 #include "SpacewarStarfieldComponent.h"
 #include "SpacewarStarSystemActor.h"
+#include "SpacewarTacticalHudRenderer.h"
 #include "SpacewarTransitController.h"
 #include "SpacewarUniverseSubsystem.h"
 
@@ -434,6 +437,247 @@ bool FSpacewarAuthoredMaterialsAndDorvi293MapTest::RunTest(const FString& Parame
             SysActor->IsUsingAuthoredMaterials());
         TestFalse(TEXT("USpacewarStarfieldComponent bound M_SpacewarStarfield without fallback"),
             SysActor->StarfieldComponent->IsUsingFallbackMaterial());
+    }
+
+    TempWorld->DestroyWorld(false);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarLiveProjectilesAndEnemyAITest,
+    "Spacewar.Combat.LiveProjectilesAndEnemyAI",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarLiveProjectilesAndEnemyAITest::RunTest(const FString& Parameters)
+{
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_Proj"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (!TempWorld) return false;
+    TempWorld->InitializeActorsForPlay(FURL());
+
+    ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>(FVector::ZeroVector, FRotator::ZeroRotator);
+    ASpacewarEnemyShipActor* Raider = TempWorld->SpawnActor<ASpacewarEnemyShipActor>(FVector(90000.0, 0.0, 0.0), FRotator(0.0, 180.0, 0.0));
+    TestNotNull(TEXT("Spawned player ASpacewarShipPawn"), Pawn);
+    TestNotNull(TEXT("Spawned hostile ASpacewarEnemyShipActor"), Raider);
+    if (!Pawn || !Raider)
+    {
+        TempWorld->DestroyWorld(false);
+        return false;
+    }
+
+    // 1. Lead-angle targeting calculation from CombatSimulator::ComputeLeadPoint
+    const FVector LeadPt = FSpacewarTacticalHudRenderer::ComputeLeadWorldPositionCm(Pawn, Raider, 0);
+    TestTrue(TEXT("Lead-angle world point is finite and near target"), FVector::Dist(LeadPt, Raider->GetActorLocation()) < 50000.0);
+
+    // 2. Player fires live 3D railgun slug (slot 0) and steps swept hit detection into Raider
+    Pawn->SelectWeaponSlot(0);
+    const double EnemyShieldBefore = Raider->GetAverageShieldCharge();
+    const bool bFired = Pawn->FirePrimaryWeapon();
+    TestTrue(TEXT("Player fired live 3D railgun projectile"), bFired);
+    ASpacewarProjectileActor* PlayerProj = Pawn->GetLastFiredProjectile();
+    TestNotNull(TEXT("Last fired projectile actor valid"), PlayerProj);
+    if (Pawn->AudioComponent)
+    {
+        TestEqual(TEXT("AudioComponent recorded weapon fire transient"),
+            Pawn->AudioComponent->GetAudioTelemetrySnapshot().WeaponFireTriggerCount, 1);
+    }
+
+    if (PlayerProj)
+    {
+        PlayerProj->bAutoDestroyOnFinish = false;
+        for (int32 Step = 0; Step < 40 && PlayerProj->IsProjectileActive(); ++Step)
+        {
+            PlayerProj->StepSimulation(0.05f);
+        }
+        TestTrue(TEXT("Player railgun projectile hit hostile Raider"), PlayerProj->GetLastHitReport().bHit);
+        TestTrue(TEXT("Raider directional shields absorbed damage"), Raider->GetAverageShieldCharge() < EnemyShieldBefore);
+        TestTrue(TEXT("Raider shield-hit emissive pulse triggered"), Raider->GetShieldPulseAlpha() > 0.0f);
+    }
+
+    // 3. Also verify Pulse Laser (slot 1) & Guided Torpedo (slot 2) live spawns
+    Pawn->SelectWeaponSlot(1);
+    TestTrue(TEXT("Player fired live 3D Pulse Laser"), Pawn->FirePrimaryWeapon());
+    Pawn->SelectWeaponSlot(2);
+    TestTrue(TEXT("Player fired live 3D Guided Torpedo"), Pawn->FirePrimaryWeapon());
+
+    // 4. Hostile Vespera Raider-4 fires live 3D salvo back at player ship
+    Raider->SetExplicitTargetShip(Pawn);
+    Raider->AIFireCooldownBiasSec = 0.0;
+    for (int32 Step = 0; Step < 12 && Raider->GetTotalShotsFired() == 0; ++Step)
+    {
+        Raider->StepCombatAI(0.10f, Pawn);
+    }
+    TestTrue(TEXT("Raider AI spawned and fired >= 1 live 3D projectile"), Raider->GetTotalShotsFired() >= 1);
+    ASpacewarProjectileActor* EnemyProj = Raider->GetLastSpawnedProjectile();
+    TestNotNull(TEXT("Raider last spawned projectile valid"), EnemyProj);
+
+    if (EnemyProj)
+    {
+        EnemyProj->bAutoDestroyOnFinish = false;
+        const double PlayerShieldBefore = Pawn->CombatComponent->GetAverageShieldCharge();
+        for (int32 Step = 0; Step < 50 && EnemyProj->IsProjectileActive(); ++Step)
+        {
+            EnemyProj->StepSimulation(0.05f);
+        }
+        TestTrue(TEXT("Enemy projectile struck player MV Kestrel-7"), EnemyProj->GetLastHitReport().bHit);
+        TestTrue(TEXT("Player directional shields dropped on hit"),
+            Pawn->CombatComponent->GetAverageShieldCharge() < PlayerShieldBefore);
+        if (Pawn->AudioComponent)
+        {
+            TestTrue(TEXT("AudioComponent triggered shield impact transient"),
+                Pawn->AudioComponent->GetAudioTelemetrySnapshot().ShieldImpactTriggerCount >= 1);
+        }
+    }
+
+    TempWorld->DestroyWorld(false);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarAudioSynthAndVacuumGatingTest,
+    "Spacewar.Audio.ProceduralSynthAndVacuumGating",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarAudioSynthAndVacuumGatingTest::RunTest(const FString& Parameters)
+{
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_Audio"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (!TempWorld) return false;
+
+    ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>();
+    TestNotNull(TEXT("Spawned ASpacewarShipPawn"), Pawn);
+    TestNotNull(TEXT("ShipPawn owns USpacewarAudioComponent"), Pawn ? Pawn->AudioComponent.Get() : nullptr);
+    if (!Pawn || !Pawn->AudioComponent)
+    {
+        TempWorld->DestroyWorld(false);
+        return false;
+    }
+
+    USpacewarAudioComponent* Audio = Pawn->AudioComponent;
+
+    // 1. Pressurized cabin (1P cockpit) produces live synthesized DSP signal
+    Pawn->SetCameraMode(ESpacewarCameraMode::FirstPersonCockpit);
+    TestFalse(TEXT("1P Cockpit switches audio out of vacuum"), Audio->IsInExternalVacuum());
+    Audio->SetEngineTelemetry(0.75f, 0.85f);
+    Audio->SetPowerBusTelemetry(false, 1.0f);
+    Audio->SetWarningStates(true, false);
+    Audio->TriggerWeaponFire(0);
+    Audio->TriggerShieldImpact(0.7f, true);
+
+    const float CabinRms = Audio->SynthesizeTestBlockRms(1024, 48000.0f);
+    TestTrue(TEXT("Pressurized cabin DSP block produces audible RMS > 0.001"), CabinRms > 0.001f);
+    const FSpacewarAudioTelemetrySnapshot CabinSnap = Audio->GetAudioTelemetrySnapshot();
+    TestEqual(TEXT("Cabin airborne gain is 1.0"), CabinSnap.AirborneGain, 1.0f);
+    TestTrue(TEXT("Overheat warning flag reflected"), CabinSnap.bOverheatWarning);
+    TestEqual(TEXT("Weapon fire counter incremented"), CabinSnap.WeaponFireTriggerCount, 1);
+    TestEqual(TEXT("Shield impact counter incremented"), CabinSnap.ShieldImpactTriggerCount, 1);
+
+    // 2. External vacuum (3P external camera) strictly mutes all audio by default (Part 15)
+    Pawn->SetCameraMode(ESpacewarCameraMode::ThirdPersonExternal);
+    TestTrue(TEXT("3P External camera engages ExternalVacuum mode"), Audio->IsInExternalVacuum());
+    TestTrue(TEXT("External vacuum muted when hull conduction disabled"), Audio->IsExternalVacuumMuted());
+    TestEqual(TEXT("Effective output gain is 0.0 in vacuum"), Audio->GetEffectiveOutputGain(), 0.0f);
+    const float VacuumSilentRms = Audio->SynthesizeTestBlockRms(1024, 48000.0f);
+    TestEqual(TEXT("External vacuum DSP output is exact silence (0.0 RMS)"), VacuumSilentRms, 0.0f);
+
+    // 3. Optional hull conduction passes only attenuated low-passed vibration (< cabin RMS)
+    Audio->SetAllowHullConductionInVacuum(true);
+    Audio->TriggerWeaponFire(0);
+    const FSpacewarAudioTelemetrySnapshot CondSnap = Audio->GetAudioTelemetrySnapshot();
+    TestEqual(TEXT("Airborne gain stays 0.0 in vacuum even with hull conduction"), CondSnap.AirborneGain, 0.0f);
+    TestTrue(TEXT("Hull conduction marked active"), CondSnap.bHullConductionActive);
+    const float ConductionRms = Audio->SynthesizeTestBlockRms(1024, 48000.0f);
+    TestTrue(TEXT("Hull conduction produces muted vibration > 0 and < cabin RMS"),
+        ConductionRms > 0.0f && ConductionRms < CabinRms);
+
+    TempWorld->DestroyWorld(false);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FSpacewarVolumetricNebulaAndPBRInteriorTest,
+    "Spacewar.Rendering.VolumetricNebulaAndPBRInterior",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::CommandletContext | EAutomationTestFlags::ProductFilter)
+
+bool FSpacewarVolumetricNebulaAndPBRInteriorTest::RunTest(const FString& Parameters)
+{
+    // 1. Verify all 5 Sprint 2 authored materials exist and load with zero fallback
+    const ESpacewarMaterialSlot Sprint2Slots[] = {
+        ESpacewarMaterialSlot::Nebula,
+        ESpacewarMaterialSlot::InteriorHull,
+        ESpacewarMaterialSlot::InteriorDeck,
+        ESpacewarMaterialSlot::InteriorEmissive,
+        ESpacewarMaterialSlot::InteriorGlass
+    };
+
+    for (ESpacewarMaterialSlot Slot : Sprint2Slots)
+    {
+        const FString Path = USpacewarMaterialLibrary::GetMaterialAssetPath(Slot);
+        TestTrue(FString::Printf(TEXT("Sprint 2 material exists: %s"), *Path),
+            USpacewarMaterialLibrary::DoesSpacewarMaterialExist(Slot));
+
+        bool bFallback = true;
+        UMaterialInterface* Mat = USpacewarMaterialLibrary::LoadSpacewarMaterialWithStatus(Slot, false, bFallback);
+        TestNotNull(FString::Printf(TEXT("Sprint 2 material loaded: %s"), *Path), Mat);
+        TestFalse(FString::Printf(TEXT("Sprint 2 material did not fall back: %s"), *Path), bFallback);
+    }
+
+    UWorld* TempWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpacewarTestWorld_NebPBR"));
+    TestNotNull(TEXT("Created transient test UWorld"), TempWorld);
+    if (!TempWorld) return false;
+
+    // 2. Verify ASpacewarInteriorActor binds all 4 PBR interior materials + 12 diegetic 3D panels + airlock alarm
+    ASpacewarShipPawn* Pawn = TempWorld->SpawnActor<ASpacewarShipPawn>();
+    TestNotNull(TEXT("Spawned ASpacewarShipPawn"), Pawn);
+    if (Pawn)
+    {
+        Pawn->TogglePilotSeat();
+        ASpacewarInteriorActor* Interior = Pawn->InteriorActor;
+        ASpacewarCrewCharacter* Crew = Pawn->CrewCharacter;
+        TestNotNull(TEXT("InteriorActor spawned"), Interior);
+        TestNotNull(TEXT("CrewCharacter spawned"), Crew);
+        if (Interior && Crew)
+        {
+            TestTrue(TEXT("Interior uses authored PBR materials"), Interior->IsUsingAuthoredInteriorMaterials());
+            TestEqual(TEXT("Interior bound all 4 authored PBR material slots"), Interior->GetAuthoredInteriorMaterialCount(), 4);
+            TestTrue(TEXT("Interior enabled authored canopy glass panes"), Interior->HasAuthoredCanopyGlass());
+            TestEqual(TEXT("Interior built 12 live 3D diegetic maintenance displays"), Interior->GetDiegeticDisplayCount(), 12);
+            TestTrue(TEXT("Reactor 3D display text populated"), !Interior->GetStationDisplayText(4).IsEmpty());
+            TestTrue(TEXT("Crew focused station status text populated"), !Crew->GetFocusedStationStatusText().IsEmpty());
+
+            // Verify [T] nearest bulkhead door toggle
+            const bool bDoor1Before = Interior->IsDoorOpen(1);
+            TestTrue(TEXT("Crew toggled nearest bulkhead door"), Crew->ToggleNearestBulkheadDoor());
+            Interior->SyncDoorsFromSimulation(1.0f, true);
+            TestTrue(TEXT("Door 1 state changed after crew [T] toggle"), Interior->IsDoorOpen(1) != bDoor1Before);
+
+            // Verify Airlock depressurization triggers pressure-warning alarm light
+            Pawn->InteriorComponent->GetMutableSimulation().SetCompartmentPressurized(SpacewarCore::CompartmentId::Airlock, false);
+            Interior->UpdateLightingFromShipSystems(0.25f);
+            TestTrue(TEXT("Airlock depressurization activates pressure warning beacon"), Interior->IsAirlockPressureWarningActive());
+        }
+    }
+
+    // 3. Verify ASpacewarStarSystemActor spawns volumetric M_SpacewarNebula for NebulaPocket phenomena
+    ASpacewarStarSystemActor* SysActor = TempWorld->SpawnActor<ASpacewarStarSystemActor>();
+    TestNotNull(TEXT("Spawned ASpacewarStarSystemActor"), SysActor);
+    if (SysActor)
+    {
+        SpacewarCore::StarSystemData Sys = SpacewarCore::StarSystemGenerator::GenerateDebugStarSystem();
+        SpacewarCore::PhenomenonData Neb;
+        Neb.id = SpacewarCore::CelestialFeatureID{99001ULL};
+        Neb.type = SpacewarCore::PhenomenonType::NebulaPocket;
+        Neb.name = "Dorvi-293 Ionized Filament";
+        Neb.innerRadiusAU = 1.4;
+        Neb.outerRadiusAU = 2.6;
+        Neb.thicknessMeters = 2.0e10;
+        Neb.density = 0.75;
+        Sys.phenomena.push_back(Neb);
+
+        SpacewarCore::OriginShiftFrame OriginFrame(SpacewarCore::kDefaultOriginShiftThresholdMeters);
+        SpacewarCore::ScaleModel Scale{1.0e-5, 1.0e-3};
+        SysActor->BuildFromData(Sys, OriginFrame, Scale);
+        TestEqual(TEXT("StarSystemActor built 1 volumetric M_SpacewarNebula pocket"), SysActor->GetBuiltNebulaCount(), 1);
     }
 
     TempWorld->DestroyWorld(false);

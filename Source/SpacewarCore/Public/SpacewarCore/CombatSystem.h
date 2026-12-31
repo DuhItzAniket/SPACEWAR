@@ -60,7 +60,7 @@ struct WeaponMount
     bool bEnabled = true;
 };
 
-struct DirectionalShields
+struct SPACEWARCORE_API DirectionalShields
 {
     double quadrantCharge[4] = {1.0, 1.0, 1.0, 1.0}; // Fore, Aft, Port, Starboard in [0..1]
     double maxAbsorptionPerQuadrant = 120.0;          // Effective damage capacity per full quadrant

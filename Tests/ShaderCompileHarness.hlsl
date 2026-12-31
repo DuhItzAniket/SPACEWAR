@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
-// Standalone DXC SM6 shader compile harness exercising all four SPACEWAR HLSL libraries.
+// Standalone DXC SM6 shader compile harness exercising all five SPACEWAR HLSL libraries.
 
 #include "ProceduralStarfield.usf"
 #include "ProceduralPlanetSurface.usf"
 #include "AtmosphericScattering.usf"
 #include "BlackHoleLensing.usf"
+#include "VolumetricNebula.usf"
 
 cbuffer HarnessParams : register(b0)
 {
@@ -47,7 +48,21 @@ float4 MainPS() : SV_Target0
         0.28,
         TimeSec);
 
-    float3 combined = starRad + planet.Albedo * (1.0 - bh.ShadowMask) + planet.Emissive + atmo + bh.AccretionColor;
-    float alpha = saturate(bh.ShadowMask + bh.PhotonRing + bh.DistortedUV.x * 0.01 + planet.Height * 0.01 + planet.Roughness * 0.01);
+    FSWNebulaSample neb = SW_EvaluateVolumetricNebula(
+        normalize(SurfaceNormal) * 0.99,
+        normalize(-ViewDir),
+        normalize(SunDir),
+        float3(0.12, 0.36, 0.72),
+        float3(0.58, 0.16, 0.34),
+        float3(1.0, 0.62, 0.28),
+        1.45,
+        1.85,
+        0.55,
+        7.3,
+        TimeSec,
+        18.0);
+
+    float3 combined = starRad + planet.Albedo * (1.0 - bh.ShadowMask) + planet.Emissive + atmo + bh.AccretionColor + neb.Radiance;
+    float alpha = saturate(bh.ShadowMask + bh.PhotonRing + bh.DistortedUV.x * 0.01 + planet.Height * 0.01 + planet.Roughness * 0.01 + neb.Opacity * 0.25);
     return float4(combined, alpha);
 }

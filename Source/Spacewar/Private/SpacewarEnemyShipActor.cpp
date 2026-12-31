@@ -1,14 +1,22 @@
 // Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
 
 #include "SpacewarEnemyShipActor.h"
+
+#include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/GameInstance.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Spacewar.h"
+#include "SpacewarCrewCharacter.h"
 #include "SpacewarFlightComponent.h"
+#include "SpacewarMaterialLibrary.h"
+#include "SpacewarProjectileActor.h"
 #include "SpacewarShipPawn.h"
+#include "SpacewarUniverseSubsystem.h"
 #include "UObject/ConstructorHelpers.h"
 
 ASpacewarEnemyShipActor::ASpacewarEnemyShipActor()
@@ -17,6 +25,29 @@ ASpacewarEnemyShipActor::ASpacewarEnemyShipActor()
 
     HullMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("HullMesh"));
     SetRootComponent(HullMesh);
+    HullMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+
+    ShieldShellMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ShieldShellMesh"));
+    ShieldShellMesh->SetupAttachment(HullMesh);
+    ShieldShellMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ShieldShellMesh->SetCastShadow(false);
+    ShieldShellMesh->bReceivesDecals = false;
+    ShieldShellMesh->SetRelativeScale3D(FVector(1.55f, 2.2f, 2.6f));
+    ShieldShellMesh->SetVisibility(false);
+
+    ThrusterGlowMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ThrusterGlowMesh"));
+    ThrusterGlowMesh->SetupAttachment(HullMesh);
+    ThrusterGlowMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ThrusterGlowMesh->SetCastShadow(false);
+    ThrusterGlowMesh->bReceivesDecals = false;
+    ThrusterGlowMesh->SetRelativeLocation(FVector(-62.0f, 0.0f, 0.0f));
+    ThrusterGlowMesh->SetRelativeScale3D(FVector(0.35f, 0.32f, 0.32f));
+
+    ShieldHitLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("ShieldHitLight"));
+    ShieldHitLight->SetupAttachment(HullMesh);
+    ShieldHitLight->SetCastShadows(false);
+    ShieldHitLight->SetAttenuationRadius(3200.0f);
+    ShieldHitLight->SetIntensity(0.0f);
 
     static ConstructorHelpers::FObjectFinder<UStaticMesh> DefaultCone(TEXT("/Engine/BasicShapes/Cone.Cone"));
     if (DefaultCone.Succeeded())
@@ -25,9 +56,22 @@ ASpacewarEnemyShipActor::ASpacewarEnemyShipActor()
         HullMesh->SetRelativeScale3D(FVector(2.6f, 1.3f, 0.85f));
     }
 
-    Vessel.uid = {SpacewarCore::kDebugUniverseSeed, SpacewarCore::kCurrentGenerationVersion, SpacewarCore::EntityKind::Ship, 1, 1, 1, 404};
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> DefaultSphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+    if (DefaultSphere.Succeeded())
+    {
+        ShieldShellMesh->SetStaticMesh(DefaultSphere.Object);
+        ThrusterGlowMesh->SetStaticMesh(DefaultSphere.Object);
+    }
+
+    Vessel.uid = {
+        SpacewarCore::kDebugUniverseSeed,
+        SpacewarCore::kCurrentGenerationVersion,
+        SpacewarCore::EntityKind::Ship,
+        1, 1, 1, 404
+    };
     Vessel.callsign = "Vespera Raider-4";
     Vessel.bIsPlayer = false;
+    Vessel.aiFireCooldownBiasSec = AIFireCooldownBiasSec;
     SpacewarCore::CombatSimulator::EquipDefaultRaiderWeapons(Vessel);
 }
 
@@ -35,73 +79,260 @@ void ASpacewarEnemyShipActor::BeginPlay()
 {
     Super::BeginPlay();
 
-    if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
-    {
-        UMaterialInstanceDynamic* RaiderMID = UMaterialInstanceDynamic::Create(BaseMat, this);
-        RaiderMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.85f, 0.16f, 0.14f));
-        HullMesh->SetMaterial(0, RaiderMID);
-    }
-
-    const FVector Loc = GetActorLocation();
-    Vessel.flight.position = {{Loc.X / 100.0, Loc.Y / 100.0, Loc.Z / 100.0}};
+    EnsureVisualMaterials();
+    SyncVesselTransformFromActorIfNeeded();
+    UpdateVisualDamageAndPulse(0.0f);
 }
 
 void ASpacewarEnemyShipActor::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
-    if (Vessel.status == SpacewarCore::VesselStatus::Destroyed) return;
+    StepCombatAI(DeltaTime, nullptr);
+}
 
-    ASpacewarShipPawn* PlayerPawn = Cast<ASpacewarShipPawn>(UGameplayStatics::GetPlayerPawn(this, 0));
-    if (!PlayerPawn || !PlayerPawn->FlightComponent) return;
+bool ASpacewarEnemyShipActor::StepCombatAI(float DeltaTime, ASpacewarShipPawn* TargetShip)
+{
+    if (DeltaTime <= 0.0f)
+    {
+        return false;
+    }
 
-    SpacewarCore::CombatVessel PlayerProxy;
-    PlayerProxy.uid = {SpacewarCore::kDebugUniverseSeed, SpacewarCore::kCurrentGenerationVersion, SpacewarCore::EntityKind::Ship, 1, 1, 1, 1};
-    const FVector PlayerLoc = PlayerPawn->GetActorLocation();
-    PlayerProxy.flight.position = {{PlayerLoc.X / 100.0, PlayerLoc.Y / 100.0, PlayerLoc.Z / 100.0}};
-    PlayerProxy.flight.velocityMps = PlayerPawn->FlightComponent->GetFlightState().velocityMps;
+    EnsureVisualMaterials();
+    SyncVesselTransformFromActorIfNeeded();
+    VisualElapsedSec += DeltaTime;
 
-    size_t DesiredWpn = 0;
-    SpacewarCore::Vec3d AimDir;
-    bool bShouldFire = false;
-    const SpacewarCore::FlightInput AICmd = SpacewarCore::CombatSimulator::ComputeEnemyAIInput(
-        Vessel, PlayerProxy, DesiredWpn, AimDir, bShouldFire);
-
-    SpacewarCore::FlightSimulator::Step(
-        Vessel.flight,
-        AICmd,
-        Vessel.flightConfig,
-        {},
-        Vessel.systems.GetMainDriveEfficiency(),
-        Vessel.systems.GetRCSEfficiency(),
-        static_cast<double>(DeltaTime));
-
+    // 1. Step weapon cooldowns, thermal radiators, power bus, and shield recharge.
+    // Live 3D projectiles are simulated by ASpacewarProjectileActor; keep core scratch vector empty.
+    ActiveProjectiles.clear();
     std::vector<SpacewarCore::CombatVessel> Vessels{Vessel};
     SpacewarCore::CombatSimulator::Step(Vessels, ActiveProjectiles, {}, static_cast<double>(DeltaTime));
     Vessel = Vessels[0];
 
-    SetActorLocation(FVector(
-        Vessel.flight.position.value.x * 100.0,
-        Vessel.flight.position.value.y * 100.0,
-        Vessel.flight.position.value.z * 100.0));
-    SetActorRotation(FQuat(
-        Vessel.flight.orientation.x,
-        Vessel.flight.orientation.y,
-        Vessel.flight.orientation.z,
-        Vessel.flight.orientation.w));
+    bool bFiredThisStep = false;
+
+    if (Vessel.status == SpacewarCore::VesselStatus::Active)
+    {
+        ASpacewarShipPawn* PlayerPawn = ResolveTargetShip(TargetShip);
+        if (PlayerPawn && PlayerPawn->FlightComponent)
+        {
+            SpacewarCore::CombatVessel PlayerProxy;
+            PlayerProxy.uid = {
+                SpacewarCore::kDebugUniverseSeed,
+                SpacewarCore::kCurrentGenerationVersion,
+                SpacewarCore::EntityKind::Ship,
+                1, 1, 1, 1
+            };
+            const FVector PlayerLoc = PlayerPawn->GetActorLocation();
+            PlayerProxy.flight.position = {{PlayerLoc.X / 100.0, PlayerLoc.Y / 100.0, PlayerLoc.Z / 100.0}};
+            PlayerProxy.flight.velocityMps = PlayerPawn->FlightComponent->GetFlightState().velocityMps;
+
+            size_t DesiredWpn = 0;
+            SpacewarCore::Vec3d AimDir{1.0, 0.0, 0.0};
+            bool bShouldFire = false;
+            const SpacewarCore::FlightInput AICmd = SpacewarCore::CombatSimulator::ComputeEnemyAIInput(
+                Vessel, PlayerProxy, DesiredWpn, AimDir, bShouldFire);
+
+            SpacewarCore::FlightSimulator::Step(
+                Vessel.flight,
+                AICmd,
+                Vessel.flightConfig,
+                {},
+                Vessel.systems.GetMainDriveEfficiency(),
+                Vessel.systems.GetRCSEfficiency(),
+                static_cast<double>(DeltaTime));
+
+            SetActorLocation(FVector(
+                Vessel.flight.position.value.x * 100.0,
+                Vessel.flight.position.value.y * 100.0,
+                Vessel.flight.position.value.z * 100.0));
+            SetActorRotation(FQuat(
+                Vessel.flight.orientation.x,
+                Vessel.flight.orientation.y,
+                Vessel.flight.orientation.z,
+                Vessel.flight.orientation.w));
+
+            // Fire live 3D ASpacewarProjectileActor salvo when AI reports ready, cool, and in range.
+            if (bShouldFire && bEnableLiveWeaponFire)
+            {
+                std::vector<SpacewarCore::ProjectileEntity> SpawnedBatch;
+                std::vector<SpacewarCore::CombatEvent> FireEvents;
+                const bool bCoreFired = SpacewarCore::CombatSimulator::FireWeapon(
+                    Vessel,
+                    DesiredWpn,
+                    AimDir,
+                    PlayerProxy.uid,
+                    NextProjectileId,
+                    SpawnedBatch,
+                    &FireEvents);
+
+                if (bCoreFired && !SpawnedBatch.empty())
+                {
+                    if (DesiredWpn < Vessel.weapons.size())
+                    {
+                        Vessel.weapons[DesiredWpn].cooldownRemainingSec += FMath::Max(0.0, AIFireCooldownBiasSec);
+                    }
+
+                    const FVector AimVec(AimDir.x, AimDir.y, AimDir.z);
+                    const FVector SafeAim = AimVec.GetSafeNormal();
+                    const FVector MuzzleLocCm = GetActorLocation() + SafeAim * MuzzleOffsetCm;
+
+                    ASpacewarProjectileActor* LiveProj = ASpacewarProjectileActor::SpawnFromCoreProjectile(
+                        GetWorld(),
+                        this,
+                        MuzzleLocCm,
+                        SpawnedBatch.front(),
+                        PlayerPawn);
+
+                    if (LiveProj)
+                    {
+                        LastSpawnedProjectile = LiveProj;
+                        ++TotalShotsFired;
+                        bFiredThisStep = true;
+                    }
+                }
+            }
+        }
+    }
+    else if (Vessel.status == SpacewarCore::VesselStatus::Incapacitated)
+    {
+        // Incapacitated hull drifts on inertia with slow uncontrolled tumble and zero weapons fire.
+        SpacewarCore::FlightInput DriftCmd{};
+        DriftCmd.bFlightAssistEnabled = false;
+        SpacewarCore::FlightSimulator::Step(
+            Vessel.flight,
+            DriftCmd,
+            Vessel.flightConfig,
+            {},
+            0.0,
+            0.0,
+            static_cast<double>(DeltaTime));
+
+        const FQuat DriftSpin(FVector(0.35, 0.85, 0.40).GetSafeNormal(), 0.28 * static_cast<double>(DeltaTime));
+        const FQuat CurrentQuat(Vessel.flight.orientation.x, Vessel.flight.orientation.y, Vessel.flight.orientation.z, Vessel.flight.orientation.w);
+        const FQuat NextQuat = (DriftSpin * CurrentQuat).GetNormalized();
+        Vessel.flight.orientation = {NextQuat.W, NextQuat.X, NextQuat.Y, NextQuat.Z};
+
+        SetActorLocationAndRotation(
+            FVector(
+                Vessel.flight.position.value.x * 100.0,
+                Vessel.flight.position.value.y * 100.0,
+                Vessel.flight.position.value.z * 100.0),
+            NextQuat);
+    }
+    else
+    {
+        // Destroyed derelict rotates slowly in place.
+        const FQuat Tumble(FVector(0.6, 0.25, 0.75).GetSafeNormal(), 0.14 * static_cast<double>(DeltaTime));
+        AddActorWorldRotation(Tumble);
+    }
+
+    UpdateVisualDamageAndPulse(DeltaTime);
+    return bFiredThisStep;
 }
 
-void ASpacewarEnemyShipActor::ApplyDamageFromPlayer(FVector IncomingFromWorldDir, double RawDamage, double ShieldPenetrationRatio)
+void ASpacewarEnemyShipActor::ApplyDamageFromPlayer(
+    FVector IncomingFromWorldDir,
+    double RawDamage,
+    double ShieldPenetrationRatio)
 {
-    const SpacewarCore::EntityUID PlayerUid{SpacewarCore::kDebugUniverseSeed, SpacewarCore::kCurrentGenerationVersion, SpacewarCore::EntityKind::Ship, 1, 1, 1, 1};
-    const SpacewarCore::Vec3d Dir{IncomingFromWorldDir.X, IncomingFromWorldDir.Y, IncomingFromWorldDir.Z};
-    SpacewarCore::CombatSimulator::ApplyHit(Vessel, PlayerUid, Dir, RawDamage, ShieldPenetrationRatio, -1);
-    UE_LOG(LogSpacewar, Log, TEXT("Enemy '%s' took %.1f dmg -> status=%s hull=%.0f%% shields=%.0f%%"),
-        *GetCallsign(), RawDamage, *GetStatusText(), GetHullIntegrity() * 100.0, GetAverageShieldCharge() * 100.0);
+    const SpacewarCore::EntityUID PlayerUid{
+        SpacewarCore::kDebugUniverseSeed,
+        SpacewarCore::kCurrentGenerationVersion,
+        SpacewarCore::EntityKind::Ship,
+        1, 1, 1, 1
+    };
+    ApplyProjectileImpact(PlayerUid, IncomingFromWorldDir, RawDamage, ShieldPenetrationRatio, nullptr);
+}
+
+bool ASpacewarEnemyShipActor::ApplyProjectileImpact(
+    const SpacewarCore::EntityUID& SourceUid,
+    const FVector& IncomingFromWorldDir,
+    double RawDamage,
+    double ShieldPenetrationRatio,
+    std::vector<SpacewarCore::CombatEvent>* OutEvents)
+{
+    if (RawDamage <= 0.0 || Vessel.status == SpacewarCore::VesselStatus::Destroyed)
+    {
+        return false;
+    }
+
+    EnsureVisualMaterials();
+    SyncVesselTransformFromActorIfNeeded();
+
+    const FVector SafeDir = IncomingFromWorldDir.GetSafeNormal();
+    const SpacewarCore::Vec3d Dir{SafeDir.X, SafeDir.Y, SafeDir.Z};
+
+    std::vector<SpacewarCore::CombatEvent> LocalEvents;
+    SpacewarCore::CombatSimulator::ApplyHit(Vessel, SourceUid, Dir, RawDamage, ShieldPenetrationRatio, -1, &LocalEvents);
+
+    bool bAbsorbedByShields = false;
+    for (const SpacewarCore::CombatEvent& Ev : LocalEvents)
+    {
+        if (Ev.kind == SpacewarCore::CombatEventKind::ShieldAbsorbed && Ev.value > 0.0)
+        {
+            bAbsorbedByShields = true;
+        }
+    }
+
+    if (OutEvents)
+    {
+        OutEvents->insert(OutEvents->end(), LocalEvents.begin(), LocalEvents.end());
+    }
+
+    if (bAbsorbedByShields)
+    {
+        ShieldPulseRemainingSec = ShieldPulseDurationSec;
+        LastShieldHitDirWorld = SafeDir.IsNearlyZero() ? FVector::ForwardVector : SafeDir;
+    }
+
+    if (Vessel.status != SpacewarCore::VesselStatus::Active)
+    {
+        RecordInterceptResolvedInArchive();
+    }
+
+    UpdateVisualDamageAndPulse(0.0f);
+
+    UE_LOG(LogSpacewar, Log,
+        TEXT("Enemy '%s' took %.1f dmg -> status=%s hull=%.0f%% shields=%.0f%%"),
+        *GetCallsign(),
+        RawDamage,
+        *GetStatusText(),
+        GetHullIntegrity() * 100.0,
+        GetAverageShieldCharge() * 100.0);
+
+    return true;
+}
+
+void ASpacewarEnemyShipActor::SetExplicitTargetShip(ASpacewarShipPawn* InTargetShip)
+{
+    ExplicitTargetShip = InTargetShip;
 }
 
 FString ASpacewarEnemyShipActor::GetCallsign() const
 {
     return UTF8_TO_TCHAR(Vessel.callsign.c_str());
+}
+
+FVector ASpacewarEnemyShipActor::GetVelocityMps() const
+{
+    return FVector(Vessel.flight.velocityMps.x, Vessel.flight.velocityMps.y, Vessel.flight.velocityMps.z);
+}
+
+FVector4 ASpacewarEnemyShipActor::GetShieldQuadrants() const
+{
+    return FVector4(
+        Vessel.shields.quadrantCharge[0],
+        Vessel.shields.quadrantCharge[1],
+        Vessel.shields.quadrantCharge[2],
+        Vessel.shields.quadrantCharge[3]);
+}
+
+void ASpacewarEnemyShipActor::GetShieldQuadrantsArray(double OutQuadrants[4]) const
+{
+    for (int32 i = 0; i < 4; ++i)
+    {
+        OutQuadrants[i] = Vessel.shields.quadrantCharge[i];
+    }
 }
 
 FString ASpacewarEnemyShipActor::GetStatusText() const
@@ -113,4 +344,220 @@ FString ASpacewarEnemyShipActor::GetStatusText() const
     case SpacewarCore::VesselStatus::Destroyed:     return TEXT("DESTROYED");
     }
     return TEXT("UNKNOWN");
+}
+
+float ASpacewarEnemyShipActor::GetShieldPulseAlpha() const
+{
+    if (ShieldPulseDurationSec <= 1.0e-4f || ShieldPulseRemainingSec <= 0.0f)
+    {
+        return 0.0f;
+    }
+    return FMath::Clamp(ShieldPulseRemainingSec / ShieldPulseDurationSec, 0.0f, 1.0f);
+}
+
+ASpacewarShipPawn* ASpacewarEnemyShipActor::ResolveTargetShip(ASpacewarShipPawn* ExplicitTarget) const
+{
+    if (ExplicitTarget)
+    {
+        return ExplicitTarget;
+    }
+    if (ExplicitTargetShip.IsValid())
+    {
+        return ExplicitTargetShip.Get();
+    }
+
+    APawn* PlayerPawnRaw = UGameplayStatics::GetPlayerPawn(this, 0);
+    if (ASpacewarShipPawn* DirectShip = Cast<ASpacewarShipPawn>(PlayerPawnRaw))
+    {
+        return DirectShip;
+    }
+    if (ASpacewarCrewCharacter* Crew = Cast<ASpacewarCrewCharacter>(PlayerPawnRaw))
+    {
+        return Crew->GetOwningShip();
+    }
+    return nullptr;
+}
+
+void ASpacewarEnemyShipActor::SyncVesselTransformFromActorIfNeeded()
+{
+    if (bPositionSyncedFromActor)
+    {
+        return;
+    }
+
+    const FVector Loc = GetActorLocation();
+    const FQuat Rot = GetActorQuat();
+    Vessel.flight.position = {{Loc.X / 100.0, Loc.Y / 100.0, Loc.Z / 100.0}};
+    Vessel.flight.orientation = {Rot.W, Rot.X, Rot.Y, Rot.Z};
+    bPositionSyncedFromActor = true;
+}
+
+void ASpacewarEnemyShipActor::EnsureVisualMaterials()
+{
+    if (!HullMID && HullMesh)
+    {
+        if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+        {
+            HullMID = UMaterialInstanceDynamic::Create(BaseMat, this);
+            if (HullMID)
+            {
+                HullMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.85f, 0.16f, 0.14f, 1.0f));
+                HullMesh->SetMaterial(0, HullMID);
+            }
+        }
+    }
+
+    if (!ShieldMID && ShieldShellMesh)
+    {
+        ShieldMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(
+            this,
+            ESpacewarMaterialSlot::Atmosphere,
+            true,
+            bShieldUsesFallbackMat);
+        if (ShieldMID)
+        {
+            ShieldShellMesh->SetMaterial(0, ShieldMID);
+        }
+    }
+
+    if (!ThrusterMID && ThrusterGlowMesh)
+    {
+        ThrusterMID = USpacewarMaterialLibrary::CreateSpacewarMaterialInstanceWithStatus(
+            this,
+            ESpacewarMaterialSlot::Star,
+            true,
+            bThrusterUsesFallbackMat);
+        if (ThrusterMID)
+        {
+            if (bThrusterUsesFallbackMat)
+            {
+                ThrusterMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.0f, 0.52f, 0.14f, 1.0f));
+            }
+            else
+            {
+                ThrusterMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.0f, 0.52f, 0.14f, 1.0f));
+                ThrusterMID->SetScalarParameterValue(TEXT("UseTemperature"), 0.0f);
+                ThrusterMID->SetScalarParameterValue(TEXT("EmissiveIntensity"), 7.0f);
+                ThrusterMID->SetScalarParameterValue(TEXT("GranulationScale"), 2.0f);
+            }
+            ThrusterGlowMesh->SetMaterial(0, ThrusterMID);
+        }
+    }
+}
+
+void ASpacewarEnemyShipActor::UpdateVisualDamageAndPulse(float DeltaTime)
+{
+    if (ShieldPulseRemainingSec > 0.0f)
+    {
+        ShieldPulseRemainingSec = FMath::Max(0.0f, ShieldPulseRemainingSec - DeltaTime);
+    }
+
+    const float PulseAlpha = GetShieldPulseAlpha();
+    const double HullPct = GetHullIntegrity();
+    const double AvgShield = GetAverageShieldCharge();
+
+    // 1. Update hull tint based on operational status & hull integrity.
+    if (HullMID)
+    {
+        FLinearColor HullColor(0.85f, 0.16f, 0.14f, 1.0f);
+        if (Vessel.status == SpacewarCore::VesselStatus::Destroyed)
+        {
+            HullColor = FLinearColor(0.07f, 0.07f, 0.08f, 1.0f);
+        }
+        else if (Vessel.status == SpacewarCore::VesselStatus::Incapacitated)
+        {
+            const float Flicker = 0.75f + 0.25f * FMath::Sin(VisualElapsedSec * 14.0f);
+            HullColor = FLinearColor(0.32f * Flicker, 0.12f * Flicker, 0.08f, 1.0f);
+        }
+        else
+        {
+            const float DamageDarken = static_cast<float>(FMath::Clamp(0.45 + 0.55 * HullPct, 0.45, 1.0));
+            HullColor = FLinearColor(0.85f * DamageDarken, 0.16f * DamageDarken, 0.14f * DamageDarken, 1.0f);
+        }
+        HullMID->SetVectorParameterValue(TEXT("Color"), HullColor);
+    }
+
+    // 2. Update thruster engine glow visibility (active only while operational).
+    if (ThrusterGlowMesh)
+    {
+        const bool bDriveOnline = (Vessel.status == SpacewarCore::VesselStatus::Active) &&
+                                  (Vessel.systems.GetMainDriveEfficiency() > 0.05);
+        ThrusterGlowMesh->SetVisibility(bDriveOnline);
+    }
+
+    // 3. Update shield-hit emissive bubble pulse & dynamic flash light.
+    if (ShieldShellMesh)
+    {
+        const bool bShowShieldPulse = (PulseAlpha > 0.01f) && (Vessel.status != SpacewarCore::VesselStatus::Destroyed);
+        ShieldShellMesh->SetVisibility(bShowShieldPulse);
+
+        if (bShowShieldPulse && ShieldMID)
+        {
+            const FLinearColor ShieldTint = (AvgShield >= 0.35)
+                ? FLinearColor(0.26f, 0.88f, 1.0f, 1.0f)
+                : FLinearColor(1.0f, 0.58f, 0.18f, 1.0f);
+
+            if (bShieldUsesFallbackMat)
+            {
+                const float Scale = PulseAlpha * 2.5f;
+                ShieldMID->SetVectorParameterValue(TEXT("Color"), FLinearColor(
+                    ShieldTint.R * Scale,
+                    ShieldTint.G * Scale,
+                    ShieldTint.B * Scale,
+                    1.0f));
+            }
+            else
+            {
+                ShieldMID->SetVectorParameterValue(TEXT("RayleighColor"), ShieldTint);
+                ShieldMID->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(
+                    static_cast<float>(LastShieldHitDirWorld.X),
+                    static_cast<float>(LastShieldHitDirWorld.Y),
+                    static_cast<float>(LastShieldHitDirWorld.Z),
+                    0.0f));
+                ShieldMID->SetScalarParameterValue(TEXT("OpticalDepth"), 1.6f);
+                ShieldMID->SetScalarParameterValue(TEXT("MieFactor"), 0.45f);
+                ShieldMID->SetScalarParameterValue(TEXT("Intensity"), PulseAlpha * 8.5f);
+            }
+        }
+    }
+
+    if (ShieldHitLight)
+    {
+        if (PulseAlpha > 0.01f)
+        {
+            const FLinearColor FlashCol = (AvgShield >= 0.35)
+                ? FLinearColor(0.30f, 0.90f, 1.0f)
+                : FLinearColor(1.0f, 0.58f, 0.18f);
+            ShieldHitLight->SetLightColor(FlashCol);
+            ShieldHitLight->SetIntensity(PulseAlpha * 18000.0f);
+        }
+        else if (Vessel.status == SpacewarCore::VesselStatus::Incapacitated)
+        {
+            // Amber distress / arc flicker on incapacitated hull
+            const float Arc = (FMath::Sin(VisualElapsedSec * 19.0f) > 0.55f) ? 1.0f : 0.15f;
+            ShieldHitLight->SetLightColor(FLinearColor(1.0f, 0.45f, 0.12f));
+            ShieldHitLight->SetIntensity(Arc * 3500.0f);
+        }
+        else
+        {
+            ShieldHitLight->SetIntensity(0.0f);
+        }
+    }
+}
+
+void ASpacewarEnemyShipActor::RecordInterceptResolvedInArchive()
+{
+    if (bInterceptFlagRecorded)
+    {
+        return;
+    }
+
+    if (UGameInstance* GI = GetGameInstance())
+    {
+        if (USpacewarUniverseSubsystem* Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>())
+        {
+            Univ->GetMutableArchive().missionFlags["act1_intercept_resolved"] = "true";
+            bInterceptFlagRecorded = true;
+        }
+    }
 }

@@ -1,0 +1,225 @@
+// Copyright (c) 2026 Aniket Kumar / SPACEWAR Contributors. MIT License.
+// Space War — Volumetric Nebula Ray-Marching Shader Library (HLSL / UE 5.9 DX12 SM6)
+// Features 3D FBM density field, ridged ionized gas filaments, adaptive ray-march step count,
+// Beer-Lambert optical absorption, and Henyey-Greenstein forward scattering.
+
+#pragma once
+
+static const float SW_NEBULA_PI = 3.14159265359;
+
+float SW_NebulaHash31(float3 p)
+{
+    p = frac(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return frac((p.x + p.y) * p.z);
+}
+
+float SW_NebulaValueNoise3D(float3 p)
+{
+    float3 i = floor(p);
+    float3 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+
+    float n000 = SW_NebulaHash31(i + float3(0, 0, 0));
+    float n100 = SW_NebulaHash31(i + float3(1, 0, 0));
+    float n010 = SW_NebulaHash31(i + float3(0, 1, 0));
+    float n110 = SW_NebulaHash31(i + float3(1, 1, 0));
+    float n001 = SW_NebulaHash31(i + float3(0, 0, 1));
+    float n101 = SW_NebulaHash31(i + float3(1, 0, 1));
+    float n011 = SW_NebulaHash31(i + float3(0, 1, 1));
+    float n111 = SW_NebulaHash31(i + float3(1, 1, 1));
+
+    float nx00 = lerp(n000, n100, f.x);
+    float nx10 = lerp(n010, n110, f.x);
+    float nx01 = lerp(n001, n101, f.x);
+    float nx11 = lerp(n011, n111, f.x);
+
+    float nxy0 = lerp(nx00, nx10, f.y);
+    float nxy1 = lerp(nx01, nx11, f.y);
+    return lerp(nxy0, nxy1, f.z);
+}
+
+float SW_NebulaFBM3D(float3 p, int Octaves)
+{
+    float sum = 0.0;
+    float amp = 0.5;
+    float freq = 1.0;
+    for (int i = 0; i < Octaves; ++i)
+    {
+        sum += amp * SW_NebulaValueNoise3D(p * freq);
+        freq *= 2.05;
+        amp *= 0.49;
+    }
+    return sum;
+}
+
+// Ridged multi-fractal signal for sharp ionized H-alpha / O-III gas filaments.
+float SW_NebulaFilament3D(float3 p)
+{
+    float n0 = SW_NebulaValueNoise3D(p * 2.1);
+    float n1 = SW_NebulaValueNoise3D(p * 4.3 + float3(5.2, -3.7, 2.4));
+    float ridge0 = 1.0 - abs(n0 * 2.0 - 1.0);
+    float ridge1 = 1.0 - abs(n1 * 2.0 - 1.0);
+    float combined = saturate(ridge0 * 0.65 + ridge1 * 0.35);
+    return combined * combined * combined;
+}
+
+// Henyey-Greenstein scattering phase function (NaN-safe for all G in [-0.9, 0.9]).
+float SW_NebulaPhaseHG(float CosTheta, float G)
+{
+    float g = clamp(G, -0.88, 0.88);
+    float g2 = g * g;
+    float denom = pow(max(1.0 + g2 - 2.0 * g * CosTheta, 1e-4), 1.5);
+    return (1.0 / (4.0 * SW_NEBULA_PI)) * ((1.0 - g2) / denom);
+}
+
+// Analytical ray-sphere intersection returning (tNear, tFar); tFar < 0 indicates miss.
+float2 SW_NebulaRaySphereIntersect(float3 RayOrigin, float3 RayDir, float Radius)
+{
+    float b = dot(RayOrigin, RayDir);
+    float c = dot(RayOrigin, RayOrigin) - Radius * Radius;
+    float disc = b * b - c;
+    if (disc < 0.0)
+    {
+        return float2(1.0, -1.0);
+    }
+    float sqrtDisc = sqrt(max(disc, 0.0));
+    return float2(-b - sqrtDisc, -b + sqrtDisc);
+}
+
+// Evaluates local normalized nebula density and filament intensity inside unit sphere (|p| <= 1).
+float2 SW_SampleNebulaField(float3 LocalPos, float SeedOffset, float TimeSec)
+{
+    float r2 = dot(LocalPos, LocalPos);
+    if (r2 >= 1.0)
+    {
+        return float2(0.0, 0.0);
+    }
+
+    float radialMask = saturate(1.0 - r2);
+    radialMask *= radialMask;
+
+    float3 drift = float3(TimeSec * 0.012, -TimeSec * 0.008, TimeSec * 0.006);
+    float3 sampleP = LocalPos * 2.35 + float3(SeedOffset, SeedOffset * 0.71, SeedOffset * 1.37) + drift;
+
+    // Gentle domain warp for billowing interstellar shear
+    float warpX = SW_NebulaValueNoise3D(sampleP * 1.15 + float3(1.7, 3.1, -2.2)) - 0.5;
+    float warpY = SW_NebulaValueNoise3D(sampleP * 1.15 + float3(-2.8, 1.4, 4.1)) - 0.5;
+    float warpZ = SW_NebulaValueNoise3D(sampleP * 1.15 + float3(3.3, -2.9, 1.2)) - 0.5;
+    float3 warpedP = sampleP + float3(warpX, warpY, warpZ) * 0.58;
+
+    float fbm = SW_NebulaFBM3D(warpedP, 4);
+    float filaments = SW_NebulaFilament3D(warpedP * 0.92);
+
+    float cloudDensity = smoothstep(0.32, 0.84, fbm) * radialMask;
+    float filamentMask = filaments * smoothstep(0.24, 0.78, fbm) * radialMask;
+    return float2(cloudDensity, filamentMask);
+}
+
+struct FSWNebulaSample
+{
+    float3 Radiance;      // Scattered + ionized filament emissive radiance
+    float Transmittance;  // Beer-Lambert transmittance remaining in [0, 1]
+    float Opacity;        // 1 - Transmittance
+};
+
+// Ray-marches a unit-sphere volumetric nebula pocket with adaptive step count,
+// Beer-Lambert absorption, single-scatter self-shadowing, Henyey-Greenstein forward
+// scattering, and emissive ionized gas filaments.
+FSWNebulaSample SW_EvaluateVolumetricNebula(
+    float3 RayOriginLocal,
+    float3 RayDirLocal,
+    float3 LightDirLocal,
+    float3 PrimaryColor,
+    float3 SecondaryColor,
+    float3 FilamentColor,
+    float DensityScale,
+    float AbsorptionCoeff,
+    float AnisotropyG,
+    float SeedOffset,
+    float TimeSec,
+    float MaxSteps)
+{
+    FSWNebulaSample Out;
+    Out.Radiance = float3(0.0, 0.0, 0.0);
+    Out.Transmittance = 1.0;
+    Out.Opacity = 0.0;
+
+    float3 rDir = normalize(RayDirLocal + float3(1e-5, 0.0, 0.0));
+    float3 lDir = normalize(LightDirLocal + float3(1e-5, 0.0, 0.0));
+
+    float2 hit = SW_NebulaRaySphereIntersect(RayOriginLocal, rDir, 1.0);
+    float tStart = max(hit.x, 0.0);
+    float tEnd = hit.y;
+    float chordLen = tEnd - tStart;
+    if (chordLen <= 1e-4)
+    {
+        return Out;
+    }
+
+    // Adaptive step count: thicker central chords get higher integration fidelity; grazing edges stay cheap.
+    float maxStepsClamped = clamp(MaxSteps, 6.0, 32.0);
+    float chordFrac = saturate(chordLen * 0.5);
+    int stepCount = (int)clamp(floor(lerp(6.0, maxStepsClamped, chordFrac) + 0.5), 6.0, 32.0);
+    float stepSize = chordLen / (float)stepCount;
+
+    // Deterministic sub-step jitter breaks planar ray-march slicing without temporal flicker.
+    float jitter = SW_NebulaHash31(floor((RayOriginLocal + rDir * tStart) * 97.0) + SeedOffset) - 0.5;
+    float t = tStart + stepSize * (0.5 + jitter * 0.65);
+
+    float cosTheta = dot(rDir, lDir);
+    float forwardPhase = SW_NebulaPhaseHG(cosTheta, AnisotropyG);
+    float backPhase = SW_NebulaPhaseHG(cosTheta, -0.25);
+    float scatterPhase = (forwardPhase * 1.45 + backPhase * 0.35) * (4.0 * SW_NEBULA_PI);
+
+    float densityMul = max(DensityScale, 0.0);
+    float sigmaT = max(AbsorptionCoeff, 0.05);
+
+    float3 accumRadiance = float3(0.0, 0.0, 0.0);
+    float transmittance = 1.0;
+
+    [loop]
+    for (int i = 0; i < stepCount; ++i)
+    {
+        if (transmittance < 0.015 || t > tEnd)
+        {
+            break;
+        }
+
+        float3 p = RayOriginLocal + rDir * t;
+        float2 field = SW_SampleNebulaField(p, SeedOffset, TimeSec);
+        float localDensity = field.x * densityMul;
+        float localFilament = field.y;
+
+        if (localDensity > 1e-4 || localFilament > 1e-4)
+        {
+            // Beer-Lambert optical depth & transmittance across this march segment
+            float stepOpticalDepth = (localDensity + localFilament * 0.35) * sigmaT * stepSize;
+            float stepTrans = exp(-stepOpticalDepth);
+
+            // Single-tap shadow march toward primary star for directional volume depth
+            float2 lightTap = SW_SampleNebulaField(p + lDir * 0.24, SeedOffset, TimeSec);
+            float lightOpticalDepth = (lightTap.x * densityMul + lightTap.y * 0.25) * sigmaT * 0.55;
+            float lightTrans = exp(-lightOpticalDepth);
+
+            // Color stratification between outer O-III ionized teal-blue and core H-alpha rose-amber
+            float coreMix = saturate(1.0 - length(p) * 0.85 + localFilament * 0.45);
+            float3 albedo = lerp(PrimaryColor, SecondaryColor, coreMix);
+
+            // Scattered stellar illumination + self-luminous ionized gas filaments
+            float3 inScatter = albedo * (0.28 + lightTrans * scatterPhase * 0.95);
+            float3 filamentEmission = FilamentColor * localFilament * (1.15 + 1.45 * lightTrans);
+
+            float3 stepContribution = (inScatter + filamentEmission) * (1.0 - stepTrans);
+            accumRadiance += transmittance * stepContribution;
+            transmittance *= stepTrans;
+        }
+
+        t += stepSize;
+    }
+
+    Out.Radiance = accumRadiance;
+    Out.Transmittance = saturate(transmittance);
+    Out.Opacity = saturate(1.0 - Out.Transmittance);
+    return Out;
+}

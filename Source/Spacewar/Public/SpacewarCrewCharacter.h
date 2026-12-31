@@ -62,10 +62,11 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCrewInteractionExecuted, const F
  * First-person walkable crew character operating strictly inside the MV Kestrel-7's
  * attached local coordinate frame (ASpacewarInteriorActor).
  *
- * Movement, look rotation, bulkhead traversal, and E-key station maintenance
- * (diagnose -> isolate -> repair -> re-enable, door toggle, pilot seat re-entry)
- * run entirely in ship-local space so exiting or re-entering the pilot seat NEVER
- * resets USpacewarFlightComponent velocity, orientation, or orbital state.
+ * Movement, look rotation, bulkhead traversal, and explicit station maintenance controls
+ * ([E] Diagnose/Interact/Sit, [I] Toggle Isolation Breaker, [R] Physical Repair,
+ * [T] Toggle Nearest Bulkhead Door, [F] Return to Pilot Seat from Cockpit) run entirely
+ * in ship-local space so exiting or re-entering the pilot seat NEVER resets
+ * USpacewarFlightComponent velocity, orientation, or orbital state.
  */
 UCLASS()
 class SPACEWAR_API ASpacewarCrewCharacter : public ACharacter
@@ -111,9 +112,13 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Crew")
     FSpacewarInteractTarget RefreshFocusedInteractable();
 
-    // Context-sensitive E-key action: toggle door, re-enter pilot seat, inspect locker, or Diagnose/Isolate/Repair/Re-enable.
+    // [E] Context-sensitive interact: Diagnose/Interact station, sit at Pilot Seat, inspect locker, or toggle focused door.
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Crew")
     bool TriggerInteract();
+
+    // [T] Toggles the focused or nearest adjoining bulkhead door (respecting pressure interlocks).
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Crew")
+    bool ToggleNearestBulkheadDoor(bool bOverridePressureSafety = false);
 
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Crew")
     bool InteractWithDoor(int32 DoorId, bool bOverridePressureSafety = false);
@@ -124,9 +129,11 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Crew")
     bool DiagnoseFocusedStation();
 
+    // [I] Toggles isolation breaker at the focused or nearest station in the current compartment.
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Crew")
     bool ToggleIsolateFocusedStation();
 
+    // [R] Executes physical repair (consuming spare parts & enforcing isolation safety) at focused or nearest station.
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Crew")
     bool RepairFocusedStation(double InRepairAmount = 0.5);
 
@@ -150,6 +157,10 @@ public:
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Crew")
     FString GetFocusedInteractionPrompt() const { return FocusedTarget.ActionPrompt; }
+
+    // Rich live HUD telemetry line for the focused (or nearest) station / bulkhead door.
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Crew")
+    FString GetFocusedStationStatusText() const;
 
     UFUNCTION(BlueprintPure, Category="SPACEWAR|Crew")
     FString GetLastInteractionStatus() const { return LastInteractionStatus; }
@@ -191,6 +202,9 @@ public:
     TObjectPtr<UInputAction> RepairAction;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="SPACEWAR|Input")
+    TObjectPtr<UInputAction> ToggleDoorAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="SPACEWAR|Input")
     TObjectPtr<UInputAction> ReturnToSeatAction;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="SPACEWAR|Input")
@@ -228,13 +242,17 @@ private:
     void ApplyInputContextToController(APlayerController* PC, bool bAdd);
     void SyncRelativeTransformToInterior();
     void SyncCompartmentWithSimulation();
+    int32 FindBestMaintenanceStationId() const;
+    int32 FindNearestBulkheadDoorId(float MaxDistanceCm) const;
     FString BuildStationActionPrompt(const FSpacewarInteriorStationPoint& Station) const;
+    FString BuildStationStatusReadout(const FSpacewarInteriorStationPoint& Station) const;
 
     void HandleMove(const FInputActionValue& Value);
     void HandleLook(const FInputActionValue& Value);
     void HandleInteract();
     void HandleIsolate();
     void HandleRepair();
+    void HandleToggleNearestDoor();
     void HandleReturnToSeat();
     void HandleToggleHelmetLight();
     void HandleSelectCompartment0();

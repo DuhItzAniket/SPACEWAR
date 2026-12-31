@@ -11,13 +11,18 @@ FString USpacewarMaterialLibrary::GetMaterialAssetPath(ESpacewarMaterialSlot Slo
 {
     switch (Slot)
     {
-    case ESpacewarMaterialSlot::Star:       return FString(StarMaterialPath);
-    case ESpacewarMaterialSlot::Planet:     return FString(PlanetMaterialPath);
-    case ESpacewarMaterialSlot::Atmosphere: return FString(AtmosphereMaterialPath);
-    case ESpacewarMaterialSlot::BlackHole:  return FString(BlackHoleMaterialPath);
-    case ESpacewarMaterialSlot::Starfield:  return FString(StarfieldMaterialPath);
-    case ESpacewarMaterialSlot::Ring:       return FString(RingMaterialPath);
-    default:                                return FString(FallbackBasicMaterialPath);
+    case ESpacewarMaterialSlot::Star:             return FString(StarMaterialPath);
+    case ESpacewarMaterialSlot::Planet:           return FString(PlanetMaterialPath);
+    case ESpacewarMaterialSlot::Atmosphere:       return FString(AtmosphereMaterialPath);
+    case ESpacewarMaterialSlot::BlackHole:        return FString(BlackHoleMaterialPath);
+    case ESpacewarMaterialSlot::Starfield:        return FString(StarfieldMaterialPath);
+    case ESpacewarMaterialSlot::Ring:             return FString(RingMaterialPath);
+    case ESpacewarMaterialSlot::Nebula:           return FString(NebulaMaterialPath);
+    case ESpacewarMaterialSlot::InteriorHull:     return FString(InteriorHullMaterialPath);
+    case ESpacewarMaterialSlot::InteriorDeck:     return FString(InteriorDeckMaterialPath);
+    case ESpacewarMaterialSlot::InteriorEmissive: return FString(InteriorEmissiveMaterialPath);
+    case ESpacewarMaterialSlot::InteriorGlass:    return FString(InteriorGlassMaterialPath);
+    default:                                      return FString(FallbackBasicMaterialPath);
     }
 }
 
@@ -96,4 +101,29 @@ UMaterialInstanceDynamic* USpacewarMaterialLibrary::CreateSpacewarMaterialInstan
 
     UObject* ResolvedOuter = Outer ? Outer : static_cast<UObject*>(GetTransientPackage());
     return UMaterialInstanceDynamic::Create(BaseMat, ResolvedOuter);
+}
+
+UMaterialInterface* USpacewarMaterialLibrary::LoadNebulaMaterial(bool bAllowFallback)
+{
+    return LoadSpacewarMaterial(ESpacewarMaterialSlot::Nebula, bAllowFallback);
+}
+
+UMaterialInterface* USpacewarMaterialLibrary::LoadInteriorHullMaterial(bool bAllowFallback)
+{
+    return LoadSpacewarMaterial(ESpacewarMaterialSlot::InteriorHull, bAllowFallback);
+}
+
+UMaterialInterface* USpacewarMaterialLibrary::LoadInteriorDeckMaterial(bool bAllowFallback)
+{
+    return LoadSpacewarMaterial(ESpacewarMaterialSlot::InteriorDeck, bAllowFallback);
+}
+
+UMaterialInterface* USpacewarMaterialLibrary::LoadInteriorEmissiveMaterial(bool bAllowFallback)
+{
+    return LoadSpacewarMaterial(ESpacewarMaterialSlot::InteriorEmissive, bAllowFallback);
+}
+
+UMaterialInterface* USpacewarMaterialLibrary::LoadInteriorGlassMaterial(bool bAllowFallback)
+{
+    return LoadSpacewarMaterial(ESpacewarMaterialSlot::InteriorGlass, bAllowFallback);
 }

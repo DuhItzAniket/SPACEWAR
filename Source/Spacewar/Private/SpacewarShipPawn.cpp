@@ -15,6 +15,7 @@
 #include "InputModifiers.h"
 #include "EngineUtils.h"
 #include "Spacewar.h"
+#include "SpacewarAudioComponent.h"
 #include "SpacewarCombatComponent.h"
 #include "SpacewarCrewCharacter.h"
 #include "SpacewarEnemyShipActor.h"
@@ -22,14 +23,16 @@
 #include "SpacewarFlightComponent.h"
 #include "SpacewarInteriorActor.h"
 #include "SpacewarInteriorComponent.h"
+#include "SpacewarProjectileActor.h"
 #include "SpacewarShipSystemsComponent.h"
+#include "SpacewarTacticalHudRenderer.h"
 #include "SpacewarTransitController.h"
 #include "SpacewarUniverseSubsystem.h"
 #include "UObject/ConstructorHelpers.h"
 
 ASpacewarShipPawn::ASpacewarShipPawn()
 {
-    PrimaryActorTick.bCanEverTick = false;
+    PrimaryActorTick.bCanEverTick = true;
 
     HullMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("HullMesh"));
     SetRootComponent(HullMesh);
@@ -70,8 +73,83 @@ ASpacewarShipPawn::ASpacewarShipPawn()
     CombatComponent = CreateDefaultSubobject<USpacewarCombatComponent>(TEXT("CombatComponent"));
     ExplorationComponent = CreateDefaultSubobject<USpacewarExplorationComponent>(TEXT("ExplorationComponent"));
     TransitController = CreateDefaultSubobject<USpacewarTransitController>(TEXT("TransitController"));
+    AudioComponent = CreateDefaultSubobject<USpacewarAudioComponent>(TEXT("AudioComponent"));
+    AudioComponent->SetupAttachment(HullMesh);
 
     SetCameraMode(ESpacewarCameraMode::ThirdPersonExternal);
+}
+
+void ASpacewarShipPawn::OnConstruction(const FTransform& Transform)
+{
+    Super::OnConstruction(Transform);
+    if (CombatComponent)
+    {
+        CombatComponent->OnCombatHit.AddUniqueDynamic(this, &ASpacewarShipPawn::HandleCombatHit);
+    }
+}
+
+void ASpacewarShipPawn::PostInitializeComponents()
+{
+    Super::PostInitializeComponents();
+    if (CombatComponent)
+    {
+        CombatComponent->OnCombatHit.AddUniqueDynamic(this, &ASpacewarShipPawn::HandleCombatHit);
+    }
+}
+
+void ASpacewarShipPawn::Tick(float DeltaTime)
+{
+    Super::Tick(DeltaTime);
+
+    ASpacewarProjectileActor::StepVesselCombatTimers(CombatComponent, ShipSystemsComponent, DeltaTime);
+
+    if (DiscoveryToastRemainingSec > 0.0f)
+    {
+        DiscoveryToastRemainingSec = FMath::Max(0.0f, DiscoveryToastRemainingSec - DeltaTime);
+    }
+
+    if (bActiveScanInProgress && ExplorationComponent && FlightComponent && ShipSystemsComponent)
+    {
+        SpacewarCore::ExplorationManager& Expl = ExplorationComponent->GetMutableExploration();
+        const double SensorMult = ShipSystemsComponent->GetMutableManager().GetSensorRangeMultiplier();
+        const bool bStepped = Expl.StepActiveScan(
+            ActiveScanTargetUid,
+            FlightComponent->GetFlightState().position,
+            SensorMult,
+            static_cast<double>(DeltaTime));
+
+        if (const SpacewarCore::SignalSignature* Sig = Expl.FindSignal(ActiveScanTargetUid))
+        {
+            ActiveScanProgress = static_cast<float>(FMath::Clamp(Sig->scanProgress, 0.0, 1.0));
+            if (Sig->state == SpacewarCore::DiscoveryState::Scanned || Sig->scanProgress >= 0.999)
+            {
+                bActiveScanInProgress = false;
+                DiscoveryToastText = FString::Printf(TEXT("SCAN COMPLETE: %s (+%d CR)"),
+                    *ActiveScanTargetName, Sig->explorationDataValue);
+                DiscoveryToastRemainingSec = DiscoveryToastDurationSec;
+
+                if (UGameInstance* GI = GetGameInstance())
+                {
+                    if (USpacewarUniverseSubsystem* Univ = GI->GetSubsystem<USpacewarUniverseSubsystem>())
+                    {
+                        Expl.SyncToArchive(Univ->GetMutableArchive());
+                        ExplorationComponent->GetMutableNarrative().EvaluateProgress(
+                            Expl,
+                            ShipSystemsComponent->GetMutableManager(),
+                            Univ->GetMutableArchive());
+                    }
+                }
+            }
+            else if (!bStepped)
+            {
+                bActiveScanInProgress = false;
+            }
+        }
+        else
+        {
+            bActiveScanInProgress = false;
+        }
+    }
 }
 
 void ASpacewarShipPawn::EnsureRuntimeInputAssets()
@@ -288,11 +366,15 @@ void ASpacewarShipPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
     PlayerInputComponent->BindKey(EKeys::LeftBracket,  IE_Pressed, this, &ASpacewarShipPawn::HandleCycleJumpTargetPrev);
     PlayerInputComponent->BindKey(EKeys::RightBracket, IE_Pressed, this, &ASpacewarShipPawn::HandleCycleJumpTargetNext);
 
-    // Direct compartment shortcuts when walking on foot (1-4)
+    // Direct compartment shortcuts when on-foot (1-4) / weapon slots when piloting (1-3)
     PlayerInputComponent->BindKey(EKeys::One,   IE_Pressed, this, &ASpacewarShipPawn::HandleSelectCompartment0);
     PlayerInputComponent->BindKey(EKeys::Two,   IE_Pressed, this, &ASpacewarShipPawn::HandleSelectCompartment1);
     PlayerInputComponent->BindKey(EKeys::Three, IE_Pressed, this, &ASpacewarShipPawn::HandleSelectCompartment2);
     PlayerInputComponent->BindKey(EKeys::Four,  IE_Pressed, this, &ASpacewarShipPawn::HandleSelectCompartment3);
+
+    // Act I Tidal Lattice Beacon branching decision keys (Y / N)
+    PlayerInputComponent->BindKey(EKeys::Y, IE_Pressed, this, &ASpacewarShipPawn::HandleActOneChoiceTransmit);
+    PlayerInputComponent->BindKey(EKeys::N, IE_Pressed, this, &ASpacewarShipPawn::HandleActOneChoiceEncrypt);
 }
 
 void ASpacewarShipPawn::ToggleCameraMode()
@@ -310,6 +392,12 @@ void ASpacewarShipPawn::SetCameraMode(ESpacewarCameraMode NewMode)
     const bool bFirstPerson = (NewMode == ESpacewarCameraMode::FirstPersonCockpit);
     if (CockpitCamera) CockpitCamera->SetActive(bFirstPerson);
     if (ExternalCamera) ExternalCamera->SetActive(!bFirstPerson);
+
+    if (AudioComponent)
+    {
+        const bool bOnFoot = (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior);
+        AudioComponent->SetExternalVacuumView(!bFirstPerson && !bOnFoot);
+    }
 }
 
 void ASpacewarShipPawn::ToggleStarSystemMap()
@@ -417,6 +505,10 @@ void ASpacewarShipPawn::TogglePilotSeat()
         {
             InteriorComponent->ExitPilotSeat(FlightComponent, true);
         }
+        if (AudioComponent)
+        {
+            AudioComponent->SetExternalVacuumView(false);
+        }
     }
     else
     {
@@ -428,6 +520,10 @@ void ASpacewarShipPawn::TogglePilotSeat()
         {
             InteriorComponent->MoveToCompartment(ESpacewarCompartment::Cockpit);
             InteriorComponent->EnterPilotSeat(FlightComponent);
+        }
+        if (AudioComponent)
+        {
+            AudioComponent->SetExternalVacuumView(ActiveCameraMode == ESpacewarCameraMode::ThirdPersonExternal);
         }
     }
 }
@@ -441,35 +537,60 @@ void ASpacewarShipPawn::MoveInteriorCompartment(int32 CompartmentIndex)
     }
 }
 
+void ASpacewarShipPawn::SelectWeaponSlot(int32 SlotIndex)
+{
+    ActiveWeaponSlot = FMath::Clamp(SlotIndex, 0, 2);
+}
+
 bool ASpacewarShipPawn::FirePrimaryWeapon()
 {
     if (!CombatComponent) return false;
-    const FVector Forward = GetActorForwardVector();
-    const bool bFired = CombatComponent->FireWeaponSlot(0, Forward);
-    if (!bFired) return false;
+    const FVector Forward = GetActorForwardVector().GetSafeNormal();
 
+    ASpacewarEnemyShipActor* LockedTarget = nullptr;
     if (UWorld* World = GetWorld())
     {
-        ASpacewarEnemyShipActor* BestTarget = nullptr;
-        double BestDist = 6.5e5; // 6.5 km engagement range in cm
+        double BestDist = 1.2e6; // 12 km sensor/lock engagement envelope in cm
         for (TActorIterator<ASpacewarEnemyShipActor> It(World); It; ++It)
         {
             ASpacewarEnemyShipActor* Candidate = *It;
             if (!Candidate || !Candidate->IsActive()) continue;
             const FVector ToTarget = Candidate->GetActorLocation() - GetActorLocation();
             const double Dist = ToTarget.Size();
-            if (Dist < BestDist && FVector::DotProduct(Forward, ToTarget.GetSafeNormal()) > 0.85)
+            if (Dist < BestDist && FVector::DotProduct(Forward, ToTarget.GetSafeNormal()) > 0.35)
             {
                 BestDist = Dist;
-                BestTarget = Candidate;
+                LockedTarget = Candidate;
             }
         }
-        if (BestTarget)
-        {
-            const FVector IncomingFrom = (GetActorLocation() - BestTarget->GetActorLocation()).GetSafeNormal();
-            BestTarget->ApplyDamageFromPlayer(IncomingFrom, 45.0, 0.45);
-            UE_LOG(LogSpacewar, Log, TEXT("Primary railgun hit '%s' at %.0f m"), *BestTarget->GetCallsign(), BestDist / 100.0);
-        }
+    }
+
+    FVector FlightVelMps = FVector::ZeroVector;
+    if (FlightComponent)
+    {
+        const SpacewarCore::Vec3d& V = FlightComponent->GetFlightState().velocityMps;
+        FlightVelMps = FVector(V.x, V.y, V.z);
+    }
+
+    const FVector MuzzleLocCm = GetActorLocation() + Forward * 480.0;
+    ASpacewarProjectileActor* SpawnedProj = ASpacewarProjectileActor::FireFromCombatComponent(
+        CombatComponent,
+        this,
+        ActiveWeaponSlot,
+        MuzzleLocCm,
+        FlightVelMps,
+        Forward,
+        LockedTarget);
+
+    if (!SpawnedProj)
+    {
+        return false;
+    }
+
+    LastFiredProjectile = SpawnedProj;
+    if (AudioComponent)
+    {
+        AudioComponent->TriggerWeaponFire(ActiveWeaponSlot);
     }
     return true;
 }
@@ -477,7 +598,84 @@ bool ASpacewarShipPawn::FirePrimaryWeapon()
 int32 ASpacewarShipPawn::TriggerSensorScan()
 {
     if (!ExplorationComponent || !FlightComponent || !ShipSystemsComponent) return 0;
-    return ExplorationComponent->RunPassiveSensorSweep(FlightComponent, ShipSystemsComponent);
+    const int32 NewlyFound = ExplorationComponent->RunPassiveSensorSweep(FlightComponent, ShipSystemsComponent);
+
+    if (NewlyFound > 0)
+    {
+        DiscoveryToastText = FString::Printf(TEXT("LIDAR SWEEP: %d NEW CONTACT(S) DETECTED"), NewlyFound);
+        DiscoveryToastRemainingSec = DiscoveryToastDurationSec;
+    }
+
+    // Begin or advance progressive active scan on nearest discovered-but-unscanned contact.
+    SpacewarCore::ExplorationManager& Expl = ExplorationComponent->GetMutableExploration();
+    const SpacewarCore::Vec3d& ShipPos = FlightComponent->GetFlightState().position.value;
+    const SpacewarCore::SignalSignature* BestSig = nullptr;
+    double BestDistSq = TNumericLimits<double>::Max();
+
+    for (const SpacewarCore::SignalSignature& Sig : Expl.GetSignals())
+    {
+        if (Sig.state != SpacewarCore::DiscoveryState::Discovered) continue;
+        const SpacewarCore::Vec3d Diff = Sig.position.value - ShipPos;
+        const double DistSq = Diff.x * Diff.x + Diff.y * Diff.y + Diff.z * Diff.z;
+        if (DistSq < BestDistSq)
+        {
+            BestDistSq = DistSq;
+            BestSig = &Sig;
+        }
+    }
+
+    if (BestSig)
+    {
+        ActiveScanTargetUid = BestSig->uid;
+        ActiveScanTargetName = UTF8_TO_TCHAR(BestSig->name.c_str());
+        ActiveScanProgress = static_cast<float>(BestSig->scanProgress);
+        bActiveScanInProgress = true;
+    }
+    return NewlyFound;
+}
+
+bool ASpacewarShipPawn::RecordActOneDecision(bool bTransmitToHeliosphere)
+{
+    if (!ExplorationComponent || !ShipSystemsComponent) return false;
+    UGameInstance* GI = GetGameInstance();
+    USpacewarUniverseSubsystem* Univ = GI ? GI->GetSubsystem<USpacewarUniverseSubsystem>() : nullptr;
+    if (!Univ) return false;
+
+    FString Recorded;
+    if (!FSpacewarTacticalHudRenderer::ShouldShowActOneDecisionBanner(this, Univ, Recorded))
+    {
+        return false;
+    }
+
+    const std::string ChoiceValue = bTransmitToHeliosphere ? "transmit_heliosphere" : "encrypt_blackbox";
+    ExplorationComponent->GetMutableNarrative().RecordBranchDecision(
+        "act1_beacon_choice", ChoiceValue, Univ->GetMutableArchive());
+    ExplorationComponent->GetMutableNarrative().EvaluateProgress(
+        ExplorationComponent->GetMutableExploration(),
+        ShipSystemsComponent->GetMutableManager(),
+        Univ->GetMutableArchive());
+
+    DiscoveryToastText = bTransmitToHeliosphere
+        ? TEXT("ACT I DECISION: PHASE LOG TRANSMITTED TO HELIOSPHERE COMPACT")
+        : TEXT("ACT I DECISION: PHASE LOG ENCRYPTED TO KESTREL-7 BLACK BOX");
+    DiscoveryToastRemainingSec = DiscoveryToastDurationSec;
+    return true;
+}
+
+FSpacewarTacticalHudState ASpacewarShipPawn::BuildTacticalHudState() const
+{
+    FSpacewarTacticalHudState State;
+    State.ActiveWeaponSlot = ActiveWeaponSlot;
+    State.ActiveScanTargetName = ActiveScanTargetName;
+    State.ActiveScanProgress = ActiveScanProgress;
+    State.bActiveScanInProgress = bActiveScanInProgress;
+    State.DiscoveryToastText = DiscoveryToastText;
+    State.DiscoveryToastAlpha = (DiscoveryToastDurationSec > KINDA_SMALL_NUMBER)
+        ? FMath::Clamp(DiscoveryToastRemainingSec / 1.25f, 0.0f, 1.0f)
+        : 0.0f;
+    State.WorldTimeSec = GetWorld() ? static_cast<float>(GetWorld()->GetTimeSeconds()) : 0.0f;
+    State.bOnFootInInterior = (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior);
+    return State;
 }
 
 bool ASpacewarShipPawn::TriggerQuickRepair()
@@ -531,7 +729,51 @@ void ASpacewarShipPawn::HandleToggleSeat() { TogglePilotSeat(); }
 void ASpacewarShipPawn::HandleFireWeapon() { FirePrimaryWeapon(); }
 void ASpacewarShipPawn::HandleSensorScan() { TriggerSensorScan(); }
 void ASpacewarShipPawn::HandleQuickRepair() { TriggerQuickRepair(); }
-void ASpacewarShipPawn::HandleSelectCompartment0() { MoveInteriorCompartment(0); }
-void ASpacewarShipPawn::HandleSelectCompartment1() { MoveInteriorCompartment(1); }
-void ASpacewarShipPawn::HandleSelectCompartment2() { MoveInteriorCompartment(2); }
+void ASpacewarShipPawn::HandleSelectCompartment0()
+{
+    if (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior)
+    {
+        MoveInteriorCompartment(0);
+    }
+    else
+    {
+        SelectWeaponSlot(0);
+    }
+}
+
+void ASpacewarShipPawn::HandleSelectCompartment1()
+{
+    if (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior)
+    {
+        MoveInteriorCompartment(1);
+    }
+    else
+    {
+        SelectWeaponSlot(1);
+    }
+}
+
+void ASpacewarShipPawn::HandleSelectCompartment2()
+{
+    if (InteriorComponent && InteriorComponent->GetControlMode() == ESpacewarControlMode::OnFootInterior)
+    {
+        MoveInteriorCompartment(2);
+    }
+    else
+    {
+        SelectWeaponSlot(2);
+    }
+}
+
 void ASpacewarShipPawn::HandleSelectCompartment3() { MoveInteriorCompartment(3); }
+void ASpacewarShipPawn::HandleActOneChoiceTransmit() { RecordActOneDecision(true); }
+void ASpacewarShipPawn::HandleActOneChoiceEncrypt() { RecordActOneDecision(false); }
+
+void ASpacewarShipPawn::HandleCombatHit(const FString& QuadrantName, double Damage)
+{
+    if (AudioComponent)
+    {
+        const float Severity = FMath::Clamp(static_cast<float>(Damage / 80.0), 0.15f, 1.0f);
+        AudioComponent->TriggerShieldImpact(Severity, Damage > 15.0);
+    }
+}

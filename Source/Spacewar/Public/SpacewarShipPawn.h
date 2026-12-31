@@ -5,15 +5,18 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "InputActionValue.h"
+#include "SpacewarCore/CoreTypes.h"
 #include "SpacewarShipPawn.generated.h"
 
 class ASpacewarCrewCharacter;
 class ASpacewarInteriorActor;
+class ASpacewarProjectileActor;
 class UCameraComponent;
 class UInputAction;
 class UInputMappingContext;
 class UPointLightComponent;
 class USpringArmComponent;
+class USpacewarAudioComponent;
 class USpacewarCombatComponent;
 class USpacewarExplorationComponent;
 class USpacewarFlightComponent;
@@ -21,6 +24,7 @@ class USpacewarInteriorComponent;
 class USpacewarShipSystemsComponent;
 class USpacewarTransitController;
 class UStaticMeshComponent;
+struct FSpacewarTacticalHudState;
 
 UENUM(BlueprintType)
 enum class ESpacewarCameraMode : uint8
@@ -43,6 +47,9 @@ class SPACEWAR_API ASpacewarShipPawn : public APawn
 public:
     ASpacewarShipPawn();
 
+    virtual void OnConstruction(const FTransform& Transform) override;
+    virtual void PostInitializeComponents() override;
+    virtual void Tick(float DeltaTime) override;
     virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Camera")
@@ -87,11 +94,25 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Combat")
     bool FirePrimaryWeapon();
 
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Combat")
+    void SelectWeaponSlot(int32 SlotIndex);
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Combat")
+    int32 GetActiveWeaponSlot() const { return ActiveWeaponSlot; }
+
+    UFUNCTION(BlueprintPure, Category="SPACEWAR|Combat")
+    ASpacewarProjectileActor* GetLastFiredProjectile() const { return LastFiredProjectile.Get(); }
+
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Exploration")
     int32 TriggerSensorScan();
 
+    UFUNCTION(BlueprintCallable, Category="SPACEWAR|Narrative")
+    bool RecordActOneDecision(bool bTransmitToHeliosphere);
+
     UFUNCTION(BlueprintCallable, Category="SPACEWAR|Maintenance")
     bool TriggerQuickRepair();
+
+    FSpacewarTacticalHudState BuildTacticalHudState() const;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Components")
     TObjectPtr<UStaticMeshComponent> HullMesh;
@@ -125,6 +146,9 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Components")
     TObjectPtr<USpacewarTransitController> TransitController;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Components")
+    TObjectPtr<USpacewarAudioComponent> AudioComponent;
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPACEWAR|Interior")
     TObjectPtr<ASpacewarInteriorActor> InteriorActor;
@@ -190,12 +214,31 @@ private:
     void HandleSelectCompartment1();
     void HandleSelectCompartment2();
     void HandleSelectCompartment3();
+    void HandleActOneChoiceTransmit();
+    void HandleActOneChoiceEncrypt();
+
+    UFUNCTION()
+    void HandleCombatHit(const FString& QuadrantName, double Damage);
 
     UPROPERTY(VisibleAnywhere, Category="SPACEWAR|Camera")
     ESpacewarCameraMode ActiveCameraMode = ESpacewarCameraMode::ThirdPersonExternal;
 
     UPROPERTY(VisibleAnywhere, Category="SPACEWAR|HUD")
     bool bShowStarSystemMap = false;
+
+    UPROPERTY(VisibleAnywhere, Category="SPACEWAR|Combat")
+    int32 ActiveWeaponSlot = 0;
+
+    TWeakObjectPtr<ASpacewarProjectileActor> LastFiredProjectile;
+
+    SpacewarCore::EntityUID ActiveScanTargetUid{};
+    FString ActiveScanTargetName;
+    float ActiveScanProgress = 0.0f;
+    bool bActiveScanInProgress = false;
+
+    FString DiscoveryToastText;
+    float DiscoveryToastRemainingSec = 0.0f;
+    float DiscoveryToastDurationSec = 4.5f;
 
     UPROPERTY(Transient)
     TObjectPtr<UInputMappingContext> RuntimeMappingContext;

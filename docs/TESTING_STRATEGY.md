@@ -28,27 +28,30 @@
   - Windows MSVC 14.44 (`ucrtbase.dll`): `0xafb9e94f3c005d97` (1-ULP transcendental `libm` divergence documented in ADR-007).
 
 ## HLSL Shader Compilation Gate (DXC SM 6.0)
-- Harness: `Tests/ShaderCompileHarness.hlsl` exercises all four `.usf` libraries (`ProceduralStarfield`, `ProceduralPlanetSurface`, `AtmosphericScattering`, `BlackHoleLensing`).
+- Harness: `Tests/ShaderCompileHarness.hlsl` exercises all **five** `.usf` libraries (`ProceduralStarfield`, `ProceduralPlanetSurface`, `AtmosphericScattering`, `BlackHoleLensing`, `VolumetricNebula`).
 - Command: `dxc.exe -T ps_6_0 -E MainPS -I Shaders/Private -WX -Fo build-msvc\ShaderCompileHarness.dxil Tests\ShaderCompileHarness.hlsl`
-- Result: Exit code `0`, zero warnings/errors, `8,608 B` DXIL output.
+- Result: Exit code `0`, zero warnings/errors, `20,204 B` DXIL output.
 
 ## Unreal Engine 5.9.0 Compilation, Asset Authoring & Runtime Verification
-- **`SPACEWAREditor Win64 Development` (`CL 61469031`):** `UBT_EDITOR_EXIT=0` — generated `UnrealEditor-SpacewarCore.dll`, `UnrealEditor-SpacewarRendering.dll`, and `UnrealEditor-Spacewar.dll` (with `PythonScriptPlugin` & `EditorScriptingUtilities` enabled under `TargetAllowList=["Editor"]`).
-- **`SPACEWAR Win64 Development`:** `UBT_GAME_EXIT=0` (`Binaries/Win64/SPACEWAR.exe`, `367,855,616 B`).
-- **UE 5.9.0 Procedural Asset & Map Generation (`Tools/ue59_generate_assets.py`):** `UE59_ASSETS_EXIT=0` on DX12 SM6 (`Adapter Id 0`, `NVIDIA GeForce RTX 4050 Laptop GPU`). Compiled **6/6** custom-HLSL materials (`M_SpacewarStar`, `M_SpacewarPlanet`, `M_SpacewarAtmosphere`, `M_SpacewarBlackHole`, `M_SpacewarStarfield`, `M_SpacewarRing`) as `custom-hlsl-verified` (0 fallbacks) + authored dark deep-space `/Game/Spacewar/Maps/L_Dorvi293.umap` (`118,097 B` total across 7 assets).
-- **9/9 UE 5.9.0 Automation Tests (`SpacewarAutomationTests.cpp`):**
-  - **`-d3d12 -PreferNvidia` (`LogD3D12RHI` `Adapter Id 0` = `NVIDIA GeForce RTX 4050 Laptop GPU`, `D3D12 (SM6)`):** `9 succeeded, 0 failed, 0 warnings` (`0.416 s`, `UE59_TESTS_DX12_EXIT=0`). Note: UE's JSON summary field `devices[0].gPU` queries the Windows primary display adapter (`Intel(R) UHD Graphics`), while `LogD3D12RHI` confirms DX12 rendering executed on `NVIDIA GeForce RTX 4050 Laptop GPU`.
+- **`SPACEWAREditor Win64 Development` (`CL 61469031`):** `UBT_EDITOR_EXIT=0` — generated `UnrealEditor-SpacewarCore.dll`, `UnrealEditor-SpacewarRendering.dll`, and `UnrealEditor-Spacewar.dll` (with `AudioMixer` for `USynthComponent` plus editor-only `PythonScriptPlugin` & `EditorScriptingUtilities`).
+- **`SPACEWAR Win64 Development`:** `UBT_GAME_EXIT=0` (`Binaries/Win64/SPACEWAR.exe`, `368,030,208 B`).
+- **UE 5.9.0 Procedural Asset & Map Generation (`Tools/ue59_generate_assets.py`):** `UE59_ASSETS_EXIT=0` on DX12 SM6 (`Adapter Id 0`, `NVIDIA GeForce RTX 4050 Laptop GPU`). Compiled **11/11** custom-HLSL materials (`M_SpacewarStar`, `M_SpacewarPlanet`, `M_SpacewarAtmosphere`, `M_SpacewarBlackHole`, `M_SpacewarStarfield`, `M_SpacewarRing`, `M_SpacewarNebula`, `M_SpacewarInteriorHull`, `M_SpacewarInteriorDeck`, `M_SpacewarInteriorEmissive`, `M_SpacewarInteriorGlass`) as `custom-hlsl-verified` (0 fallbacks) + idempotently verified dark deep-space `/Game/Spacewar/Maps/L_Dorvi293.umap` (`210,994 B` / ~206 KB across 12 assets).
+- **12/12 UE 5.9.0 Automation Tests (`SpacewarAutomationTests.cpp`):**
+  - **`-d3d12 -PreferNvidia` (`LogD3D12RHI` `Adapter Id 0` = `NVIDIA GeForce RTX 4050 Laptop GPU`, `D3D12 (SM6)`):** `12 succeeded, 0 failed, 0 warnings` (`0.56 s`, `UE59_TESTS_S2_EXIT=0`). Note: UE's JSON summary field `devices[0].gPU` queries the Windows primary display adapter (`Intel(R) UHD Graphics`), while `LogD3D12RHI` confirms DX12 rendering executed on `NVIDIA GeForce RTX 4050 Laptop GPU`.
   1. `Spacewar.Core.DebugSystemDeterminism` — Success
   2. `Spacewar.Rendering.VirtualShaderMapping` — Success
-  3. `Spacewar.Rendering.AuthoredMaterialsAndDorvi293Map` — Success (`L_Dorvi293` + 6/6 `M_Spacewar*` loaded with `fallback=no`)
-  4. `Spacewar.Gameplay.StarSystemActorAssembly` — Success (`2 stars, 8 planets, 7 atmospheres, 4 rings, beacon=yes, 1010 asteroids, authoredMats=yes`)
-  5. `Spacewar.Gameplay.ShipPawnFlightCameraAndInterior` — Success
-  6. `Spacewar.Gameplay.InteriorWalkAndCrewMaintenance` — Success (`ASpacewarInteriorActor` 4 rooms/3 doors/12 stations + `ASpacewarCrewCharacter` physical diagnose → isolate → repair → re-enable + flight preservation + overheat emergency lighting)
-  7. `Spacewar.Gameplay.CombatAndExploration` — Success
-  8. `Spacewar.Gameplay.EnemyShipAndBinarySystem` — Success (`Vespera Raider-4` incapacitated on sustained hits)
-  9. `Spacewar.Gameplay.GalaxyMapAndLatticeTransitJump` — Success (50-ly catalog, target selection, Lattice Transit jump `Dorvi-293` → `Aetvi-306`, origin-shifted rebuild, propellant burn, exploration sync)
+  3. `Spacewar.Rendering.AuthoredMaterialsAndDorvi293Map` — Success (`L_Dorvi293` + 6 celestial `M_Spacewar*` loaded with `fallback=no`)
+  4. `Spacewar.Rendering.VolumetricNebulaAndPBRInterior` — Success (5 Sprint 2 materials `fallback=no`, `ASpacewarInteriorActor` 4/4 PBR + canopy glass + 12 3D displays + `[T]` door toggle + airlock pressure warning, `M_SpacewarNebula` on `NebulaPocket`)
+  5. `Spacewar.Gameplay.StarSystemActorAssembly` — Success (`2 stars, 8 planets, 7 atmospheres, 4 rings, beacon=yes, 1010 asteroids, authoredMats=yes`)
+  6. `Spacewar.Gameplay.ShipPawnFlightCameraAndInterior` — Success
+  7. `Spacewar.Gameplay.InteriorWalkAndCrewMaintenance` — Success (`ASpacewarInteriorActor` + `ASpacewarCrewCharacter` diagnose → isolate → repair → re-enable + flight preservation + overheat emergency lighting)
+  8. `Spacewar.Gameplay.CombatAndExploration` — Success
+  9. `Spacewar.Gameplay.EnemyShipAndBinarySystem` — Success (`Vespera Raider-4` incapacitated on sustained hits)
+  10. `Spacewar.Gameplay.GalaxyMapAndLatticeTransitJump` — Success (50-ly catalog, Lattice Transit jump `Dorvi-293` → `Aetvi-306`, origin-shifted rebuild, propellant burn, exploration sync)
+  11. `Spacewar.Combat.LiveProjectilesAndEnemyAI` — Success (lead point, live 3D railgun/laser/torpedo spawns, swept impact + shield pulse, enemy AI salvo firing, mirrored `ShipSystemsComponent` damage & `AudioComponent` weapon/shield transients)
+  12. `Spacewar.Audio.ProceduralSynthAndVacuumGating` — Success (`USpacewarAudioComponent` live DSP RMS > 0 in 1P cabin, exact `0.0` silence in 3P external vacuum, attenuated low-pass hull conduction option)
 - **Live `-game -d3d12 -PreferNvidia` Boot on `/Game/Spacewar/Maps/L_Dorvi293` (`GAMEMODE_EXIT=0`):**
-  - `LogLoad: LoadMap: /Game/Spacewar/Maps/L_Dorvi293?Name=Player` (`0.158 s`)
+  - `LogLoad: LoadMap: /Game/Spacewar/Maps/L_Dorvi293?Name=Player` (`0.193 s`)
   - `LogSpacewarRendering: USpacewarStarfieldComponent bound material '/Game/Spacewar/Materials/M_SpacewarStarfield.M_SpacewarStarfield' (fallback=no)`
-  - `LogSpacewar: Built StarSystemActor 'Dorvi-293' (2 stars, 8 planets, 7 atmospheres, 4 rings, beacon=yes, 1010 asteroids, authoredMats=yes)`
-  - `LogSpacewar: Built ASpacewarInteriorActor MV Kestrel-7 (4 compartments, 3 doors, 12 stations, 132 meshes)` (procedural BasicShapes + tinted `BasicShapeMaterial` placeholder surfaces)
+  - `LogSpacewar: Built StarSystemActor 'Dorvi-293' (2 stars, 8 planets, 7 atmospheres, 4 rings, 0 nebulae, beacon=yes, 1010 asteroids, authoredMats=yes)`
+  - `LogSpacewar: Built ASpacewarInteriorActor MV Kestrel-7 (4 compartments, 3 doors, 12 stations, 12 3D panels, 152 meshes, authoredPbr=4/4)` (procedural BasicShapes clad in authored uncheckered PBR materials)
