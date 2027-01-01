@@ -1,28 +1,26 @@
-<p align="center">
-  <img src="assets/banner.png" alt="Space War Banner" width="100%" />
-</p>
-
 <h1 align="center">Space War</h1>
 
-<p align="center">
-  <strong>Original Procedural 3D Hard-Sci-Fi Space Exploration, Ship Survival &amp; Tactical Combat</strong><br/>
-  Built with <strong>C++20</strong> &amp; <strong>Unreal Engine 5.9</strong> &middot; Dual GitHub + Google Drive Storage &middot; Deterministic Multi-Galaxy Foundation
-</p>
+<p align="center"><strong>Fly, fight and live aboard your own starship, where everything falls.</strong><br/>
+A single-player space game in Unreal Engine 5.9 and C++20, inspired by the gravity of the 1962 original.</p>
 
-<p align="center">
-  <a href="https://github.com/DuhItzAniket/SPACEWAR/actions/workflows/core-ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/DuhItzAniket/SPACEWAR/core-ci.yml?branch=main&label=SpacewarCore%20CI" alt="SpacewarCore CI" /></a>
-  <img src="https://img.shields.io/badge/Unreal%20Engine-5.9-0E1128?logo=unrealengine&logoColor=white" alt="Unreal Engine 5.9" />
-  <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white" alt="C++20" />
-  <img src="https://img.shields.io/badge/Determinism-GCC%20%3D%3D%20Clang%20%3D%3D%20MSVC-2EA043" alt="3-Way Determinism" />
-  <img src="https://img.shields.io/badge/HLSL-DXC%20SM6.0%20Verified-6F42C1" alt="DXC SM6.0 Verified" />
-  <img src="https://img.shields.io/badge/UE%205.9%20Editor-21%2F21%20DX12%20Pass-2EA043" alt="UE 5.9 Editor 21/21 DX12 Pass" />
-  <img src="https://img.shields.io/badge/Release-v0.9.1--alpha-E89D3C" alt="Release v0.9.1-alpha" />
-  <img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License" />
-</p>
+> ### Status: early prototype, being rebuilt
+> **What works today:** seeded star-system generation, ship rotation, basic shooting, walking inside the ship, repairs, and jumping between systems.
+>
+> **What does not:** every ship, station and room is made of plain boxes and cylinders; the ship barely moves on screen; the player cannot die; neither story act can be finished; and saves cannot be loaded.
+>
+> The simulation library is being kept. The ships, rooms, planets, effects, controls and screens are being replaced on the `rebuild/foundation` branch. See the [rebuild plan](docs/REBUILD_PLAN.md).
+
+<p align="center"><img src="assets/rebuild/ship_front.jpg" alt="The new Kestrel starship, live in Unreal Engine" width="100%"/></p>
+<p align="center"><img src="assets/rebuild/ship_rear.jpg" alt="The Kestrel from behind" width="49%"/> <img src="assets/rebuild/cockpit.jpg" alt="New cockpit" width="49%"/></p>
+<p align="center"><em>New art captured live in Unreal Engine 5.9. It is not in the playable game yet.</em></p>
 
 ---
 
-## Vision
+## Before the rebuild: original project notes
+
+The sections below describe the earlier prototype. Lines marked "COMPLETE" meant the code compiled and its tests passed, not that the feature was finished for a player.
+
+### Vision
 
 **Space War** pays historical homage to the 1962 *Spacewar!* interplay of orbital gravity and thruster inertia while reimagining the experience as a 100% original single-player 3D universe. Rather than loading hand-authored levels or holding galaxies in memory, the game combines a **deterministic, zero-dependency C++20 simulation engine (`SpacewarCore`)** with an **Unreal Engine 5.9** renderer and custom HLSL shaders.
 

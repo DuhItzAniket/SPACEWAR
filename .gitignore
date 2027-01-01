@@ -62,3 +62,6 @@ __pycache__/
 .gdrive_cache/
 *.tar.gz
 *.zip
+
+# Art test imports: rebuilt by Tools/unreal, and Unreal stores local file paths inside them
+Content/Rebuild/ArtTest/
