@@ -19,6 +19,8 @@ struct FSwInstrumentData
     float SpeedMps = 0.0f;
     float PlumbRangeM = 0.0f;
     float PlumbPullMps2 = 0.0f;
+    float PlumbTideM = 1500.0f;  // tears the hull closer than this
+    float PlumbLossM = 600.0f;   // and here nothing is left
     float NearestPassM = 0.0f;
     float TargetRangeM = -1.0f;
     float TargetHull01 = 0.0f;
@@ -42,6 +44,10 @@ struct FSwInstrumentData
     int32 Cruise = 0;         // off, spooling, on
     float Spool01 = 0.0f;
     float Heat01 = 0.0f;      // air friction
+    FString SystemName;
+    FString AimedName;        // the star in front of the nose
+    float JumpSpool01 = 0.0f;
+    bool bPassage = false;
 };
 
 /** Draws live instruments onto the physical displays in the cockpit. */

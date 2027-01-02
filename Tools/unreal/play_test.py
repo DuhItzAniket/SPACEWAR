@@ -165,6 +165,18 @@ def cruise(on):
     return lambda w, s: s.set_cruise(on)
 
 
+def face_star(i):
+    return lambda w, s: s.face_star_for_test(i)
+
+
+def jump(on):
+    return lambda w, s: s.set_jump(on)
+
+
+def painting(w, s):
+    say('PAINTING', s.is_painting_world(), 'passage', s.is_in_passage(), 'system', s.neighbour_seed(0))
+
+
 PLANET = (8.45393e6, -6.81011e6, -4.22696e6)
 RADIUS = 6.0e6
 
@@ -173,19 +185,52 @@ def above(km, side=(-.72, .58, .36), nose=None):
     """A place over the planet, and a point to look at: the centre, or along the horizon."""
     n = V(*side)
     n.normalize()
-    at = V(*PLANET) + n * (RADIUS + km * 1000.0)
-    return at, n
+    return V(*PLANET) + n * (RADIUS + km * 1000.0), n
 
 
 def over(km, side, look, velocity=0.0):
     """look: down, horizon or half."""
     def f(w, s):
-        at, n = above(km, side)
+        _, n = above(km, side(s) if callable(side) else side)
+        at = s.planet_centre_metres() + n * (s.planet_radius_metres() + km * 1000.0)
         east = V(0, 0, 1).cross(n)
         east.normalize()
         way = {'down': n * -1.0, 'horizon': east, 'half': east - n * .45}[look]
         s.place_ship_for_test(at, at + way * 1000.0, east * velocity)
     return f
+
+
+def sunlit(cosine):
+    """A side of the world where the sun stands this high."""
+    def f(s):
+        sun = s.toward_sun()
+        flat = V(0, 0, 1).cross(sun)
+        flat.normalize()
+        return tuple((sun * cosine + flat * (1 - cosine * cosine) ** .5).to_tuple())
+    return f
+
+
+def go_to(seed):
+    return lambda w, s: s.go_to_system_for_test(seed)
+
+
+def from_site(w, s):
+    """Back at the start place, looking at the world."""
+    c = s.planet_centre_metres()
+    s.place_ship_for_test(V(-9000, 0, 600), c, V(0, 0, 0))
+
+
+def worlds(seeds, seconds=12):
+    """Visits systems in turn: from the site, from a third of a radius up, then low over the ground."""
+    plan, t = [], 1
+    side, slant = sunlit(.75), sunlit(.3)
+    for name, seed, low in seeds:
+        plan += [(t, go_to(seed)), (t + .5, from_site), (t + 3.5, painting), (t + 3.6, shot(name + '_1_site')),
+                 (t + 4, lambda w, s: over(s.planet_radius_metres() * .00035, side, 'half')(w, s)), (t + 5.5, shot(name + '_2_high')),
+                 (t + 6, over(low * 2.2, slant, 'horizon')), (t + 7.5, shot(name + '_3_low')),
+                 (t + 8, over(low, side, 'half')), (t + 9.5, shot(name + '_4_lower')), (t + 10, note(name))]
+        t += seconds
+    return plan + [(t, cmd('quit'))]
 
 
 PLANS = {
@@ -201,7 +246,7 @@ PLANS = {
         *tap('FaceButton_Bottom', 15), (15.5, expect('a short A does nothing', lambda d, s: s.get_crew() is None)), (16, pad('FaceButton_Bottom')), (16.9, pad('FaceButton_Bottom', 0)), (17, expect('holding A leaves the seat', lambda d, s: s.get_crew() is not None)),
         (18, shot('6_on_foot')), *tap('FaceButton_Bottom', 18.5), (19, expect('A sits down again', lambda d, s: s.get_crew() is None)), *tap('Special_Right', 20), (20.6, paused), (20.8, shot('7_pause')), *tap('Special_Right', 21.2), (21.8, paused), (22.5, note('end')), (23, cmd('quit'))],
     # The first launch ever: run without -unattended and with an empty user folder.
-    'first': [(1, paused), (1.2, shot('controls')), *tap('FaceButton_Bottom', 2), (2.6, paused), (3.5, expect('still in the seat', lambda d, s: s.get_crew() is None)), (4, cmd('quit'))],
+    'first': [(1, paused), (1.2, shot('controls')), *tap('DPad_Down', 1.8), *tap('DPad_Right', 2.1), *tap('FaceButton_Bottom', 2.4), (2.6, paused), *tap('FaceButton_Bottom', 3), (3.4, paused), (3.5, expect('still in the seat', lambda d, s: s.get_crew() is None)), (4, cmd('quit'))],
     'weapons': [
         (40, order()), (43, note('raider due')), (43.5, order(aim=True)), (44, select(1)), (50, shot('1_beam')), (51.5, shot('2_beam')), (53, note('beam')), (53.2, select(2)), (55.2, shot('3_rail')), (56.9, shot('4_rail')), (58, note('rail')),
         (58.2, select(3)), (59.5, shot('5_missiles')), (60.2, shot('6_missiles')), (62, note('missiles')), (63, shot('7_missiles')), (66, select(0)), (74, note('later')), (74.2, select(1)), (78, shot('8_second')), (84, shot('9_second')), (90, note('end')), (91, cmd('quit'))],
@@ -222,6 +267,23 @@ PLANS = {
         (13, place((-9000, -3000, 900), (-9000, 3000, 900), (0, 70, 0))), (13.05, hurt(100)), (13.1, rock((210, 10, -6), 60)), (14.6, shot('7_boulder')), (14.9, shot('8_boulder')), (15.6, note('boulder')), (15.7, shot('9_boulder')),
         (18, place((-9000, -3000, 900), (-9000, 3000, 900), (0, 20, 0))), (18.05, rock((420, 0, 0), 15)), (18.1, select(2)), (18.15, order(fire=True)), (19.3, shot('10_rail_rock')), (19.45, shot('11_rail_rock')), (19.8, shot('12_rail_rock')), (21, note('rock shot')), (21.1, order()),
         (22, place((-9000, -3000, 900), (-9000, 3000, 900), (0, 420, 0))), (22.05, rock((700, 0, 0), 80)), (23.45, shot('13_full_speed')), (23.7, shot('14_full_speed')), (24.4, shot('15_full_speed')), (24.5, note('full speed')), (25, cmd('quit'))],
+    # Turn to a star, jump, and look around where the ship arrives.
+    'jump': [
+        (1, note('home')), (1.5, face_star(0)), (2.5, shot('01_star')), (3, jump(True)), (5, shot('02_spool')), (7.6, shot('03_spool')), (8.3, shot('04_gone')), (9, shot('05_passage')), (11, shot('06_passage')), (13, view(u.SwView.COCKPIT)), (14.5, shot('07_inside')),
+        (15.5, painting), (16, view(u.SwView.CHASE)), (18, shot('08_passage')), (20.5, painting), (22, shot('09_opening')), (23.3, shot('10_arrival')), (24, painting), (26, shot('11_there')), (27, note('there')), (27.5, over(9000, sunlit(.7), 'half')), (29, shot('12_world')), (29.1, note('world')), (29.5, over(1500, sunlit(.3), 'horizon')), (31, shot('13_low')), (32, cmd('quit'))],
+    # One of every kind of world, all within two jumps of home.
+    'worlds': worlds([('ocean', '887978ebc540aa69', 140), ('red', '7da8a0855c63c420', 160), ('rust', '24be629263ab333a', 110), ('ice', '76fa294791cf6870', 120),
+                      ('giant', '81290856dd019cac', 900), ('moon', '4d6fc556671c002b', 40)]),
+    'worlds2': worlds([('red', 'aea873c16384d78a', 110), ('rust', '7682c4cc4148eab3', 110), ('ice', '6960261e176c286c', 140), ('giant', 'c113ad901650406d', 1400),
+                       ('moon', 'f90248e504ada04e', 30), ('home', '5350414345574152', 130)]),
+    # Down to the ground of a moon, where there is no air to warn you.
+    'moon': [
+        (1, go_to('4d6fc556671c002b')), (4, over(12, sunlit(.35), 'half')), (5.5, shot('1_12km')), (6, over(4, sunlit(.35), 'horizon')), (7.5, shot('2_4km')), (8, over(1.2, sunlit(.35), 'horizon', 300)), (9.5, shot('3_1200m')),
+        (10, over(6, sunlit(.35), 'down', 0)), (10.2, cruise(True)), (16, note('falling')), (16.2, shot('4_falling')), (19, shot('5_falling')), (22, shot('6_ground')), (25, shot('7_ground')), (27, note('after')), (29, shot('8_ground')), (29.5, cmd('quit'))],
+    # One press of the jump button while cruising, as a pilot would do it.
+    'handover': [
+        (1, face_star(0)), *tap('DPad_Up', 1.5, .15), (6.5, note('cruising')), (6.5, expect('a tap starts the cruise drive', lambda d, s: state(s, 'cruise') == '2')), (7, pad('DPad_Up')), (7.9, pad('DPad_Up', 0)), (8.5, note('jumping')),
+        (8.5, expect('holding it hands over to the jump', lambda d, s: state(s, 'cruise') == '0')), (11, shot('1_spool')), (13.4, expect('the ship leaves', lambda d, s: s.is_in_passage())), *tap('DPad_Up', 15, .15), (40, note('there')), (40, expect('arrived, and a press on the way was ignored', lambda d, s: not s.is_in_passage() and state(s, 'cruise') == '0')), (41, shot('2_there')), (42, cmd('quit'))],
     # Deeper and deeper into the air, and the ship in the planet's shadow.
     'burn': [
         (1, over(105, (-.72, .58, .36), 'half', 300)), (2.5, shot('1_105km')), (3, over(85, (-.72, .58, .36), 'half', 300)), (4.5, shot('2_85km')), (5, over(66, (-.72, .58, .36), 'down', 300)), (6.2, shot('3_66km')),
@@ -260,7 +322,9 @@ def tick(dt):
         for c in ('r.SetRes 1920x1080w', 'r.VSync 0', 't.MaxFPS 0', 'DisableAllScreenMessages', 'r.ScreenPercentage ' + os.environ.get('SPACEWAR_TEST_RES', '100')):
             u.SystemLibrary.execute_console_command(w, c)
     # Pictures stop the game for a moment, so plans follow the game's own clock. Pausing needs the real one.
-    t = time.time() - S['t0'] if WHICH in ('pad', 'keys', 'first') else float(state(s, 't'))
+    # The game never steps more than an eighth of a second, so on a slow PC its time runs slower than the clock on the wall.
+    S['played'] = S.get('played', 0.0) + min(dt, .125)
+    t = time.time() - S['t0'] if WHICH == 'keys' else S['played'] if WHICH in ('pad', 'first', 'jump', 'handover') else float(state(s, 't'))
     S['frames'].append(dt)
     for name, amount in S['pad'].items():
         s.press_pad(key('Gamepad_' + name), amount)

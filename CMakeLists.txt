@@ -23,6 +23,8 @@ add_library(SpacewarCore STATIC
     Source/SpacewarCore/Private/SiteWeapons.cpp
     Source/SpacewarCore/Private/SiteCollisions.cpp
     Source/SpacewarCore/Private/SiteCruise.cpp
+    Source/SpacewarCore/Private/SiteJump.cpp
+    Source/SpacewarCore/Private/StarSystem.cpp
 )
 
 target_include_directories(SpacewarCore
@@ -58,6 +60,7 @@ add_executable(spacewar_core_tests
     Tests/TestSiteWeapons.cpp
     Tests/TestSiteCollisions.cpp
     Tests/TestSiteCruise.cpp
+    Tests/TestStarSystem.cpp
 )
 target_link_libraries(spacewar_core_tests PRIVATE SpacewarCore)
 if(MSVC)
@@ -81,6 +84,7 @@ add_test(NAME SiteSimulationSuite COMMAND spacewar_core_tests SiteSimulation)
 add_test(NAME SiteWeaponsSuite COMMAND spacewar_core_tests SiteWeapons)
 add_test(NAME SiteCollisionsSuite COMMAND spacewar_core_tests SiteCollisions)
 add_test(NAME SiteCruiseSuite COMMAND spacewar_core_tests SiteCruise)
+add_test(NAME StarSystemSuite COMMAND spacewar_core_tests StarSystem)
 
 add_executable(spacewar_sim_cli
     Tools/spacewar_sim_cli.cpp

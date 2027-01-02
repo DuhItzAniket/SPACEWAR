@@ -26,11 +26,11 @@ const Vec3d kTurretMounts[] = {{3.0, 0.0, 7.5}, {-18.0, 0.0, -5.5}};
 constexpr double kBlasterDamage = 7.0;
 constexpr double kBlasterSeconds = 0.11;
 
-constexpr double kBeamDamagePerSecond = 75.0;
+constexpr double kBeamDamagePerSecond = 50.0;
 constexpr double kBeamFullPowerMeters = 1200.0; // it spreads: weaker beyond this
 constexpr double kBeamFarPower = 0.4;           // what is left at the end of its range
 constexpr int32_t kBeamPulseSteps = 10;         // damage lands 12 times a second
-constexpr double kBeamHeatSeconds = 3.5;
+constexpr double kBeamHeatSeconds = 5.0;
 constexpr double kBeamCoolSeconds = 4.5;
 constexpr double kBeamReadyHeat = 0.3;
 
@@ -54,6 +54,15 @@ constexpr double kTurretMeters = 950.0;
 constexpr double kTurretKillSeconds = 0.55;
 constexpr double kTurretTurnSeconds = 0.5;
 
+// A raider's shield and hull are tougher than their numbers: this much of a blow counts. The
+// difficulty is applied here too, so a change is felt at once, also in a running fight.
+constexpr double kRaiderShieldTakes = 0.444;
+constexpr double kRaiderHullTakes = 0.55;
+double BiteOf(Difficulty difficulty)
+{
+    return difficulty == Difficulty::Calm ? 1.5 : difficulty == Difficulty::Hard ? 0.87 : 1.0;
+}
+
 constexpr double kMissed = 2.0;
 
 struct Warhead
@@ -66,7 +75,9 @@ struct Warhead
 
 Warhead ShotWarhead(const Shot& shot)
 {
-    return shot.kind == WeaponKind::Rail ? Warhead{shot.damage, 0.7, 1.25, 3.0} : Warhead{shot.damage, 1.0, 1.0, 1.0};
+    return shot.kind == WeaponKind::Rail ? Warhead{shot.damage, 0.6 * kRaiderShieldTakes, 1.25 * kRaiderHullTakes, 3.0}
+        : shot.ownerId == SiteSimulation::kPlayerId ? Warhead{shot.damage, kRaiderShieldTakes, kRaiderHullTakes, 1.0}
+                                                    : Warhead{shot.damage, 1.0, 1.0, 1.0};
 }
 
 struct MissileSpec
@@ -83,8 +94,8 @@ struct MissileSpec
 // boost across its path beats it, while a ship that just coasts is hit.
 MissileSpec SpecOf(const Missile& missile)
 {
-    return missile.ownerId == SiteSimulation::kPlayerId ? MissileSpec{170.0, 1.6, 700.0, 1.4, 1.0, {48.0, 0.35, 1.35, 3.0}}
-                                                        : MissileSpec{150.0, 1.1, 600.0, 0.75, 0.12, {30.0, 0.6, 1.1, 3.0}};
+    return missile.ownerId == SiteSimulation::kPlayerId ? MissileSpec{170.0, 1.6, 700.0, 1.4, 1.0, {48.0, 0.28 * kRaiderShieldTakes, 1.35 * kRaiderHullTakes, 3.0}}
+                                                        : MissileSpec{170.0, 1.1, 660.0, 0.75, 0.12, {40.0, 0.65, 1.0, 3.0}};
 }
 
 // Small counters that only the trigger logic needs, kept together in one integer member.
@@ -318,6 +329,7 @@ void SiteSimulation::StepPlayerWeapons(const PilotCommand& command)
                 raiders_.erase(raiders_.begin() + static_cast<std::ptrdiff_t>(i));
                 raidersPrevious_.erase(raidersPrevious_.begin() + static_cast<std::ptrdiff_t>(i));
                 raiderTimer_ = config_.nextRaiderSeconds;
+                if (raidersDestroyed_ == 0) { raidersSeen_ = 0; } // running away is not a win: the next one is the easy kind again
             }
         }
     }
@@ -334,6 +346,7 @@ void SiteSimulation::StepPlayerWeapons(const PilotCommand& command)
     const Raider* raider = bReady ? TargetRaider() : nullptr;
 
     // Direction for a gun: the nose, or the lead on the target when the swivel can reach it.
+    double meetMeters = 1400.0; // where the guns cross: on the raider, or far ahead
     auto gunDirection = [&](double shotSpeed) {
         Vec3d aim;
         double seconds = 0.0;
@@ -342,14 +355,17 @@ void SiteSimulation::StepPlayerWeapons(const PilotCommand& command)
                         shotSpeed, aim, seconds)
             && aim.Dot(nose) > kGunSteerCosine && seconds < 5.0)
         {
+            meetMeters = std::clamp(shotSpeed * seconds, 200.0, 1400.0);
             return aim;
         }
+        meetMeters = 1400.0;
         return nose;
     };
 
     if (bFire && command.weapon == WeaponKind::Blaster && player_.fireCooldown <= 0.0)
     {
-        Fire(player_, gunDirection(kPlayerShotSpeed), kPlayerShotSpeed, kBlasterDamage, kMuzzles[notes.muzzle]);
+        const Vec3d direction = gunDirection(kPlayerShotSpeed);
+        Fire(player_, direction, kPlayerShotSpeed, kBlasterDamage, kMuzzles[notes.muzzle], WeaponKind::Blaster, meetMeters);
         notes.muzzle = (notes.muzzle + 1) % 8;
         player_.fireCooldown = kBlasterSeconds;
     }
@@ -457,14 +473,15 @@ void SiteSimulation::StepPlayerWeapons(const PilotCommand& command)
     gun_ = notes.Pack();
 }
 
-void SiteSimulation::Fire(Craft& shooter, const Vec3d& direction, double speed, double damage, const Vec3d& muzzleBody, WeaponKind kind)
+void SiteSimulation::Fire(Craft& shooter, const Vec3d& direction, double speed, double damage, const Vec3d& muzzleBody, WeaponKind kind,
+                          double meetMeters)
 {
     Shot shot;
     shot.id = nextShotId_++;
     shot.ownerId = shooter.id;
     const Vec3d muzzle = shooter.body.positionMeters + shooter.body.orientation.Rotate(muzzleBody);
-    // Every gun converges on the same far point, so wide-set wing guns still hit what the nose points at.
-    const Vec3d meet = shooter.body.positionMeters + direction * 1400.0;
+    // Every gun converges on the same point, so wide-set wing guns still hit what the nose points at.
+    const Vec3d meet = shooter.body.positionMeters + direction * meetMeters;
     shot.positionMeters = shot.previousMeters = muzzle;
     shot.velocityMps = shooter.body.velocityMps + (meet - muzzle).Normalized() * speed;
     shot.damage = damage;
@@ -528,7 +545,8 @@ void SiteSimulation::StepShots()
             notes.beamSteps = 0;
             if (strike.craft)
             {
-                Hit(*strike.craft, damage, beam_.toMeters, 1.7, 0.5);
+                const double bite = BiteOf(config_.difficulty);
+                Hit(*strike.craft, damage, beam_.toMeters, 1.7 * kRaiderShieldTakes * bite, 0.5 * kRaiderHullTakes * bite);
                 ClaimHit(raiders_, strike.craft->id);
             }
             else if (strike.rock >= 0)
@@ -582,7 +600,8 @@ void SiteSimulation::StepShots()
         {
             struckId = strike.craft->id;
             struckVelocity = strike.craft->body.velocityMps;
-            Hit(*strike.craft, warhead.damage, shot.positionMeters, warhead.againstShield, warhead.againstHull);
+            const double bite = shot.ownerId == kPlayerId ? BiteOf(config_.difficulty) : 1.0;
+            Hit(*strike.craft, warhead.damage, shot.positionMeters, warhead.againstShield * bite, warhead.againstHull * bite);
             if (shot.ownerId == kPlayerId) { ClaimHit(raiders_, struckId); }
         }
         else if (strike.rock >= 0)
@@ -706,7 +725,8 @@ void SiteSimulation::StepMissiles()
         {
             struckId = strike.craft->id;
             struckVelocity = strike.craft->body.velocityMps;
-            Hit(*strike.craft, warhead.damage, missile.positionMeters, warhead.againstShield, warhead.againstHull);
+            const double bite = missile.ownerId == kPlayerId ? BiteOf(config_.difficulty) : 1.0;
+            Hit(*strike.craft, warhead.damage, missile.positionMeters, warhead.againstShield * bite, warhead.againstHull * bite);
             if (missile.ownerId == kPlayerId) { ClaimHit(raiders_, struckId); }
         }
         else if (strike.rock >= 0)

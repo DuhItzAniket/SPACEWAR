@@ -35,6 +35,9 @@ public:
     /** Clears everything, for a restart. */
     void Reset();
 
+    /** Direction to the star in site axes. */
+    void SetSun(const FVector& Way);
+
 private:
     // Places and speeds below are site metres; the site is far too big for anything smaller than doubles.
     struct FBlast { FVector Place; FVector Velocity; float Age; float Life; float From; float Grow; float Thick; float Temp; float Cool; float Seed; float Dust; };
@@ -107,6 +110,7 @@ private:
     TArray<FPiece> Pieces;
     TArray<FTorch> Torches;
     FRandomStream Random{4177};
+    FVector SunWay = FVector(-0.62, -0.58, 0.53).GetSafeNormal();
     FVector Eye = FVector::ZeroVector;
     FVector Ship = FVector::ZeroVector;
     FVector ShipVelocity = FVector::ZeroVector;

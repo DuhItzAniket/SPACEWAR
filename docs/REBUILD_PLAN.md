@@ -19,11 +19,11 @@
 | Step | State on 2 January 2027 |
 | --- | --- |
 | **M0** Clean start, art proof | Done |
-| **M1** Flight, gravity, fights, rooms | Playable. True scale, Plumb gravity, full keyboard and gamepad controls with vibration, asteroids that drift, spin and break, crashes by real mass, four weapons plus automatic turrets, raiders with shields and missiles, ships that break into real sections, a cruise drive, and all 15 rooms walkable. **Still open:** the jump to a second system, and the test with outside players. |
-| **M2** First real picture | Working: seeded sky and a full-size ocean world, 12,000 km across, with air, clouds, city lights and rings. You can fly to it, go around it and dive into its air. **Still open:** owner approval, and looking at the other world types up close. |
+| **M1** Flight, gravity, fights, rooms | Playable. True scale, Plumb gravity, full keyboard and gamepad controls with vibration, asteroids that drift, spin and break, crashes by real mass, four weapons plus automatic turrets, raiders with shields and missiles, ships that break into real sections, a cruise drive, and all 15 rooms walkable. Calm, Normal and Hard. A jump drive to endless seeded star systems. **Still open:** the test with outside players. |
+| **M2** First real picture | Working: seeded sky and a full-size ocean world, 12,000 km across, with air, clouds, city lights and rings, and five other kinds: red gardens, rust deserts, ice worlds, gas giants and moons. You can fly to each, go around it and dive into it. **Still open:** owner approval. |
 | **M3** Real ship | Exterior and rooms are in the game. **Still open:** moving turrets, landing gear, opening doors, hull openings that match the windows. |
 
-More than 40 original sounds are in, made from maths and not yet checked by ear. Not started: music and voices, saving and continuing, star stations, missions. See [PLAYING.md](PLAYING.md) for the controls.
+More than 60 original sounds and three pieces of quiet music are in, made from maths and not yet checked by ear. The game continues in the star system you were last in. Not started: voices, full saving, star stations, missions. See [PLAYING.md](PLAYING.md) for the controls.
 
 ## Measured on the target PC (RTX 4050 Laptop, 6 GB, native 1920 x 1080)
 

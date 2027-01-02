@@ -35,4 +35,5 @@ private:
     void DrawPauseCard();
     double QuitHeld = 0.0;
     double PausedFor = 0.0;
+    int32 ChosenLine = 0;
 };

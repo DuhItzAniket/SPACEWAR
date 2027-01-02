@@ -30,7 +30,6 @@ constexpr double RailFadeSeconds = 0.55;
 
 const FVector NoseGuns[] = {{47.5, -3.1, -2.0}, {47.5, 3.1, -2.0}};
 const FVector RaiderHull(31.0, 7.5, 4.5);    // half sizes of its fuselage, metres
-const FVector ToSun = FVector(-0.62, -0.58, 0.53).GetSafeNormal(); // opposite to SunTurn in SwShipPawn.cpp
 
 // Stretches of a long line, in metres from its start: short ones near the gun, long ones far away,
 // so the width on screen can be held all the way.

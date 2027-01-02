@@ -4,6 +4,7 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/App.h"
 #include "Kismet/GameplayStatics.h"
@@ -174,7 +175,7 @@ void ASwSiteHud::DrawHUD()
         return;
     }
     const ASwShipPawn* Ship = Cast<ASwShipPawn>(PC->GetPawn());
-    if (!Ship || !Ship->Simulation() || Ship->Simulation()->Player().state != SpacewarCore::CraftState::Flying)
+    if (!Ship || Ship->IsInPassage() || !Ship->Simulation() || Ship->Simulation()->Player().state != SpacewarCore::CraftState::Flying)
     {
         return;
     }
@@ -235,6 +236,50 @@ void ASwSiteHud::DrawHUD()
         if (OnScreen(Other.World, At)) { Arc(At, 14.0f * U, 0, 360, Danger * FLinearColor(1, 1, 1, Other.bThreat ? 1.0f : 0.5f), (Other.bThreat ? 3.5f : 1.5f) * U); }
         else { PointTo(Other.World, Danger * FLinearColor(1, 1, 1, Other.bThreat ? 1.0f : 0.5f), 330 * U, 13 * U, (Other.bThreat ? 3.5f : 2.0f) * U); }
     }
+    // The three stars within reach. The one in front of the nose gets a ring that closes as the drive winds up.
+    // In a fight only the star you are leaving for is marked. A star behind the planet has no mark.
+    const SpacewarCore::JumpStatus& Jump = Ship->Simulation()->Jump();
+    const bool bFight = !Ship->Simulation()->Raiders().empty();
+    const bool bJumpTold = Jump.bSpooling || Ship->JumpRefusedSeconds() > 0.0f;
+    for (int32 i = 0; i < 3; ++i)
+    {
+        const bool bAimed = i == Jump.aimed;
+        FVector2D At;
+        if ((bFight && !(bAimed && bJumpTold)) || (Jump.hiddenMask >> i & 1u) || !OnScreen(Ship->StarPoint(i), At)) { continue; }
+        FLinearColor C = bAimed ? Gold : Ice;
+        C.A = bAimed ? 1.0f : 0.45f;
+        Mark(At, (bAimed ? 15.0f : 10.0f) * U, C, (bAimed ? 2.5f : 1.5f) * U);
+        if (bAimed && Jump.bSpooling) { Arc(At, 27.0f * U, -90, -90 + 360 * static_cast<float>(Jump.spool01), Gold, 4.0f * U); }
+    }
+    if (Ship->JumpRefusedSeconds() > 0.0f)
+    {
+        // The jump drive said no: a wide broken ring, and a mark on the reason. Red is in the way, gold is where to go.
+        for (const float A : {0.0f, 90.0f, 180.0f, 270.0f}) { Arc(Nose, 58.0f * U, A + 12, A + 62, Danger, 3.0f * U); }
+        const bool bPlumb = Jump.refusal == SpacewarCore::JumpRefusal::Plumb;
+        const bool bPlanet = Jump.refusal == SpacewarCore::JumpRefusal::Planet;
+        FVector Show = bPlumb ? Ship->SitePoint() : Ship->PlanetPoint();
+        bool bShow = bPlumb || bPlanet;
+        if (Jump.refusal == SpacewarCore::JumpRefusal::NoStar || Jump.refusal == SpacewarCore::JumpRefusal::Drifted)
+        {
+            double Best = -2.0;
+            for (int32 i = 0; i < 3; ++i)
+            {
+                const FVector Star = Ship->StarPoint(i);
+                if (!(Jump.hiddenMask >> i & 1u) && Star.GetSafeNormal().X > Best)
+                {
+                    Best = Star.GetSafeNormal().X;
+                    Show = Star;
+                    bShow = true;
+                }
+            }
+        }
+        if (bShow)
+        {
+            const FLinearColor C = bPlumb || bPlanet ? Danger : Gold;
+            FVector2D At;
+            if (OnScreen(Show, At)) { Mark(At, 20.0f * U, C, 3.0f * U); } else { PointTo(Show, C, 380 * U, 22 * U, 3.0f * U); }
+        }
+    }
     const FVector Home = Ship->SitePoint();
     if (Home.Size() > 2.0e6)
     {
@@ -294,17 +339,18 @@ void ASwSiteHud::DrawPauseCard()
     APlayerController* PC = GetOwningPlayerController();
     USwPilotSettings* Settings = USwPilotSettings::Get();
     const float U = Canvas->SizeY / 1080.0f;
-    DrawRect(FLinearColor(0.0f, 0.004f, 0.006f, 0.84f), 0, 0, Canvas->SizeX, Canvas->SizeY);
+    DrawRect(FLinearColor(0.0f, 0.004f, 0.006f, 0.86f), 0, 0, Canvas->SizeX, Canvas->SizeY);
     UFont* Font = GEngine->GetLargeFont();
     const FLinearColor White(0.85f, 0.88f, 0.86f);
     const float X = Canvas->SizeX * 0.5f - 560 * U;
     const float Keys = X + 470 * U;
     const float Pad = X + 810 * U;
-    float Y = 84 * U;
-    DrawText(Settings->bSeenControls ? TEXT("PAUSED") : TEXT("CONTROLS"), Gold, X, Y, Font, 2.2f * U);
-    DrawText(TEXT("Keyboard"), Gold, Keys, Y + 18 * U, Font, 1.15f * U);
-    DrawText(TEXT("Controller"), Gold, Pad, Y + 18 * U, Font, 1.15f * U);
-    Y += 84 * U;
+    const float Small = 1.08f * U;
+    float Y = 52 * U;
+    DrawText(Settings->bSeenControls ? TEXT("PAUSED") : TEXT("CONTROLS"), Gold, X, Y, Font, 2.1f * U);
+    DrawText(TEXT("Keyboard"), Gold, Keys, Y + 18 * U, Font, Small);
+    DrawText(TEXT("Controller"), Gold, Pad, Y + 18 * U, Font, Small);
+    Y += 72 * U;
     static const TCHAR* Rows[][3] = {
         {TEXT("Steer"), TEXT("Mouse"), TEXT("Right stick")},
         {TEXT("Accelerate, reverse"), TEXT("W  S"), TEXT("Left stick up, down")},
@@ -316,29 +362,59 @@ void ASwSiteHud::DrawPauseCard()
         {TEXT("Brake"), TEXT("X"), TEXT("B")},
         {TEXT("Match the enemy's speed"), TEXT("T"), TEXT("X")},
         {TEXT("Roll"), TEXT("Q  E"), TEXT("LB  RB")},
-        {TEXT("Cruise drive on, off"), TEXT("C"), TEXT("D-pad up")},
+        {TEXT("Cruise drive on, off"), TEXT("C"), TEXT("Tap D-pad up")},
+        {TEXT("Jump to the star ahead"), TEXT("J"), TEXT("Hold D-pad up")},
         {TEXT("Leave the seat, walk around"), TEXT("F"), TEXT("Hold A")},
         {TEXT("Sit down, use the ladder"), TEXT("F"), TEXT("A")},
         {TEXT("Cockpit or outside view"), TEXT("V"), TEXT("Y")},
         {TEXT("Flight assist on, off"), TEXT("Z"), TEXT("D-pad down")}};
     for (const auto& Row : Rows)
     {
-        DrawText(Row[0], White, X, Y, Font, 1.2f * U);
-        DrawText(Row[1], Calm, Keys, Y, Font, 1.2f * U);
-        DrawText(Row[2], Calm, Pad, Y, Font, 1.2f * U);
-        Y += 41 * U;
+        DrawText(Row[0], White, X, Y, Font, Small);
+        DrawText(Row[1], Calm, Keys, Y, Font, Small);
+        DrawText(Row[2], Calm, Pad, Y, Font, Small);
+        Y += 34 * U;
     }
-    Y += 22 * U;
-    auto Choice = [&](const TCHAR* Name, const TCHAR* Value, const TCHAR* Press) {
-        DrawText(Name, White, X, Y, Font, 1.2f * U);
-        DrawText(Value, Gold, Keys, Y, Font, 1.2f * U);
-        DrawText(Press, Calm, Pad, Y, Font, 1.2f * U);
-        Y += 41 * U;
-    };
-    Choice(TEXT("Push the stick up to"), Settings->bStickUpClimbs ? TEXT("climb") : TEXT("dive"), TEXT("change: I, or Y"));
-    Choice(TEXT("Vibration"), Settings->bVibration ? TEXT("on") : TEXT("off"), TEXT("change: R, or X"));
-    Y += 16 * U;
-    DrawText(TEXT("Continue: Enter, Esc, or A          Quit: Backspace, or hold View"), White, X, Y, Font, 1.2f * U);
+
+    // Settings: up and down choose a line, left and right change it.
+    Y += 20 * U;
+    DrawText(TEXT("SETTINGS"), Gold, X, Y, Font, 1.3f * U);
+    DrawText(TEXT("Arrow keys or D-pad: choose and change"), Calm, Keys, Y + 4 * U, Font, Small);
+    Y += 44 * U;
+    static const TCHAR* Levels[] = {TEXT("Calm"), TEXT("Normal"), TEXT("Hard")};
+    struct FLine { const TCHAR* Name; int32* Number; bool* Flag; const TCHAR* On; const TCHAR* Off; };
+    const FLine Lines[] = {
+        {TEXT("Enemies"), &Settings->Difficulty, nullptr, nullptr, nullptr},
+        {TEXT("Overall volume"), &Settings->MasterVolume, nullptr, nullptr, nullptr},
+        {TEXT("Engine volume"), &Settings->EngineVolume, nullptr, nullptr, nullptr},
+        {TEXT("Weapon and crash volume"), &Settings->EffectsVolume, nullptr, nullptr, nullptr},
+        {TEXT("Music volume"), &Settings->MusicVolume, nullptr, nullptr, nullptr},
+        {TEXT("Push the stick up to"), nullptr, &Settings->bStickUpClimbs, TEXT("climb"), TEXT("dive")},
+        {TEXT("Vibration"), nullptr, &Settings->bVibration, TEXT("on"), TEXT("off")}};
+    constexpr int32 LineCount = UE_ARRAY_COUNT(Lines);
+    for (int32 i = 0; i < LineCount; ++i)
+    {
+        const FLine& Line = Lines[i];
+        const bool bChosen = i == ChosenLine;
+        DrawText(Line.Name, bChosen ? Gold : White, X, Y, Font, Small);
+        if (bChosen)
+        {
+            DrawLine(X - 26 * U, Y + 4 * U, X - 14 * U, Y + 13 * U, Gold, 3.0f * U);
+            DrawLine(X - 14 * U, Y + 13 * U, X - 26 * U, Y + 22 * U, Gold, 3.0f * U);
+        }
+        if (Line.Flag) { DrawText(*Line.Flag ? Line.On : Line.Off, Gold, Keys, Y, Font, Small); }
+        else if (i == 0) { DrawText(Levels[FMath::Clamp(*Line.Number, 0, 2)], Gold, Keys, Y, Font, Small); }
+        else
+        {
+            for (int32 k = 0; k < 10; ++k)
+            {
+                DrawRect(k < *Line.Number ? Gold : FLinearColor(1, 1, 1, 0.12f), Keys + k * 22 * U, Y + 5 * U, 16 * U, 16 * U);
+            }
+        }
+        Y += 32 * U;
+    }
+    Y += 14 * U;
+    DrawText(TEXT("Continue: Enter, Esc, or A          Quit: Backspace, or hold View"), White, X, Y, Font, Small);
 
     // The press that opened this screen is still "just pressed" in its first frames.
     PausedFor += FApp::GetDeltaTime();
@@ -346,23 +422,29 @@ void ASwSiteHud::DrawPauseCard()
     {
         return;
     }
-    if (PC->WasInputKeyJustPressed(EKeys::I) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top))
+    auto Any = [PC](const FKey& A, const FKey& B) { return PC->WasInputKeyJustPressed(A) || PC->WasInputKeyJustPressed(B); };
+    if (Any(EKeys::Down, EKeys::Gamepad_DPad_Down)) { ChosenLine = (ChosenLine + 1) % LineCount; }
+    if (Any(EKeys::Up, EKeys::Gamepad_DPad_Up)) { ChosenLine = (ChosenLine + LineCount - 1) % LineCount; }
+    const int32 Change = (Any(EKeys::Right, EKeys::Gamepad_DPad_Right) ? 1 : 0) - (Any(EKeys::Left, EKeys::Gamepad_DPad_Left) ? 1 : 0);
+    if (Change != 0)
     {
-        Settings->bStickUpClimbs = !Settings->bStickUpClimbs;
+        const FLine& Line = Lines[ChosenLine];
+        if (Line.Flag) { *Line.Flag = !*Line.Flag; }
+        else { *Line.Number = FMath::Clamp(*Line.Number + Change, 0, ChosenLine == 0 ? 2 : 10); }
         Settings->SaveConfig();
     }
-    if (PC->WasInputKeyJustPressed(EKeys::R) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left))
+    if (Change != 0 || Any(EKeys::Down, EKeys::Gamepad_DPad_Down) || Any(EKeys::Up, EKeys::Gamepad_DPad_Up))
     {
-        Settings->bVibration = !Settings->bVibration;
-        Settings->SaveConfig();
+        for (TActorIterator<ASwShipPawn> It(GetWorld()); It; ++It) { It->PlayMenuSound(); }
     }
-    if (PC->WasInputKeyJustPressed(EKeys::Enter) || PC->WasInputKeyJustPressed(EKeys::Escape) || PC->WasInputKeyJustPressed(EKeys::P) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom) || PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right))
+    if (Any(EKeys::Enter, EKeys::Escape) || Any(EKeys::P, EKeys::Gamepad_FaceButton_Bottom) || PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right))
     {
         if (!Settings->bSeenControls)
         {
             Settings->bSeenControls = true;
             Settings->SaveConfig();
         }
+        for (TActorIterator<ASwShipPawn> It(GetWorld()); It; ++It) { It->ApplySettings(); }
         UGameplayStatics::SetGamePaused(this, false);
     }
     QuitHeld = PC->IsInputKeyDown(EKeys::Gamepad_Special_Left) ? QuitHeld + FApp::GetDeltaTime() : 0.0;

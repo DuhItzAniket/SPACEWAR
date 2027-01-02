@@ -2,6 +2,7 @@
 // What the pilot's hands do and feel: controls, cameras, vibration and sound.
 #include "Site/SwShipPawn.h"
 
+#include "AudioMixerBlueprintLibrary.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
@@ -9,6 +10,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Site/SwCrewCharacter.h"
 #include "Sound/SoundBase.h"
+#include "SubmixEffects/AudioMixerSubmixEffectDynamicsProcessor.h"
 #include "Spacewar.h"
 
 using namespace SpacewarCore;
@@ -16,6 +18,9 @@ using namespace SpacewarCore;
 namespace
 {
 constexpr float LeaveHoldSeconds = 0.45f;
+constexpr float JumpHoldSeconds = 0.5f;
+
+float Volume(int32 Steps) { return FMath::Square(FMath::Clamp(Steps, 0, 10) / 8.0f); } // 8 is the level everything was mixed at
 constexpr double TurnForFullTrail = 45.0; // degrees per second at which the camera trails the most
 } // namespace
 
@@ -91,9 +96,23 @@ PilotCommand ASwShipPawn::ReadPilot(float DeltaTime)
         Play(TEXT("S_Select"), 0.5f, bAssistOn ? 1.1f : 0.8f);
         Rumble.Pulse(0.0f, 0.35f, 0.07f);
     }
-    if (Pressed(EKeys::C) || Pressed(EKeys::Gamepad_DPad_Up))
+    // D-pad up: a tap is the cruise drive, holding it is the jump to another star.
+    const bool bUp = PC->IsInputKeyDown(EKeys::Gamepad_DPad_Up);
+    const bool bTap = !bUp && UpHeld > 0.0f && UpHeld < JumpHoldSeconds;
+    const bool bHeld = bUp && UpHeld < JumpHoldSeconds && UpHeld + DeltaTime >= JumpHoldSeconds;
+    UpHeld = bUp ? UpHeld + DeltaTime : 0.0f;
+    // Both keys are read even between the stars, so a press there is not taken for a new one on arrival.
+    const bool bCruiseKey = Pressed(EKeys::C) || bTap;
+    const bool bJumpKey = Pressed(EKeys::J) || bHeld;
+    if (bCruiseKey && !IsInPassage())
     {
         bCruiseWanted = !bCruiseWanted;
+        bJumpWanted = false;
+    }
+    if (bJumpKey && !IsInPassage())
+    {
+        bJumpWanted = !bJumpWanted;
+        bCruiseWanted = false; // the jump drive needs the cruise drive's power
     }
     const FKey Numbers[] = {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four};
     for (int32 i = 0; i < kWeaponCount; ++i)
@@ -164,7 +183,7 @@ void ASwShipPawn::UpdateCameras(float DeltaTime)
     const Craft& Player = Sim->Player();
     const Vec3d& Rates = Player.body.bodyRatesRadPs;
     CameraLag = FMath::VInterpTo(CameraLag, FVector(Rates.x, Rates.y, Rates.z), DeltaTime, 3.5f);
-    const bool bCruising = Sim->Cruise().phase == CruisePhase::On;
+    const bool bCruising = Sim->Cruise().phase == CruisePhase::On || IsInPassage();
     const float Push = bCruising ? 1.9f : static_cast<float>(Player.lastThrust01) * (Player.bBoosting ? 1.9f : 1.0f);
     CameraPush = FMath::VInterpTo(CameraPush, FVector(Push, 0.0, 0.0), DeltaTime, Player.bBoosting ? 4.0f : 2.5f);
 
@@ -210,6 +229,9 @@ void ASwShipPawn::UpdateFeel(float DeltaTime)
     AssistShown = FMath::Max(0.0f, AssistShown - DeltaTime);
     RefusedShown = FMath::Max(0.0f, RefusedShown - DeltaTime);
     DryShown = FMath::Max(0.0f, DryShown - DeltaTime);
+    JumpRefusedShown = FMath::Max(0.0f, JumpRefusedShown - DeltaTime);
+    if (Sim->Jump().bSpooling) { Rumble.Hold(0.55f * static_cast<float>(Sim->Jump().spool01), 0.45f * static_cast<float>(Sim->Jump().spool01)); }
+    if (IsInPassage()) { Rumble.Hold(0.16f + 0.08f * FMath::Sin(GetWorld()->GetTimeSeconds() * 1.7f), 0.0f); }
     if (bAlive)
     {
         WreckWatch = 0.0f;
@@ -229,7 +251,7 @@ void ASwShipPawn::UpdateFeel(float DeltaTime)
         const float Heat = static_cast<float>(Sim->AirHeat01());
         Rumble.Hold(0.8f * Heat, 0.6f * Heat);
         // The screen edge pulses red while something you cannot see eats the hull.
-        const bool bBurning = Sim->AltitudeMeters() < Sim->Config().planet.burnMeters;
+        const bool bBurning = Sim->Config().planet.bAir && Sim->AltitudeMeters() < Sim->Config().planet.burnMeters;
         if (Tide01() > 0.0f || bBurning)
         {
             Flash = FMath::Max(Flash, 0.35f + 0.35f * FMath::Sin(GetWorld()->GetTimeSeconds() * 7.0f));
@@ -258,7 +280,9 @@ void ASwShipPawn::Play(const TCHAR* Name, float Volume, float Pitch)
 {
     if (USoundBase* Sound = FindSound(Name))
     {
-        UGameplayStatics::PlaySound2D(this, Sound, Volume, Pitch);
+        const USwPilotSettings* Settings = USwPilotSettings::Get();
+        const float Level = Volume * ::Volume(Settings->MasterVolume) * ::Volume(Settings->EffectsVolume);
+        if (Level > 0.002f) { UGameplayStatics::PlaySound2D(this, Sound, Level, Pitch); }
     }
 }
 
@@ -281,16 +305,51 @@ void ASwShipPawn::LoadSounds()
     // All at once behind the dark opening, so nothing is read from disk in the middle of a fight.
     for (const TCHAR* Name : {TEXT("S_Engine"), TEXT("S_Room"), TEXT("S_Turbo"), TEXT("S_Cruise"), TEXT("S_Beam"), TEXT("S_Defence"), TEXT("S_Air"), TEXT("S_Vent"), TEXT("S_Groan"),
              TEXT("S_Boost"), TEXT("S_CruiseSpool"), TEXT("S_CruiseGo"), TEXT("S_CruiseEnd"), TEXT("S_RailCharge"), TEXT("S_RailFire"), TEXT("S_RailHit"), TEXT("S_MissileLock"),
-             TEXT("S_MissileAlarm"), TEXT("S_MissileLaunch"), TEXT("S_MissileHit"), TEXT("S_BeamHot"), TEXT("S_Warning"), TEXT("S_Refuse"), TEXT("S_Select"), TEXT("S_RaiderShot"),
-             TEXT("S_ShieldHit"), TEXT("S_HullHit"), TEXT("S_Scrape"), TEXT("S_Explosion"), TEXT("S_Breakup"), TEXT("S_Blaster_1"), TEXT("S_Blaster_2"), TEXT("S_Blaster_3"),
-             TEXT("S_Crash_1"), TEXT("S_Crash_2"), TEXT("S_Crash_3"), TEXT("S_Blast_1"), TEXT("S_Blast_2"), TEXT("S_Blast_3"), TEXT("S_Step_1"), TEXT("S_Step_2"), TEXT("S_Step_3"), TEXT("S_Step_4")})
+             TEXT("S_MissileAlarm"), TEXT("S_MissileLaunch"), TEXT("S_MissileHit"), TEXT("S_BeamHot"), TEXT("S_Warning"), TEXT("S_Refuse"), TEXT("S_Select"),
+             TEXT("S_Scrape"), TEXT("S_Explosion"), TEXT("S_Breakup"), TEXT("S_JumpSpool"), TEXT("S_JumpGo"), TEXT("S_Tunnel"), TEXT("S_JumpArrive"), TEXT("S_StarAim"),
+             TEXT("S_Ambient_1"), TEXT("S_Ambient_2"), TEXT("S_Ambient_3"), TEXT("S_Menu")})
     {
         FindSound(Name);
     }
+    const TPair<const TCHAR*, int32> Families[] = {{TEXT("S_Blaster"), 6}, {TEXT("S_RaiderShot"), 3}, {TEXT("S_ShieldHit"), 3}, {TEXT("S_HullHit"), 3},
+        {TEXT("S_Crash"), 3}, {TEXT("S_Blast"), 3}, {TEXT("S_Step"), 8}};
+    for (const auto& [Family, Count] : Families)
+    {
+        for (int32 i = 1; i <= Count; ++i) { FindSound(*FString::Printf(TEXT("%s_%d"), Family, i)); }
+    }
+
+    // Whatever the sliders say, the loudest moment stays clean.
+    USubmixEffectDynamicsProcessorPreset* Limiter = NewObject<USubmixEffectDynamicsProcessorPreset>(this);
+    FSubmixEffectDynamicsProcessorSettings Keep;
+    Keep.DynamicsProcessorType = ESubmixEffectDynamicsProcessorType::Limiter;
+    Keep.ThresholdDb = -1.5f;
+    Keep.KneeBandwidthDb = 2.0f;
+    Keep.LookAheadMsec = 5.0f;
+    Keep.AttackTimeMsec = 2.0f;
+    Keep.ReleaseTimeMsec = 120.0f;
+    Limiter->SetSettings(Keep);
+    UAudioMixerBlueprintLibrary::AddMasterSubmixEffect(this, Limiter);
+    MasterLimiter = Limiter;
+}
+
+void ASwShipPawn::PlayOneOf(const TCHAR* Family, int32 Count, float Volume, float Pitch)
+{
+    // Never the same recording twice in a row: that is what makes a game sound like a game.
+    int32& Last = LastPlayed.FindOrAdd(Family, 0);
+    const int32 Pick = FMath::RandRange(1, Count);
+    Last = Pick == Last ? Pick % Count + 1 : Pick;
+    Play(*FString::Printf(TEXT("%s_%d"), Family, Last), Volume, Pitch);
 }
 
 void ASwShipPawn::Loop(const TCHAR* Name, float Volume, float Pitch)
 {
+    const USwPilotSettings* Settings = USwPilotSettings::Get();
+    const FString Which(Name);
+    const bool bMusic = Which.StartsWith(TEXT("S_Ambient"));
+    const bool bEngine = Which == TEXT("S_Engine") || Which == TEXT("S_Turbo") || Which == TEXT("S_Cruise") || Which == TEXT("S_Room") || Which == TEXT("S_Air") || Which == TEXT("S_Tunnel");
+    // The first-time slider places, music 5 and engine 7, are the levels everything was mixed at.
+    const float Level = bMusic ? FMath::Min(2.0f, 2.56f * ::Volume(Settings->MusicVolume)) : bEngine ? 1.306f * ::Volume(Settings->EngineVolume) : ::Volume(Settings->EffectsVolume);
+    Volume *= ::Volume(Settings->MasterVolume) * Level;
     TObjectPtr<UAudioComponent>& Slot = Loops.FindOrAdd(Name);
     if (!Slot)
     {
@@ -306,10 +365,11 @@ void ASwShipPawn::Loop(const TCHAR* Name, float Volume, float Pitch)
     }
     if (Volume < 0.005f)
     {
-        if (Slot->IsPlaying()) { Slot->FadeOut(0.15f, 0.0f); }
+        if (Slot->IsPlaying()) { Slot->FadeOut(bMusic ? 4.0f : Which == TEXT("S_Tunnel") ? 0.6f : Which == TEXT("S_Turbo") || Which == TEXT("S_Cruise") ? 0.35f : 0.15f, 0.0f); }
         return;
     }
-    if (!Slot->IsPlaying()) { Slot->FadeIn(0.06f, 1.0f); }
+    // Needed again while it is still fading out: start over, or it would fall silent first.
+    if (!Slot->IsPlaying() || Slot->GetPlayState() == EAudioComponentPlayState::FadingOut) { Slot->FadeIn(bMusic ? 5.0f : 0.06f, 1.0f); }
     Slot->SetVolumeMultiplier(Volume);
     Slot->SetPitchMultiplier(Pitch);
 }
@@ -328,7 +388,7 @@ void ASwShipPawn::Announce(const TCHAR* Name, float Volume, bool bOn, bool bAgai
             Slot->bAutoDestroy = false;
             Slot->RegisterComponent();
         }
-        Slot->SetVolumeMultiplier(Volume);
+        Slot->SetVolumeMultiplier(Volume * ::Volume(USwPilotSettings::Get()->MasterVolume) * ::Volume(USwPilotSettings::Get()->EffectsVolume));
         Slot->Play();
     }
     else if (!bOn && bWas && Slot)
@@ -348,7 +408,7 @@ void ASwShipPawn::UpdateSound(float DeltaTime)
     const float Thrust = bAlive ? static_cast<float>(Player.lastThrust01) : 0.0f;
     const float Where = View == ESwView::OnFoot ? 0.45f : 1.0f;
     const bool bCruising = bAlive && Cruise.phase == CruisePhase::On;
-    Loop(TEXT("S_Engine"), bAlive ? (0.16f + 0.75f * Thrust) * Where * (bCruising ? 0.5f : 1.0f) : 0.0f, 0.72f + 0.55f * Thrust);
+    Loop(TEXT("S_Engine"), bAlive ? (0.22f + 0.69f * Thrust) * Where * (bCruising ? 0.5f : 1.0f) : 0.0f, 0.72f + 0.55f * Thrust);
     Loop(TEXT("S_Room"), bAlive && View != ESwView::Chase ? 0.5f : 0.0f);
     Loop(TEXT("S_Turbo"), Player.bBoosting ? 0.45f * Where : 0.0f);
     Loop(TEXT("S_Cruise"), bCruising ? 0.6f * Where : 0.0f);
@@ -380,6 +440,23 @@ void ASwShipPawn::UpdateSound(float DeltaTime)
         Play(TEXT("S_MissileAlarm"), 0.35f);
         Rumble.Pulse(0.0f, 0.4f, 0.15f);
     }
+
+    const JumpStatus& Jump = Sim->Jump();
+    Announce(TEXT("S_JumpSpool"), 0.7f, bAlive && Jump.bSpooling, bAlive && Jump.bSpooling && Jump.spool01 < JumpSpoolBefore);
+    JumpSpoolBefore = Jump.spool01;
+    Loop(TEXT("S_Tunnel"), IsInPassage() ? 0.7f * FMath::Clamp(Passage, 0.0f, 1.0f) : 0.0f);
+    if (Jump.aimed != AimedBefore)
+    {
+        if (Jump.aimed >= 0 && Sim->Raiders().empty() && !IsInPassage()) { Play(TEXT("S_StarAim"), 0.3f); Rumble.Pulse(0.0f, 0.2f, 0.06f); }
+        AimedBefore = Jump.aimed;
+    }
+    // A quiet bed of sound under it all: wonder near a world or under way, tension in a fight, calm otherwise.
+    CalmFor = Sim->Raiders().empty() ? CalmFor + DeltaTime : 0.0f;
+    const bool bFight = bAlive && CalmFor < 4.0f && !Sim->Raiders().empty();
+    const bool bWonder = !bFight && bAlive && (bCruising || IsInPassage() || Sim->AltitudeMeters() < 0.5 * Sim->Config().planet.radiusMeters);
+    Loop(TEXT("S_Ambient_1"), bWonder ? 0.35f : 0.0f);
+    Loop(TEXT("S_Ambient_2"), !bFight && !bWonder ? 0.30f : 0.0f);
+    Loop(TEXT("S_Ambient_3"), bFight ? 0.35f : 0.0f);
 
     uint32 Warning = 0;
     for (const Raider& Enemy : Sim->Raiders())

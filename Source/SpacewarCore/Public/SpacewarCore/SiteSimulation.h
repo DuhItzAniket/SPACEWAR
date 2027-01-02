@@ -63,6 +63,7 @@ struct PilotCommand
     WeaponKind weapon = WeaponKind::Blaster;
     bool bCruise = false;        // held true while the pilot wants the cruise drive
     bool bSkipRestart = false;   // start again without watching the whole wreck
+    bool bJump = false;          // held true while the pilot wants to jump to the star in front of the nose
     bool bHelmEmpty = false;     // the pilot is walking around: nobody new comes hunting
 };
 
@@ -229,6 +230,7 @@ struct PlanetSpec
     double airTopMeters = 120.0e3;     // glow and shaking begin
     double burnMeters = 75.0e3;        // the hull starts to burn
     double lossMeters = 35.0e3;        // nothing survives below this
+    bool bAir = true;                  // false: nothing glows or burns, only the ground kills
 };
 
 enum class CruisePhase : uint8_t { Off, Spooling, On };
@@ -240,6 +242,26 @@ struct CruiseStatus
     double speedMps = 0.0;
     bool bMustRelease = false;  // it dropped out by itself: the pilot has to let go before using it again
 };
+
+// Jumping to another star. The simulation only handles leaving; the caller then builds the next
+// system and starts a new simulation with CarryOver.
+// Why the jump drive said no, for showing the pilot what is in the way.
+enum class JumpRefusal : uint8_t { None, NoStar, Drifted, Plumb, Planet, Cruise };
+
+struct JumpStatus
+{
+    int32_t aimed = -1;         // which of SiteConfig::jumpWays the nose points at, -1 = none
+    bool bSpooling = false;
+    double spool01 = 0.0;
+    bool bGone = false;         // it has left: nothing here moves, shoots or hurts any more
+    int32_t destination = -1;   // set when bGone
+    bool bMustRelease = false;  // refused or broken off: let go before trying again
+    JumpRefusal refusal = JumpRefusal::None; // the last time it refused
+    uint32_t hiddenMask = 0;    // bit i: the planet stands in front of star i
+};
+
+// Chosen by the player on the pause screen.
+enum class Difficulty : uint8_t { Calm, Normal, Hard };
 
 enum class SiteEventKind : uint8_t
 {
@@ -253,6 +275,7 @@ enum class SiteEventKind : uint8_t
     BeamOverheated,
     DryFire,           // the missile rack is empty
     CruiseStarted, CruiseEnded, CruiseRefused,
+    JumpRefused, JumpStarted,
     BurnedUp           // lost in the planet's air; CraftDestroyed follows
 };
 
@@ -281,6 +304,8 @@ struct SiteConfig
     int32_t clusterRocks = 90;          // a field near the starting point
     PlanetSpec planet{};
     int32_t raidersCarryMissilesFrom = 2; // the first raider only has guns
+    std::vector<Vec3d> jumpWays{};        // unit vectors toward the stars within reach
+    Difficulty difficulty = Difficulty::Normal;
 };
 
 class SPACEWARCORE_API SiteSimulation
@@ -314,9 +339,14 @@ public:
     const BeamState& Beam() const { return beam_; }
     const ArmsState& Arms() const { return arms_; }
     const CruiseStatus& Cruise() const { return cruise_; }
+    const JumpStatus& Jump() const { return jump_; }
+    Difficulty GetDifficulty() const { return config_.difficulty; }
+    void SetDifficulty(Difficulty d) { config_.difficulty = d; } // takes effect at once, also in a running fight
+    // Arriving from another system: keeps the ship's hull, missiles and your wins, with full shields.
+    void CarryOver(const SiteSimulation& from);
     double AltitudeMeters() const;  // above the planet
     double AirHeat01() const;       // 0 in space, 1 where the ship is about to be lost
-    bool PlayerCanFight() const { return player_.state == CraftState::Flying && cruise_.phase != CruisePhase::On; }
+    bool PlayerCanFight() const { return player_.state == CraftState::Flying && cruise_.phase != CruisePhase::On && !jump_.bGone; }
     const SiteConfig& Config() const { return config_; }
     double Seconds() const { return static_cast<double>(steps_) * kStepSeconds; }
     int32_t RaidersDestroyed() const { return raidersDestroyed_; }
@@ -367,12 +397,14 @@ private:
     void StepShots();
     void StepMissiles();
     void StepDefences();
-    void Fire(Craft& shooter, const Vec3d& direction, double speed, double damage, const Vec3d& muzzleBody, WeaponKind kind = WeaponKind::Blaster);
+    void Fire(Craft& shooter, const Vec3d& direction, double speed, double damage, const Vec3d& muzzleBody, WeaponKind kind = WeaponKind::Blaster,
+              double meetMeters = 1400.0);
 
     // SiteCollisions.cpp
     void PlaceRocks();
     void StepRocks();
     void StepWreckage();
+    bool StopAtGround(RigidState& body, double clearance) const; // the planet is solid, for wrecks too
     void StepBreaking(Craft& craft, WreckModel model);  // tumbling and internal blasts, then BreakApart
     void BreakApart(Craft& craft, WreckModel model);    // sets Destroyed, adds wreckage, emits CraftDestroyed
     void ResolveCollisions();
@@ -383,6 +415,9 @@ private:
     void CruiseMotion(const PilotCommand& command);     // replaces StepBody while cruise is on
     void EndCruise(bool bByItself);
     void StepAtmosphere();
+
+    // SiteJump.cpp
+    void StepJump(const PilotCommand& command);         // aims, spools, leaves
 
     SiteConfig config_;
     Craft player_;
@@ -397,6 +432,7 @@ private:
     BeamState beam_;
     ArmsState arms_;
     CruiseStatus cruise_;
+    JumpStatus jump_;
     std::vector<SiteEvent> events_;
     uint64_t steps_ = 0;
     double accumulator_ = 0.0;

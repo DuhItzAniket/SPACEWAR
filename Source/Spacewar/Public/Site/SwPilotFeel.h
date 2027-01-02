@@ -17,6 +17,15 @@ public:
     /** True: pushing the stick up raises the nose. False: like an aircraft stick, pulling back raises it. */
     UPROPERTY(Config) bool bStickUpClimbs = true;
     UPROPERTY(Config) bool bVibration = true;
+    /** 0 to 10 each. Everything you hear is multiplied by Master. */
+    UPROPERTY(Config) int32 MasterVolume = 8;
+    UPROPERTY(Config) int32 EngineVolume = 7;
+    UPROPERTY(Config) int32 EffectsVolume = 8;
+    UPROPERTY(Config) int32 MusicVolume = 5;
+    /** 0 calm, 1 normal, 2 hard. */
+    UPROPERTY(Config) int32 Difficulty = 1;
+    /** The system you were last in and the one before it, so the next session continues there. */
+    UPROPERTY(Config) FString LastSystem;
     /** The controls are shown once by themselves, the first time the game is played. */
     UPROPERTY(Config) bool bSeenControls = false;
 

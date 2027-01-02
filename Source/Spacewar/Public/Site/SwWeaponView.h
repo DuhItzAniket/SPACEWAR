@@ -33,6 +33,9 @@ public:
     /** Clears everything, for a restart. */
     void Reset();
 
+    /** Direction to the star in site axes: gas and trails are lit from there. */
+    void SetSun(const FVector& Way) { ToSun = Way; }
+
 private:
     // Instanced pools. The first ones follow the site, the last two ride on the player's hull.
     enum EPool : int32 { PoolBeam, PoolRail, PoolTrail, PoolSpark, PoolTracer, PoolBolt, PoolFlash, PoolPlume, PoolMissile, PoolHullFlash, PoolHullArc, PoolCount };
@@ -113,6 +116,7 @@ private:
     UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> Pools;
     UPROPERTY() TArray<TObjectPtr<UPointLightComponent>> Lights;
 
+    FVector ToSun = FVector(-0.62, -0.58, 0.53).GetSafeNormal();
     FBatch Batches[PoolCount];
     TArray<FFlash> Flashes;
     TArray<FSpark> Sparks;

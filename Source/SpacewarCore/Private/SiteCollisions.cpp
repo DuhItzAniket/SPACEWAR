@@ -549,6 +549,19 @@ void SiteSimulation::DamageRock(size_t index, double damage, const Vec3d& at)
     }
 }
 
+bool SiteSimulation::StopAtGround(RigidState& body, double clearance) const
+{
+    const Vec3d out = body.positionMeters - config_.planet.centreMeters;
+    const double floor = config_.planet.radiusMeters + clearance;
+    if (out.LengthSquared() >= floor * floor)
+    {
+        return false;
+    }
+    body.positionMeters = config_.planet.centreMeters + out.Normalized() * floor;
+    body.velocityMps = {};
+    return true;
+}
+
 void SiteSimulation::StepWreckage()
 {
     const double dt = kStepSeconds;
@@ -559,6 +572,7 @@ void SiteSimulation::StepWreckage()
         piece.body.velocityMps = ClampLength(
             piece.body.velocityMps + config_.plumb.AccelerationAt(piece.body.positionMeters) * dt, kTopSpeed);
         piece.body.positionMeters += piece.body.velocityMps * dt;
+        if (StopAtGround(piece.body, 0.0)) { piece.body.bodyRatesRadPs = {}; }
         IntegrateOrientation(piece.body, dt);
         piece.ageSeconds += dt;
         piece.secondsLeft -= dt;
@@ -574,6 +588,11 @@ void SiteSimulation::StepBreaking(Craft& craft, WreckModel model)
     RigidState& body = craft.body;
     body.velocityMps += config_.plumb.AccelerationAt(body.positionMeters) * dt;
     body.positionMeters += body.velocityMps * dt;
+    if (StopAtGround(body, kViewClearanceMeters))
+    {
+        BreakApart(craft, model);
+        return;
+    }
 
     // Nobody is flying any more: whatever turn it has keeps growing.
     const double rate = body.bodyRatesRadPs.Length();

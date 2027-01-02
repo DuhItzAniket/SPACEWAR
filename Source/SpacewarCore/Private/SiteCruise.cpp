@@ -23,7 +23,7 @@ constexpr double kExitSpeedMps = 300.0;
 
 constexpr double kSecondsToContact = 3.0;
 constexpr double kSecondsToContactLow = 9.0;  // over the air, so there is time to pull up
-constexpr double kSlowFromMeters = 350.0e3;   // altitude where the extra caution begins
+constexpr double kSlowFromMeters = 350.0e3;   // altitude where the extra caution begins, higher over deep air
 constexpr double kMinSpeedMps = 400.0;
 constexpr double kMaxSpeedMps = 3.0e6;
 constexpr double kCarefulShare = 0.25;        // what braking leaves of the speed
@@ -76,7 +76,8 @@ bool ArrivingAtPlumb(const RigidState& body, const PlumbField& plumb)
 double PlanetSpeed(double altitude, double airTop)
 {
     const double height = std::max(altitude, 0.0);
-    const double caution = Smooth01((kSlowFromMeters - height) / std::max(kSlowFromMeters - airTop, 1.0));
+    const double from = std::max(kSlowFromMeters, airTop * 2.9);
+    const double caution = Smooth01((from - height) / std::max(from - airTop, 1.0));
     return height * (1.0 / kSecondsToContact + (1.0 / kSecondsToContactLow - 1.0 / kSecondsToContact) * caution);
 }
 
@@ -137,6 +138,10 @@ double SiteSimulation::AltitudeMeters() const
 double SiteSimulation::AirHeat01() const
 {
     const PlanetSpec& p = config_.planet;
+    if (!p.bAir)
+    {
+        return 0.0;
+    }
     return std::clamp((p.airTopMeters - AltitudeMeters()) / (p.airTopMeters - p.lossMeters), 0.0, 1.0);
 }
 
@@ -300,13 +305,16 @@ void SiteSimulation::StepAtmosphere()
 {
     const PlanetSpec& planet = config_.planet;
     const double altitude = AltitudeMeters();
-    if (altitude >= planet.burnMeters)
+    if (altitude >= (planet.bAir ? planet.burnMeters : planet.lossMeters))
     {
         return; // higher up the air only glows and shakes, see AirHeat01
     }
     if (altitude < planet.lossMeters)
     {
-        Emit(SiteEventKind::BurnedUp, kPlayerId, player_.body.positionMeters, player_.body.velocityMps);
+        if (planet.bAir)
+        {
+            Emit(SiteEventKind::BurnedUp, kPlayerId, player_.body.positionMeters, player_.body.velocityMps);
+        }
         if (cruise_.phase != CruisePhase::Off)
         {
             EndCruise(true);

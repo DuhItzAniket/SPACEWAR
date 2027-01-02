@@ -52,6 +52,7 @@ void SiteSimulation::RestartPlayer()
     raidersPrevious_.clear();
     wreckage_.clear();
     cruise_ = CruiseStatus{};
+    jump_ = JumpStatus{};
     ResetWeapons();
     PlaceRocks();
     restartTimer_ = 0.0;
@@ -64,6 +65,10 @@ void SiteSimulation::StepOnce(const PilotCommand& command)
 {
     ++steps_;
     playerPrevious_ = player_.body;
+    if (jump_.bGone)
+    {
+        return; // between the stars; the caller starts the next system
+    }
     StepPlayer(command);
 
     raidersPrevious_.resize(raiders_.size());
@@ -114,10 +119,15 @@ void SiteSimulation::StepOnce(const PilotCommand& command)
 
 void SiteSimulation::StepPlayer(const PilotCommand& command)
 {
+    if (player_.state != CraftState::Flying)
+    {
+        jump_ = JumpStatus{}; // a wreck winds nothing up
+    }
     switch (player_.state)
     {
     case CraftState::Flying:
-        StepCruise(command);
+        StepCruise(command); // first, so a jump asked for in the same press finds the cruise drive off
+        StepJump(command);
         if (cruise_.phase == CruisePhase::On)
         {
             CruiseMotion(command);
@@ -159,6 +169,7 @@ void SiteSimulation::StepPlayer(const PilotCommand& command)
             {
                 player_.body.velocityMps = {};
             }
+            StopAtGround(player_.body, kViewClearanceMeters);
         }
         break;
     }
@@ -217,7 +228,7 @@ void SiteSimulation::StepArrivals(bool bHelmEmpty)
         return;
     }
     // One raider at first; a second joins once the player has shown they can win.
-    const int32_t wanted = std::min(config_.maxRaiders, raidersDestroyed_ > 0 ? 2 : 1);
+    const int32_t wanted = std::min(config_.maxRaiders, raidersDestroyed_ > 0 && config_.difficulty != Difficulty::Calm ? 2 : 1);
     if (static_cast<int32_t>(raiders_.size()) >= wanted)
     {
         return;

@@ -3,6 +3,7 @@
 Source files come from a neutral work folder (SPACEWAR_ART_WORK, default C:/SpaceWarArt), because
 Unreal stores the source path inside each asset. Run parts with SPACEWAR_PARTS, for example materials,sounds,map.
 """
+import json
 import os
 import sys
 import unreal as u
@@ -35,9 +36,9 @@ def bring_in(path, dest, name='', options=None):
     return [u.load_asset(x) for x in t.imported_object_paths]
 
 
-def texture(path, name, srgb, compression):
+def texture(path, name, srgb, compression, fresh=False):
     full = f'{D}/Textures/{name}'
-    if not E.does_asset_exist(full):
+    if fresh or not E.does_asset_exist(full):
         bring_in(path, D + '/Textures', name)
     t = u.load_asset(full)
     t.set_editor_property('srgb', srgb)
@@ -282,7 +283,7 @@ float3 tint=lerp(float3(1,.10,.015),lerp(float3(1,.34,.07),float3(1,.74,.46),fro
     M.connect_material_property(c, '', P.MP_EMISSIVE_COLOR)
     finish(m)
     m = material('M_Sun', unlit=True)
-    c = code(m, 'float e=abs(dot(normalize(N),normalize(V))); return float3(1,.90,.76)*(.45+.55*pow(e,.5))*900;', [('N', add(m, nor, -900, 0), ''), ('V', add(m, cam, -900, 120), '')])
+    c = code(m, 'float e=abs(dot(normalize(N),normalize(V))); return lerp(Tint*Tint,lerp(Tint,1,.35),pow(e,.5))*(.45+.55*pow(e,.5))*Glare;', [('N', add(m, nor, -900, 0), ''), ('V', add(m, cam, -900, 120), ''), ('Tint', vector(m, 'Tint', (1, .955, .89, 1), 240), 'RGB'), ('Glare', scalar(m, 'Glare', 900, 400), '')])
     M.connect_material_property(c, '', P.MP_EMISSIVE_COLOR)
     finish(m)
 
@@ -370,10 +371,12 @@ def dress_all():
 
 
 def build_sounds():
+    with open(f'{W}/sounds/table.json', encoding='utf-8') as f:
+        table = json.load(f)
     for file in sorted(os.listdir(f'{W}/sounds')):
         if file.endswith('.wav'):
             a = bring_in(f'{W}/sounds/{file}', D + '/Sounds', file[:-4])[0]
-            a.set_editor_property('looping', file[:-4] in ('S_Engine', 'S_Room', 'S_Turbo', 'S_Cruise', 'S_Beam', 'S_Defence', 'S_Air', 'S_Vent', 'S_Groan'))
+            a.set_editor_property('looping', bool(table[file[:-4]]['loop']))
             E.save_loaded_asset(a)
     u.log('KESTREL sounds done')
 
@@ -398,9 +401,10 @@ if 'materials' in PARTS:
     build_materials()
 if 'effects' in PARTS or 'materials' in PARTS:
     import kestrel_arms
+    import kestrel_jump
     import kestrel_planet
     import kestrel_wreck
-    for part in (kestrel_planet, kestrel_arms, kestrel_wreck):
+    for part in (kestrel_planet, kestrel_arms, kestrel_wreck, kestrel_jump):
         part.build(globals())
 if 'fx' in PARTS:
     import_meshes('SM_Fx', D + '/Meshes')

@@ -12,6 +12,9 @@
 namespace SpacewarCore::Site
 {
 
+// How near the ground the frame of a lost ship may come: the camera that watches it stands this far off.
+constexpr double kViewClearanceMeters = 300.0;
+
 inline Vec3d ClampLength(const Vec3d& v, double maxLength)
 {
     const double length = v.Length();

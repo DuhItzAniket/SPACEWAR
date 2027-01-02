@@ -17,4 +17,4 @@ bool lit = S.z * Eye.z > 0; float through = exp(-tau / max(abs(S.z), .05)); floa
 float glow = lit ? .78 * (1 - exp(-tau * (1 / slant + 1 / max(abs(S.z), .05)))) / max(cover, .05) * .5 + .25 : through * .6 + .06;
 // Where the line of sight skims the planet's air first, the ring sinks into the haze.
 { float al = Alt * (2 + Alt), skim = (al - b * b) * .5, c = sqrt(1.5707963 / Air), up = c / ((c - 1) * abs(b) / (1 + Alt) + 1), here = exp(-Alt / Air); float mass = b < 0 ? 2 * c * exp(-max(skim, 0) / Air) - up * here : up * here; cover *= exp(-max(mass, 0) * Air * AirDensity * dot(AirColor, float3(.35, .4, .25))); }
-Alpha = cover; return Tint * (.34 + .55 * k.y) * (glow + fwd * 1.1 * through) * shade * SunPower / 3.14159 * cover;
+Alpha = cover; return Tint * (.34 + .55 * k.y) * (glow + fwd * 1.1 * through) * shade * SunPower * SunTint / 3.14159 * cover;

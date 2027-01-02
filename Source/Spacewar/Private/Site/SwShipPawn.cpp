@@ -22,6 +22,7 @@
 #include "Misc/App.h"
 #include "Site/SwCockpitScreens.h"
 #include "Site/SwCrewCharacter.h"
+#include "Site/SwJumpView.h"
 #include "Site/SwPlanetView.h"
 #include "Site/SwSkyPainter.h"
 #include "Site/SwWeaponView.h"
@@ -38,7 +39,6 @@ constexpr int32 DustCount = 420;
 constexpr double DustBox = 700.0;
 constexpr int32 DriftPoints = 70;
 constexpr int32 RocksPerShape = 200;
-constexpr uint64 PlanetSalt = 0x51ull;       // an ocean world with rings
 
 FVector ToUnreal(const Vec3d& V) { return FVector(V.x, V.y, V.z) * Cm; }
 FVector Direction(const Vec3d& V) { return FVector(V.x, V.y, V.z); }
@@ -94,6 +94,8 @@ ASwShipPawn::ASwShipPawn()
     Sun->SetupAttachment(SkyRoot);
     PlanetShine = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("PlanetShine"));
     PlanetShine->SetupAttachment(SkyRoot);
+    Fill = CreateDefaultSubobject<UDirectionalLightComponent>(TEXT("Fill"));
+    Fill->SetupAttachment(Root);
     SkyLight = CreateDefaultSubobject<USkyLightComponent>(TEXT("SkyLight"));
     SkyLight->SetupAttachment(Root);
     Look = CreateDefaultSubobject<UPostProcessComponent>(TEXT("Look"));
@@ -103,6 +105,7 @@ ASwShipPawn::ASwShipPawn()
     PlanetView = CreateDefaultSubobject<USwPlanetView>(TEXT("PlanetView"));
     WreckView = CreateDefaultSubobject<USwWreckView>(TEXT("WreckView"));
     WeaponView = CreateDefaultSubobject<USwWeaponView>(TEXT("WeaponView"));
+    JumpView = CreateDefaultSubobject<USwJumpView>(TEXT("JumpView"));
 }
 
 ASwShipPawn::~ASwShipPawn() = default;
@@ -142,10 +145,17 @@ UInstancedStaticMeshComponent* ASwShipPawn::AddInstances(const TCHAR* Path, USce
 void ASwShipPawn::BeginPlay()
 {
     Super::BeginPlay();
-    SiteConfig Config;
-    Config.playerStartOrientation = Quatd{0.9270, 0.0614, 0.1743, -0.3265}.Normalized(); // toward the planet: a fine first view, and safe to fly along
-    Sim = MakeUnique<SiteSimulation>(Config);
-    SunTurn = FRotationMatrix::MakeFromX(FVector(0.62, 0.58, -0.53).GetSafeNormal()).ToQuat();
+    // Home, or wherever the last session ended.
+    uint64 Seed = HomeSystemSeed();
+    uint64 From = 0;
+    FString SeedText;
+    FString FromText;
+    if (!FApp::IsUnattended() && USwPilotSettings::Get()->LastSystem.Split(TEXT(" "), &SeedText, &FromText))
+    {
+        Seed = FCString::Strtoui64(*SeedText, nullptr, 16);
+        From = FCString::Strtoui64(*FromText, nullptr, 16);
+    }
+    EnterSystem(Seed != 0 ? Seed : HomeSystemSeed(), From);
     BuildLook();
     BuildShip();
     BuildSurroundings();
@@ -168,6 +178,13 @@ void ASwShipPawn::BuildLook()
     Sun->SetLightSourceAngle(0.6f);
     Sun->SetCastShadows(true);
     Sun->SetRelativeRotation(SunTurn);
+    Sun->SetForwardShadingPriority(1);
+    Fill->SetMobility(EComponentMobility::Movable);
+    Fill->SetIntensity(0.0f);
+    Fill->SetLightColor(FLinearColor(0.62f, 0.76f, 1.0f));
+    Fill->SetCastShadows(false);
+    Fill->SetSpecularScale(0.3f);
+    Fill->SetRelativeRotation(FRotator(-38.0, 24.0, 0.0));
     PlanetShine->SetMobility(EComponentMobility::Movable);
     PlanetShine->SetIntensity(1.5f);
     PlanetShine->SetLightColor(FLinearColor(0.42f, 0.62f, 1.0f));
@@ -268,20 +285,23 @@ void ASwShipPawn::BuildShip()
 
 void ASwShipPawn::BuildSurroundings()
 {
-    // Sky: painted from the home system's seed.
+    // Sky: painted from the system's seed.
     UStaticMeshComponent* Dome = AddMesh(TEXT("/Game/Kestrel/Meshes/SM_Glow.SM_Glow"), SkyRoot, FVector::ZeroVector, FRotator::ZeroRotator, FVector(6.0e7)); // behind the real planet
     Dome->SetCastShadow(false);
-    UMaterialInstanceDynamic* SkyLook = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Kestrel/Materials/M_SkySeeded.M_SkySeeded")), this);
+    SkyLook = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Kestrel/Materials/M_SkySeeded.M_SkySeeded")), this);
     Dome->SetMaterial(0, SkyLook);
-    SkyPainter->Begin(kDebugUniverseSeed, SkyLook);
+    SkyPainter->Begin(System.seed, SkyLook);
 
     SunDisc = AddMesh(TEXT("/Game/Kestrel/Meshes/SM_Glow.SM_Glow"), SkyRoot, -SunTurn.GetForwardVector() * 4.0e9, FRotator::ZeroRotator, FVector(260000.0));
-    SunDisc->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Kestrel/Materials/M_Sun.M_Sun")));
+    SunLook = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Kestrel/Materials/M_Sun.M_Sun")), this);
+    SunDisc->SetMaterial(0, SunLook);
     SunDisc->SetCastShadow(false);
 
-    PlanetView->Build(SkyRoot, SkyPainter, kDebugUniverseSeed ^ PlanetSalt, Sim->Config().planet, -SunTurn.GetForwardVector());
+    PlanetView->Build(SkyRoot, SkyPainter, System.worldSeed, Sim->Config().planet, -SunTurn.GetForwardVector());
     WreckView->Build(SiteRoot);
     WeaponView->Build(SiteRoot, ShipRoot);
+    JumpView->Build(ShipRoot, SkyRoot);
+    if (System.seed != HomeSystemSeed()) { PlanetView->SetWorld(SkyPainter, System); }
 
     const FVector PlumbAt = ToUnreal(Sim->Config().plumb.positionMeters);
     const TCHAR* Sphere = TEXT("/Game/Kestrel/Meshes/SM_Glow.SM_Glow");
@@ -291,7 +311,9 @@ void ASwShipPawn::BuildSurroundings()
         UStaticMeshComponent* Mesh = AddMesh(Sphere, SiteRoot, PlumbAt, FRotator::ZeroRotator, FVector(Shell.Radius));
         Mesh->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, Shell.Material));
         Mesh->SetCastShadow(false);
+        PlumbShells.Add(Mesh);
     }
+    DressSystem();
 
     auto Pool = [this](USceneComponent* Parent, const TCHAR* Mesh, const TCHAR* Material, int32 Count) {
         UInstancedStaticMeshComponent* Component = AddInstances(Mesh, Parent, Material);
@@ -414,7 +436,10 @@ void ASwShipPawn::Tick(float DeltaTime)
     }
     Command.weapon = Weapon;
     Command.bCruise = bCruiseWanted;
-    const double Alpha = Sim->Advance(DeltaTime, Command);
+    Command.bJump = bJumpWanted;
+    StepPassage(DeltaTime);
+    // Between the stars time stands still outside; inside the ship life goes on.
+    const double Alpha = Passage < 0.0f ? Sim->Advance(DeltaTime, Command) : 1.0;
     HandleEvents();
     PlaceWorld(Alpha, DeltaTime);
     UpdateEffects(DeltaTime);
@@ -422,6 +447,7 @@ void ASwShipPawn::Tick(float DeltaTime)
     const FVector EyeSite = ShipInSite.TransformPosition(EyeLocation());
     WreckView->Update(*Sim, Alpha, DeltaTime, ShipInSite, EyeSite);
     WeaponView->Update(*Sim, Alpha, DeltaTime, ShipInSite, EyeSite);
+    UpdateJumpView(DeltaTime);
     UpdateFeel(DeltaTime);
     UpdateScreens(DeltaTime);
     UpdateSound(DeltaTime);
@@ -437,11 +463,19 @@ void ASwShipPawn::PlaceWorld(double Alpha, float DeltaTime)
 
     const FVector Metres = ShipInSite.GetLocation() / Cm;
     PlanetView->Place({Metres.X, Metres.Y, Metres.Z});
-    Sun->SetIntensity(26.0f * PlanetView->SunVisible());
-    PlanetShine->SetIntensity(FMath::Max(6.0f * PlanetView->ShineStrength(), 1.8f * (1.0f - PlanetView->SunVisible()))); // never quite black: starlight
+    const float Open = 1.0f - JumpView->Covers(); // none of this light reaches the ship inside the passage
+    Sun->SetIntensity(26.0f * static_cast<float>(System.star.brightness) * PlanetView->SunVisible() * Open);
+    PlanetShine->SetIntensity(FMath::Max(6.0f * PlanetView->ShineStrength(), 1.8f * (1.0f - PlanetView->SunVisible())) * Open); // never quite black: starlight
     PlanetShine->SetRelativeRotation(PlanetView->ShineDirection().Rotation());
+    PlanetShine->SetLightColor(PlanetView->ShineColor());
+    // Some suns stand below or ahead, and the chase camera looks at the dark side of the ship: a faint cool
+    // light from over the shoulder keeps its shape readable, as a film crew would.
+    const FVector ToSun = FromShip.GetRotation().RotateVector(-SunTurn.GetForwardVector());
+    const float Seen = static_cast<float>(FVector::DotProduct(ToSun, FVector(-0.55, 0.0, 0.835)));
+    const float Dark = FMath::SmoothStep(-0.35f, 0.25f, -Seen + 0.1f);
+    Fill->SetIntensity(View == ESwView::Chase ? 2.4f * Dark * Open : 0.0f);
     // In a planet's shadow the eye opens up: starlight alone still shows the shape of the ship.
-    SkyLight->SetIntensity(FMath::Lerp(7.0f, 1.4f, FMath::Clamp(PlanetView->SunVisible() + PlanetView->ShineStrength(), 0.0f, 1.0f)));
+    SkyLight->SetIntensity(FMath::Lerp(7.0f, 1.4f, FMath::Clamp(PlanetView->SunVisible() + PlanetView->ShineStrength() + JumpView->Covers(), 0.0f, 1.0f)));
 
     PlaceRaiders(Alpha);
     PlaceRocks(Alpha);
@@ -475,7 +509,7 @@ void ASwShipPawn::PlaceRaiders(double Alpha)
             RaiderFlames[i * 2 + f]->SetRelativeScale3D(FVector(0.75 * Thrust, 1.05, 1.05));
         }
         const bool bWarn = bAlive && (Enemy.phase == RaiderPhase::Telegraph || Enemy.phase == RaiderPhase::Firing);
-        const double Size = bWarn ? (Enemy.phase == RaiderPhase::Telegraph ? 1.5 + 7.0 * Enemy.phaseSeconds : 4.5) : 0.01;
+        const double Size = bWarn ? (Enemy.phase == RaiderPhase::Telegraph ? 1.5 + 7.0 * FMath::Min(Enemy.phaseSeconds, 0.7) : 4.5) : 0.01;
         RaiderGlows[i]->SetRelativeScale3D(FVector(Size));
     }
 }
@@ -578,9 +612,9 @@ void ASwShipPawn::HandleEvents()
             {
                 Jolt(0.035f);
                 Rumble.Pulse(0.14f, 0.55f, 0.18f); // long enough that rapid fire feels like one steady purr
-                Play(*FString::Printf(TEXT("S_Blaster_%d"), FMath::RandRange(1, 3)), 0.42f, Vary());
+                PlayOneOf(TEXT("S_Blaster"), 6, 0.42f, Vary());
             }
-            else { Play(TEXT("S_RaiderShot"), 0.22f, Vary()); }
+            else { PlayOneOf(TEXT("S_RaiderShot"), 3, 0.26f, Vary()); }
             break;
         case SiteEventKind::RailFired:
             Jolt(0.5f);
@@ -616,7 +650,7 @@ void ASwShipPawn::HandleEvents()
                 Jolt(bShield ? 0.28f : 0.45f);
                 Flash = 1.0f;
                 Rumble.Pulse(bShield ? 0.35f : 0.9f, bShield ? 0.7f : 0.5f, bShield ? 0.16f : 0.28f);
-                Play(bShield ? TEXT("S_ShieldHit") : TEXT("S_HullHit"), bShield ? 0.8f : 1.0f, Vary());
+                PlayOneOf(bShield ? TEXT("S_ShieldHit") : TEXT("S_HullHit"), 3, bShield ? 0.8f : 1.0f, Vary());
             }
             break;
         case SiteEventKind::DryFire:
@@ -630,7 +664,7 @@ void ASwShipPawn::HandleEvents()
                 const float Hard = FMath::Clamp(static_cast<float>(Event.size) / 70.0f, 0.12f, 1.0f);
                 Jolt(Hard);
                 Rumble.Pulse(FMath::Min(1.0f, 0.3f + Hard), 0.5f * Hard, 0.25f + 0.45f * Hard);
-                if (Event.size > 12.0) { Play(*FString::Printf(TEXT("S_Crash_%d"), FMath::RandRange(1, 3)), 0.35f + 0.5f * Hard, Vary()); }
+                if (Event.size > 12.0) { PlayOneOf(TEXT("S_Crash"), 3, 0.35f + 0.5f * Hard, Vary()); }
                 else if (GetWorld()->GetTimeSeconds() - ScrapeSeconds > 0.8f)
                 {
                     ScrapeSeconds = GetWorld()->GetTimeSeconds();
@@ -639,11 +673,12 @@ void ASwShipPawn::HandleEvents()
             }
             break;
         case SiteEventKind::CraftBreaking:
+            if (bMine) { bCruiseWanted = bJumpWanted = false; }
             if (bMine) { Play(TEXT("S_Breakup"), 0.95f); } // its main blast comes two seconds in, when the ship parts
             break;
         case SiteEventKind::InternalBlast:
             if (bMine) { Jolt(0.5f); Rumble.Pulse(0.8f, 0.6f, 0.2f); }
-            Play(*FString::Printf(TEXT("S_Blast_%d"), FMath::RandRange(1, 3)), bMine ? 0.7f : 0.15f * Near, Vary());
+            PlayOneOf(TEXT("S_Blast"), 3, bMine ? 0.7f : 0.15f * Near, Vary());
             break;
         case SiteEventKind::CraftDestroyed:
             Play(TEXT("S_Explosion"), bMine ? 0.45f : 0.25f + 0.5f * Near, Vary());
@@ -651,6 +686,7 @@ void ASwShipPawn::HandleEvents()
             Rumble.Pulse(bMine ? 1.0f : 0.7f * Near, bMine ? 1.0f : 0.3f * Near, bMine ? 1.2f : 0.5f);
             if (bMine)
             {
+                bCruiseWanted = bJumpWanted = false;
                 if (Crew) { TakeHelm(); }
                 SetView(ESwView::Chase);
             }
@@ -671,11 +707,23 @@ void ASwShipPawn::HandleEvents()
             RefusedShown = 2.0f;
             bCruiseWanted = false;
             break;
+        case SiteEventKind::JumpStarted:
+            Play(TEXT("S_JumpGo"), 0.9f);
+            Rumble.Pulse(1.0f, 1.0f, 1.3f);
+            Jolt(1.0f);
+            bJumpWanted = false;
+            break;
+        case SiteEventKind::JumpRefused:
+            Play(TEXT("S_Refuse"), 0.55f);
+            Rumble.Pulse(0.0f, 0.5f, 0.2f);
+            JumpRefusedShown = 2.5f;
+            bJumpWanted = false;
+            break;
         case SiteEventKind::PlayerRestarted:
             Stick = FVector2D::ZeroVector;
             Trauma = 0.0f;
             WreckWatch = 0.0f;
-            bCruiseWanted = false;
+            bCruiseWanted = bJumpWanted = false;
             bRestartFade = false;
             bAssistOn = true;
             WreckView->Reset();
@@ -764,6 +812,12 @@ void ASwShipPawn::UpdateScreens(float DeltaTime)
     Data.Cruise = static_cast<int32>(Sim->Cruise().phase);
     Data.Spool01 = Sim->Cruise().spool01;
     Data.Heat01 = Sim->AirHeat01();
+    Data.SystemName = UTF8_TO_TCHAR(System.name.c_str());
+    Data.AimedName = AimedStarName();
+    Data.PlumbTideM = static_cast<float>(Sim->Config().plumb.tideDamageRadiusMeters);
+    Data.PlumbLossM = static_cast<float>(Sim->Config().plumb.lossRadiusMeters);
+    Data.JumpSpool01 = Sim->Jump().bSpooling ? Sim->Jump().spool01 : 0.0f;
+    Data.bPassage = IsInPassage();
     Data.ShipOnMap = FVector2D(Offset.x, Offset.y);
     const Vec3d Nose = Player.body.orientation.Forward();
     Data.ShipHeading = FVector2D(Nose.x, Nose.y).GetSafeNormal();
@@ -887,7 +941,7 @@ TArray<ASwShipPawn::FOther> ASwShipPawn::OtherRaiders() const
     return All;
 }
 
-void ASwShipPawn::PlayStep() { Play(*FString::Printf(TEXT("S_Step_%d"), FMath::RandRange(1, 4)), 0.5f, FMath::FRandRange(0.92f, 1.08f)); }
+void ASwShipPawn::PlayStep() { PlayOneOf(TEXT("S_Step"), 8, 0.5f, FMath::FRandRange(0.92f, 1.08f)); }
 
 bool ASwShipPawn::TargetPoint(FVector& OutWorld, float& OutHull01, float& OutShield01, bool& bOutThreat) const
 {
@@ -917,7 +971,9 @@ FString ASwShipPawn::DescribeState() const
         + FString::Printf(TEXT(" pitch=%.1f weapon=%d heat=%.2f charge=%.2f missiles=%d lock=%.2f flying=%d wreck=%d rocks=%d cruise=%d alt=%.0fkm air=%.2f turrets=%d rumble=%.2f/%.2f"),
             ShipInSite.Rotator().Pitch, static_cast<int32>(Weapon), Sim->Arms().beamHeat01, Sim->Arms().railCharge01, Sim->Arms().missiles, Sim->Arms().lock01,
             static_cast<int32>(Sim->Missiles().size()), static_cast<int32>(Sim->Wreckage().size()), static_cast<int32>(Sim->Rocks().size()), static_cast<int32>(Sim->Cruise().phase),
-            Sim->AltitudeMeters() / 1000.0, Sim->AirHeat01(), static_cast<int32>(Sim->Turrets().size()), Rumble.Current().X, Rumble.Current().Y);
+            Sim->AltitudeMeters() / 1000.0, Sim->AirHeat01(), static_cast<int32>(Sim->Turrets().size()), Rumble.Current().X, Rumble.Current().Y)
+        + FString::Printf(TEXT(" sun=%.2f/%.1f%s shine=%.2f sky=%.1f covers=%.2f"), PlanetView->SunVisible(), Sun->Intensity, Sun->ShouldRender() ? TEXT("") : TEXT("(hidden)"),
+            PlanetView->ShineStrength(), SkyLight->Intensity, JumpView->Covers());
 }
 
 void ASwShipPawn::PressPad(FKey Key, float Amount)
@@ -990,3 +1046,9 @@ void ASwShipPawn::StageRockForTest(FVector ShipMetres, float RadiusMetres)
     const RigidState& Body = Sim->Player().body;
     Sim->AddRock(Body.positionMeters + Body.orientation.Rotate({ShipMetres.X, ShipMetres.Y, ShipMetres.Z}), RadiusMetres, 7);
 }
+
+bool ASwShipPawn::IsPaintingWorld() const { return SkyPainter->IsPainting(); }
+
+FVector ASwShipPawn::PlanetCentreMetres() const { return Direction(System.site.planet.centreMeters); }
+
+float ASwShipPawn::PlanetRadiusMetres() const { return static_cast<float>(System.site.planet.radiusMeters); }

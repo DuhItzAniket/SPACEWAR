@@ -4,7 +4,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "Site/SwPilotFeel.h"
-#include "SpacewarCore/SiteSimulation.h"
+#include "SpacewarCore/StarSystem.h"
 #include "SwShipPawn.generated.h"
 
 class ASwCrewCharacter;
@@ -21,6 +21,7 @@ class UStaticMesh;
 class UStaticMeshComponent;
 class USoundBase;
 class USwCockpitScreens;
+class USwJumpView;
 class USwPlanetView;
 class USwSkyPainter;
 class USwWeaponView;
@@ -65,16 +66,28 @@ public:
     float RefusedSeconds() const { return RefusedShown; }
     float DrySeconds() const { return DryShown; }
     void PlayStep();
+    /** Takes over what was changed on the pause screen. */
+    void ApplySettings();
+    void PlayMenuSound() { Play(TEXT("S_Menu"), 0.4f); }
+    const SpacewarCore::StarSystem& StarSystemHere() const { return System; }
+    FString AimedStarName() const;
+    /** Far away in the direction of a star you can jump to. */
+    FVector StarPoint(int32 Index) const;
+    UFUNCTION(BlueprintPure, Category = "Space War") bool IsInPassage() const { return Passage >= 0.0f; }
+    /** One for hints that should fade: counts down after the jump drive refused. */
+    float JumpRefusedSeconds() const { return JumpRefusedShown; }
     SpacewarCore::WeaponKind SelectedWeapon() const { return Weapon; }
     float WeaponMarkSeconds() const { return WeaponShown; }
     float LeaveSeat01() const { return LeaveHeld / 0.45f; }
     /** The Plumb, for finding the way back from far away. */
     FVector SitePoint() const { return ShipInSite.InverseTransformPosition(FVector::ZeroVector); }
+    FVector PlanetPoint() const { const SpacewarCore::Vec3d& C = Sim->Config().planet.centreMeters; return ShipInSite.InverseTransformPosition(FVector(C.x, C.y, C.z) * 100.0); }
 
     UFUNCTION(BlueprintCallable, Category = "Space War") void SetView(ESwView NewView);
     UFUNCTION(BlueprintCallable, Category = "Space War") void LeaveHelm();
     UFUNCTION(BlueprintCallable, Category = "Space War") void SelectWeapon(int32 Index);
     UFUNCTION(BlueprintCallable, Category = "Space War") void SetCruise(bool bOn) { bCruiseWanted = bOn; }
+    UFUNCTION(BlueprintCallable, Category = "Space War") void SetJump(bool bOn) { bJumpWanted = bOn; }
 
     // Automated play tests drive the same command the player's keys produce.
     UFUNCTION(BlueprintCallable, Category = "Space War|Test")
@@ -96,6 +109,13 @@ public:
     /** Puts one raider this far in front of the nose, moving along with the ship, or an enemy missile when bMissile. */
     UFUNCTION(BlueprintCallable, Category = "Space War|Test") void StageForTest(float AheadMetres, bool bMissile);
     /** Puts an asteroid at a point given in ship axes, in metres. */
+    UFUNCTION(BlueprintCallable, Category = "Space War|Test") void GoToSystemForTest(FString SeedHex);
+    UFUNCTION(BlueprintPure, Category = "Space War|Test") FString NeighbourSeed(int32 Index) const;
+    UFUNCTION(BlueprintCallable, Category = "Space War|Test") void FaceStarForTest(int32 Index);
+    UFUNCTION(BlueprintPure, Category = "Space War|Test") bool IsPaintingWorld() const;
+    UFUNCTION(BlueprintPure, Category = "Space War|Test") FVector PlanetCentreMetres() const;
+    UFUNCTION(BlueprintPure, Category = "Space War|Test") FVector TowardSun() const { return -SunTurn.GetForwardVector(); }
+    UFUNCTION(BlueprintPure, Category = "Space War|Test") float PlanetRadiusMetres() const;
     UFUNCTION(BlueprintCallable, Category = "Space War|Test") void StageRockForTest(FVector ShipMetres, float RadiusMetres);
 
 private:
@@ -118,9 +138,15 @@ private:
     void UpdateSound(float DeltaTime);
     void UpdateFeel(float DeltaTime);
     float Tide01() const;
+    // SwShipPawnTravel.cpp
+    void EnterSystem(uint64 Seed, uint64 From);
+    void DressSystem();
+    void StepPassage(float DeltaTime);
+    void UpdateJumpView(float DeltaTime);
     void LoadSounds();
     void UpdateHeat();
     void Play(const TCHAR* Name, float Volume, float Pitch = 1.0f);
+    void PlayOneOf(const TCHAR* Family, int32 Count, float Volume, float Pitch = 1.0f);
     void Loop(const TCHAR* Name, float Volume, float Pitch = 1.0f);
     void Announce(const TCHAR* Name, float Volume, bool bOn, bool bAgain);
     USoundBase* FindSound(const FString& Name);
@@ -138,6 +164,7 @@ private:
     UPROPERTY() TObjectPtr<UCameraComponent> CockpitCamera;
     UPROPERTY() TObjectPtr<UDirectionalLightComponent> Sun;
     UPROPERTY() TObjectPtr<UDirectionalLightComponent> PlanetShine;
+    UPROPERTY() TObjectPtr<UDirectionalLightComponent> Fill;
     UPROPERTY() TObjectPtr<USkyLightComponent> SkyLight;
     UPROPERTY() TObjectPtr<UPostProcessComponent> Look;
     UPROPERTY() TObjectPtr<USwSkyPainter> SkyPainter;
@@ -147,8 +174,14 @@ private:
     UPROPERTY() TObjectPtr<USwWreckView> WreckView;
     UPROPERTY() TObjectPtr<USwWeaponView> WeaponView;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> SunDisc;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> SunLook;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> SkyLook;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> PlumbShells;
+    UPROPERTY() TObjectPtr<USwJumpView> JumpView;
     UPROPERTY() TMap<FString, TObjectPtr<USoundBase>> Sounds;
     UPROPERTY() TMap<FString, TObjectPtr<UAudioComponent>> Loops;
+    UPROPERTY() TObjectPtr<UObject> MasterLimiter;
+    TMap<FString, int32> LastPlayed;
     UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> RockFields;
 
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Exterior;
@@ -187,6 +220,24 @@ private:
     float ScrapeSeconds = 0.0f;
     bool bWasLocked = false;
     bool bCruiseWanted = false;
+    bool bJumpWanted = false;
+    SpacewarCore::StarSystem System;
+    std::array<SpacewarCore::StarNeighbour, 3> Stars;
+    uint64 CameFrom = 0;
+    uint64 Destination = 0;
+    FLinearColor TintFrom = FLinearColor::White;
+    FLinearColor TintTo = FLinearColor::White;
+    float Passage = -1.0f;   // seconds inside the passage between two stars, negative = not there
+    float Opening = -1.0f;
+    float Arrived = 99.0f;
+    bool bRepainting = false;
+    bool bNearHidden = false;
+    bool bSkyHidden = false;
+    float UpHeld = 0.0f;
+    float JumpRefusedShown = 0.0f;
+    int32 AimedBefore = -1;
+    double JumpSpoolBefore = 0.0;
+    float CalmFor = 0.0f;    // seconds without an enemy, for the music
     bool bRestartFade = false;
     bool bForgetKeys = false;
     bool bSkipWanted = false;

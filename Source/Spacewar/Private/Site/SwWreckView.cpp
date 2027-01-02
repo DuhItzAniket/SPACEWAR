@@ -36,7 +36,6 @@ constexpr double ThinnestLine = 0.0013;   // about two pixels, as a share of the
 enum EPool : int32 { PoolBlast, PoolGas, PoolShell, PoolSpark, PoolGlare, PoolMetal, PoolStone = PoolMetal + MetalShapes, PoolCount = PoolStone + StoneShapes };
 
 const FTransform Hidden(FQuat::Identity, FVector(0.0, 0.0, -1.0e7), FVector(0.001));
-const FVector ToSun = -FVector(0.62, 0.58, -0.53).GetSafeNormal();
 
 // Holes in the hull, in ship axes (+Y right) and metres, measured on the two models.
 struct FLeakPoint { FVector Hole; FVector Way; };
@@ -66,7 +65,7 @@ float Cooling(float Age, float Tau) { return FMath::Pow(1.0f + 3.0f * FMath::Max
 float Smooth(float Low, float High, float V) { return FMath::SmoothStep(Low, High, V); }
 
 // How much of the sun is left behind the planet, soft at the edge.
-float SunAt(const FVector& Place, const PlanetSpec& Planet)
+float SunAt(const FVector& Place, const PlanetSpec& Planet, const FVector& ToSun)
 {
     const FVector Out = Place - Metres(Planet.centreMeters);
     const double Toward = FVector::DotProduct(Out, ToSun);
@@ -211,7 +210,7 @@ void USwWreckView::Build(USceneComponent* SiteRoot)
         if (UInstancedStaticMeshComponent* Component = PoolMeshes[Pool])
         {
             Look = UMaterialInstanceDynamic::Create(Component->GetMaterial(0), this);
-            Look->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(Wreck::ToSun)); // these balls never turn in the site's axes
+            Look->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(SunWay)); // these balls never turn in the site's axes
             Component->SetMaterial(0, Look);
         }
         SunlitLooks.Add(Look);
@@ -246,6 +245,15 @@ void USwWreckView::Build(USceneComponent* SiteRoot)
         Light->SetVisibility(false);
         Light->RegisterComponent();
         Lights.Add(Light);
+    }
+}
+
+void USwWreckView::SetSun(const FVector& Way)
+{
+    SunWay = Way;
+    for (UMaterialInstanceDynamic* Look : SunlitLooks)
+    {
+        if (Look) { Look->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(SunWay)); }
     }
 }
 
@@ -854,7 +862,7 @@ void USwWreckView::DrawJets()
         const float Near01 = Wreck::Smooth(0.15f, 0.9f, static_cast<float>(FVector::Dist(Eye, Middle)) / Length);
         if (Thick * Near01 < 0.01f || Pool.Places.Num() >= Pool.Limit) { return; }
         Pool.Places.Add(FTransform(Turn, (Middle - Ship) * Wreck::CmPerM, FVector(1.0, 0.48 * Length, (Tilt + 0.48) * Length)));
-        const FVector Sun = Turn.UnrotateVector(Wreck::ToSun);
+        const FVector Sun = Turn.UnrotateVector(SunWay);
         Pool.Data.Append({0.0f, Seed, Thick * Near01, Temp, static_cast<float>(Sun.X), static_cast<float>(Sun.Y), static_cast<float>(Sun.Z), 2.0f, Tilt, Clock, Length * 24.0f});
     };
 
@@ -904,7 +912,7 @@ void USwWreckView::Draw(const SiteSimulation& Sim)
         Pool.Places.Reset();
         Pool.Data.Reset();
     }
-    SunVisible = Wreck::SunAt(Ship, Sim.Config().planet);
+    SunVisible = Wreck::SunAt(Ship, Sim.Config().planet, SunWay);
     if (FMath::Abs(SunVisible - SunShown) > 0.01f)
     {
         SunShown = SunVisible;
@@ -943,7 +951,7 @@ void USwWreckView::Draw(const SiteSimulation& Sim)
         if (Thick < 0.004f || Gas.Places.Num() >= Gas.Limit - 40) { continue; }
         // Keep facing the eye without ever spinning about the line of sight.
         G.Turn = (FQuat::FindBetweenNormals(G.Turn.GetAxisX(), Way / FMath::Max(Away, 1.0e-3)) * G.Turn).GetNormalized();
-        const FVector Sun = G.Turn.UnrotateVector(Wreck::ToSun);
+        const FVector Sun = G.Turn.UnrotateVector(SunWay);
         Gas.Places.Add(FTransform(G.Turn, (G.Place - Ship) * Wreck::CmPerM, FVector(1.0, 2.0 * R, (G.Dust > 0.5f ? 2.0 : 3.6) * R)));
         Gas.Data.Append({T, G.Seed, Thick, G.Temp / FMath::Sqrt(1.0f + G.Age / 0.12f), static_cast<float>(Sun.X), static_cast<float>(Sun.Y), static_cast<float>(Sun.Z), G.Dust, 1.0f, 0.0f, R * 100.0f});
     }

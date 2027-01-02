@@ -122,11 +122,11 @@ void USwCockpitScreens::DrawNav(UCanvas* C, int32 W, int32 H)
     const FVector2D Squash(1.0, 0.66);
     auto ToScreen = [&](const FVector2D& P) { return Centre + FVector2D(P.X, P.Y) * Scale * Squash; };
 
-    for (const double R : {600.0, 1500.0, 3200.0, 6000.0, 10000.0, 19000.0, 40000.0})
+    for (const double R : {static_cast<double>(Data.PlumbLossM), static_cast<double>(Data.PlumbTideM), 3200.0, 6000.0, 10000.0, 19000.0, 40000.0})
     {
         if (R < Reach * 1.4)
         {
-            Oval(C, Centre, FVector2D(R, R) * Scale * Squash, R <= 1500.0 ? Alarm * 0.45f : R <= 3200.0 ? Amber * 0.35f : Dim * 2.0f, 2.0f);
+            Oval(C, Centre, FVector2D(R, R) * Scale * Squash, R <= Data.PlumbTideM ? Alarm * 0.45f : R <= 3200.0 ? Amber * 0.35f : Dim * 2.0f, 2.0f);
         }
     }
     Oval(C, Centre, FVector2D(9, 7), Amber, 4.0f, 20);
@@ -151,6 +151,12 @@ void USwCockpitScreens::DrawNav(UCanvas* C, int32 W, int32 H)
     Line(C, Ship - Nose * 12 + Side * 11, Ship - Nose * 12 - Side * 11, White, 4.0f);
 
     Words(C, TEXT("NAV"), FVector2D(34, 24), Teal, 1.6f);
+    Words(C, Data.bPassage ? TEXT("IN PASSAGE") : *Data.SystemName.ToUpper(), FVector2D(W - 40, 28), Data.bPassage ? Amber : Teal, 1.3f, 2);
+    if (!Data.AimedName.IsEmpty() && !Data.bPassage)
+    {
+        Words(C, *FString::Printf(TEXT("JUMP: %s"), *Data.AimedName.ToUpper()), FVector2D(W - 40, 78), Amber, 1.1f, 2);
+        if (Data.JumpSpool01 > 0.0f) { Fill(C, FVector2D(W - 340, 126), FVector2D(300.0f * Data.JumpSpool01, 8), Amber); }
+    }
     const float X = W - 40.0f;
     auto Row = [&](const TCHAR* Name, const FString& Value, float Y, const FLinearColor& Color) {
         Words(C, Name, FVector2D(W - 400, Y), Teal * 0.55f, 1.05f);

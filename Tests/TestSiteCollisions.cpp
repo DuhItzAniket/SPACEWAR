@@ -465,7 +465,6 @@ SW_TEST(SiteCollisions, ABrokenRockBecomesSmallerOnes)
         SW_EXPECT_EQ(sim.Rocks()[1].id, other); // nobody else changes places
         double volume = 0.0;
         Vec3d momentum{};
-        double mass = 0.0;
         int count = 0;
         for (size_t i = 0; i < sim.Rocks().size(); ++i)
         {
@@ -473,7 +472,6 @@ SW_TEST(SiteCollisions, ABrokenRockBecomesSmallerOnes)
             if (i == 1) { continue; }
             ++count;
             volume += r.radiusMeters * r.radiusMeters * r.radiusMeters;
-            mass += r.massTonnes;
             momentum += r.velocityMps * r.massTonnes;
             SW_EXPECT_TRUE(r.radiusMeters >= 2.5 && r.radiusMeters < 14.0);
             SW_EXPECT_TRUE(r.bLoose && r.strength > 0.0);
