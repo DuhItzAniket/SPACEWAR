@@ -7,7 +7,6 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Site/SwShipPawn.h"
-#include "Sound/SoundBase.h"
 
 namespace
 {
@@ -61,6 +60,7 @@ void ASwCrewCharacter::Tick(float DeltaTime)
     }
     if (PC->WasInputKeyJustPressed(EKeys::Escape) || PC->WasInputKeyJustPressed(EKeys::P) || PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Right))
     {
+        bUseWasDown = true; // a key still held when the pause ends is not a new press
         UGameplayStatics::SetGamePaused(this, true);
         return;
     }
@@ -82,7 +82,7 @@ void ASwCrewCharacter::Tick(float DeltaTime)
         AddMovementInput(To, 1.0f);
         PC->SetControlRotation(FMath::RInterpTo(PC->GetControlRotation(), To.Rotation(), DeltaTime, 4.0f));
     }
-    const bool bRun = PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::Gamepad_LeftThumbstick);
+    const bool bRun = PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::Gamepad_LeftThumbstick) || PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis) > 0.3f;
     GetCharacterMovement()->MaxWalkSpeed = bRun || WalkSeconds > 0.0f ? 450.0f : 300.0f;
 
     // A light step bob, scaled by real movement.
@@ -91,16 +91,13 @@ void ASwCrewCharacter::Tick(float DeltaTime)
     StepPhase += DeltaTime * Speed * 0.021f;
     if (FMath::FloorToInt(StepPhase / UE_PI) != StepBefore && GetCharacterMovement()->IsMovingOnGround())
     {
-        const FString Name = FString::Printf(TEXT("S_Step_%d"), FMath::RandRange(1, 4));
-        if (USoundBase* Sound = LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/Game/Kestrel/Sounds/%s.%s"), *Name, *Name)))
-        {
-            UGameplayStatics::PlaySound2D(this, Sound, 0.5f, FMath::FRandRange(0.92f, 1.08f));
-        }
+        if (Ship) { Ship->PlayStep(); }
     }
     Eyes->SetRelativeLocation(FVector(0.0, 0.0, 75.0 + FMath::Sin(StepPhase * 2.0f) * 1.3f * FMath::Min(1.0f, Speed / 300.0f)));
 
-    const bool bUse = PC->IsInputKeyDown(EKeys::F) || PC->IsInputKeyDown(EKeys::E) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Left);
-    const bool bUseNow = bUse && !bUseWasDown;
+    const bool bUse = PC->IsInputKeyDown(EKeys::F) || PC->IsInputKeyDown(EKeys::E) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Bottom) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Left);
+    const bool bTapped = PC->WasInputKeyJustPressed(EKeys::F) || PC->WasInputKeyJustPressed(EKeys::E) || PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom);
+    const bool bUseNow = !bUseWasDown && (bUse || bTapped);
     bUseWasDown = bUse;
     if (bUseNow && IsNearLadder())
     {

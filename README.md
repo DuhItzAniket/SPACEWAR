@@ -6,13 +6,14 @@ A single-player space game in Unreal Engine 5.9 and C++20, inspired by the gravi
 > ### Status: early rebuild, playable
 > **Play it:** double-click `Play Space War.cmd` (needs Unreal Engine 5.9). Controls are in [docs/PLAYING.md](docs/PLAYING.md).
 >
-> **Works now:** flying the Kestrel at true scale, gravity that bends ships and shots, raiders that fight back, solid asteroids, death and restart, a working cockpit, 15 rooms to walk through while the ship keeps flying, and a sky and planet painted from a seed.
+> **Works now:** flying the Kestrel at true scale with keyboard or gamepad; gravity that bends ships and shots; blasters, laser, railgun, homing missiles and automatic turrets; raiders with shields and missiles; asteroids that drift, spin and shatter; ships that break into real sections; a full-size planet you can fly to, circle and burn up in; 15 rooms to walk through; and a sky painted from a seed.
 >
 > **Not there yet:** music and voices, saving, missions, travel to other star systems, and star stations. See the [plan](docs/REBUILD_PLAN.md).
 
 <p align="center"><img src="assets/rebuild/orbit.jpg" alt="The Kestrel above a ringed ocean world" width="100%"/></p>
 <p align="center"><img src="assets/rebuild/commons.jpg" alt="The ship's common room" width="49%"/> <img src="assets/rebuild/cockpit.jpg" alt="The cockpit" width="49%"/></p>
-<p align="center"><img src="assets/rebuild/rings.jpg" alt="Flying past the rings" width="49%"/> <img src="assets/rebuild/reactor.jpg" alt="Drive control and the reactor" width="49%"/></p>
+<p align="center"><img src="assets/rebuild/rings.jpg" alt="Low orbit beside the rings" width="49%"/> <img src="assets/rebuild/breakup.jpg" alt="The Kestrel breaking apart" width="49%"/></p>
+<p align="center"><img src="assets/rebuild/laser.jpg" alt="The laser burning into a raider" width="49%"/> <img src="assets/rebuild/reactor.jpg" alt="Drive control and the reactor" width="49%"/></p>
 <p align="center"><em>All pictures are captured live from the running game.</em></p>
 
 ---

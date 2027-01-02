@@ -4,7 +4,11 @@ Source files come from a neutral work folder (SPACEWAR_ART_WORK, default C:/Spac
 Unreal stores the source path inside each asset. Run parts with SPACEWAR_PARTS, for example materials,sounds,map.
 """
 import os
+import sys
 import unreal as u
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
 
 W = os.environ.get('SPACEWAR_ART_WORK', 'C:/SpaceWarArt').replace('\\', '/')
 SKY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'sky')
@@ -164,7 +168,7 @@ SURFACES = {
 }
 GLOWS = {'Lamp': (1, .86, .66, 30), 'GlowAmber': (1, .55, .16, 5), 'GlowTeal': (.25, .95, .86, 4), 'GlowRed': (1, .1, .05, 5), 'GlowDrive': (.42, .70, 1, 34),
          'GlowWin': (1, .78, .48, 7), 'GlowHeat': (1, .17, .015, 3), 'GlowGreen': (.1, 1, .3, 20)}
-EFFECTS = {'ShotPlayer': (1, .72, .32, 60), 'ShotRaider': (1, .06, .10, 60), 'Spark': (1, .42, .12, 40), 'Dust': (.55, .62, .70, .55), 'Drift': (1, .58, .18, 2.2)}
+EFFECTS = {'ShotPlayer': (1, .72, .32, 60), 'Dust': (.55, .62, .70, .55), 'Drift': (1, .58, .18, 2.2), 'DriftDanger': (1, .10, .05, 5)}
 
 
 def build_materials():
@@ -238,24 +242,17 @@ def build_materials():
 
     def flame(name):
         m = material(name, unlit=True, blend=additive, two_sided=True)
+        # A thin veil that is brightest along the axis, with faint shock diamonds near the nozzle.
         text = hash_fn + '''float t=saturate(-L.x/1000.); float e=abs(dot(normalize(N),normalize(V)));
-float core=pow(e,3.2), body=pow(e,1.4); float fl=K.f(float3(L.x*.004+Time*9,L.yz*.02));
-float dia=pow(saturate(.5+.5*cos(t*34.)),6)*exp(-t*3.2)*.9; float fade=pow(1-t,1.7)*smoothstep(0,.02,t+.01);
-return (Tint*body*(.35+.9*fl)*2.2+lerp(Tint,1,.75)*core*(1.6+dia*5))*fade*Strength*(.15+Power);'''
+float core=pow(e,4.5), body=pow(e,1.9); float fl=K.f(float3(L.x*.006+Time*14,L.yz*.03)),fine=K.f(float3(L.x*.03+Time*40,L.yz*.05));
+float dia=pow(saturate(.5+.5*cos(t*44.)),10)*exp(-t*4.5)*.8; float fade=pow(1-t,2.3)*smoothstep(0,.015,t+.008)*(.82+.36*fine);
+return (Tint*body*(.25+.75*fl)*1.5+lerp(Tint,1,.72)*core*(exp(-t*3.)*2.4+.25+dia*4))*fade*Strength*(.15+Power);'''
         c = code(m, text, [('L', add(m, u.MaterialExpressionLocalPosition, -900, 0), ''), ('N', add(m, nor, -900, 120), ''), ('V', add(m, cam, -900, 240), ''), ('Time', add(m, tim, -900, 360), ''),
                            ('Tint', vector(m, 'Tint', (.10, .32, 1, 1), 480), 'RGB'), ('Power', scalar(m, 'Power', 1, 640), ''), ('Strength', scalar(m, 'Strength', 7, 740), '')])
         M.connect_material_property(c, '', P.MP_EMISSIVE_COLOR)
         return finish(m)
     f = flame('M_Flame')
     instance('FlameRaider', f, {'Power': .9, 'Strength': 6}, {'Tint': (1, .10, .03, 1)})
-
-    m = material('M_Burst', unlit=True, blend=additive)
-    text = hash_fn + '''float e=abs(dot(normalize(N),normalize(V))); float q=K.f(normalize(N)*3.2+Age*1.6); float hot=exp(-Age*7.);
-float cloud=saturate((q-.25-Age*.45)*3.)*pow(e,1.1); float ring=pow(1-e,4.)*saturate(1-Age*1.5)*.6;
-return (lerp(Tint*float3(1,.55,.4),Tint,saturate(q*1.6-.3))*cloud*(5*(1-Age)*(1-Age))+lerp(Tint,1,.45)*pow(e,2.5)*hot*16+Tint*ring)*(1-Age)*2.;'''
-    c = code(m, text, [('N', add(m, nor, -900, 0), ''), ('V', add(m, cam, -900, 120), ''), ('Age', scalar(m, 'Age', 0, 240), ''), ('Tint', vector(m, 'Tint', (1, .5, .2, 1), 340), 'RGB')])
-    M.connect_material_property(c, '', P.MP_EMISSIVE_COLOR)
-    finish(m)
 
     def halo(name, text, tint, strength):
         m = material(name, unlit=True, blend=additive)
@@ -273,6 +270,17 @@ float glow=pow(saturate(1-b),5)*.55*(.5+swirl); return (Tint*glow+lerp(Tint,1,.5
     c = code(m, 'float e=abs(dot(normalize(N),normalize(V))); return float3(1,.55,.25)*pow(1-e,6)*9;', [('N', add(m, nor, -900, 0), ''), ('V', add(m, cam, -900, 120), '')])
     M.connect_material_property(c, '', P.MP_EMISSIVE_COLOR)
     finish(m)
+    # Air glowing around a ship that dives too deep: a thin sheath, hottest in front, torn into streaks behind.
+    m = material('M_Heat', unlit=True, blend=additive, two_sided=True)
+    c = code(m, hash_fn + '''float3 p=L*.01; float e=abs(dot(normalize(N),normalize(V))); float soft=smoothstep(.02,.55,e);   // thin at its outline, so no edge shows
+float a=atan2(p.z,p.y); float2 ring=float2(cos(a),sin(a)); float run=p.x*2.2+Time*7.;
+float wide=K.f(float3(ring*3.5,run*.35)), streak=K.f(float3(ring*11.,run*.5)), fine=K.f(float3(ring*34.,run*.9)); float torn=smoothstep(.45,.82,wide*.45+streak*.4+fine*.3);
+float tail=smoothstep(-.55,.55,p.x), front=smoothstep(.35,1.,p.x); float glow=soft*Heat*Heat*1.5*(torn*torn*tail*1.5+front*front*(.35+.8*streak));
+float3 tint=lerp(float3(1,.10,.015),lerp(float3(1,.34,.07),float3(1,.74,.46),front),saturate(glow*1.5)); return tint*glow*Strength;''',
+             [('L', add(m, u.MaterialExpressionLocalPosition, -900, -120), ''), ('N', add(m, nor, -900, 0), ''), ('V', add(m, cam, -900, 120), ''), ('Time', add(m, tim, -900, 240), ''),
+              ('Heat', scalar(m, 'Heat', 0, 340), ''), ('Strength', scalar(m, 'Strength', 7, 440), '')])
+    M.connect_material_property(c, '', P.MP_EMISSIVE_COLOR)
+    finish(m)
     m = material('M_Sun', unlit=True)
     c = code(m, 'float e=abs(dot(normalize(N),normalize(V))); return float3(1,.90,.76)*(.45+.55*pow(e,.5))*900;', [('N', add(m, nor, -900, 0), ''), ('V', add(m, cam, -900, 120), '')])
     M.connect_material_property(c, '', P.MP_EMISSIVE_COLOR)
@@ -286,46 +294,6 @@ float glow=pow(saturate(1-b),5)*.55*(.5+swirl); return (Tint*glow+lerp(Tint,1,.5
     c = code(m, open(f'{SKY}/SeededSky.hlsl').read(), pins)
     M.connect_material_property(c, '', P.MP_EMISSIVE_COLOR)
     finish(m)
-
-    m = material('M_PlanetPaint', unlit=True)
-    pins = [('UV', add(m, u.MaterialExpressionTextureCoordinate, -900, -200), '')]
-    for i, (k, v) in enumerate((('Pass', 0), ('Seed', 5), ('Sea', .5), ('Ice', 1), ('Clouds', .5), ('City', 1), ('Deep', (.006, .022, .055, 1)), ('Shallow', (.02, .13, .15, 1)),
-                                ('Lush', (.045, .075, .022, 1)), ('Arid', (.26, .17, .085, 1)), ('Rock', (.12, .10, .085, 1)))):
-        pins.append((k, vector(m, k, v, 120 * i), 'RGB') if isinstance(v, tuple) else (k, scalar(m, k, v, 120 * i), ''))
-    c = code(m, open(f'{SKY}/PlanetPaint.hlsl').read(), pins)
-    M.connect_material_property(c, '', P.MP_EMISSIVE_COLOR)
-    finish(m)
-
-    black = texture(f'{W}/screens/black.png', 'T_Black', False, colour)
-
-    def traced(name, file, extra):
-        m = material(name, unlit=True, blend=u.BlendMode.BLEND_ALPHA_COMPOSITE, two_sided=name == 'M_Ring')
-        m.set_editor_property('disable_depth_test', False)
-        local = add(m, u.MaterialExpressionLocalPosition, -1500, 0)
-        size = scalar(m, 'Size', 1, 60)
-        big = add(m, u.MaterialExpressionMultiply, -1200, 0)
-        M.connect_material_expressions(local, '', big, 'A')
-        M.connect_material_expressions(size, '', big, 'B')
-        pins = [('L', big, ''), ('Eye', vector(m, 'Eye', (-2, 0, 0, 1), 200), 'RGB'), ('SunDir', vector(m, 'SunDir', (1, 0, 0, 1), 320), 'RGB'), ('SunPower', scalar(m, 'SunPower', 17, 440), '')] + extra(m)
-        c = code(m, open(f'{SKY}/{file}').read(), pins, 3, ('Alpha',))
-        M.connect_material_property(c, '', P.MP_EMISSIVE_COLOR) or M.connect_material_property(c, 'return', P.MP_EMISSIVE_COLOR)
-        M.connect_material_property(c, 'Alpha', P.MP_OPACITY)
-        finish(m)
-
-    def planet_pins(m):
-        out = []
-        for i, k in enumerate(('Surf', 'Aux')):
-            e = add(m, u.MaterialExpressionTextureObjectParameter, -900, 600 + 200 * i)
-            e.set_editor_property('parameter_name', k)
-            e.set_editor_property('texture', black)
-            e.set_editor_property('sampler_type', ST.SAMPLERTYPE_LINEAR_COLOR)
-            out.append((k, e, ''))
-        out.append(('AirColor', vector(m, 'AirColor', (.18, .42, 1, 1), 1000), 'RGB'))
-        for i, (k, v) in enumerate((('Air', .0065), ('AirDensity', 11), ('Lights', 1.1), ('RingOn', 1))):
-            out.append((k, scalar(m, k, v, 1100 + 100 * i), ''))
-        return out
-    traced('M_Planet', 'Planet.hlsl', planet_pins)
-    traced('M_Ring', 'Ring.hlsl', lambda m: [('Tint', vector(m, 'Tint', (.62, .55, .47, 1), 600), 'RGB'), ('Seed', scalar(m, 'Seed', 3, 720), '')])
 
     # The dome turns with the sky, so directions are read in its own space.
     m = material('M_SkySeeded', unlit=True, two_sided=True)
@@ -378,8 +346,8 @@ def import_meshes(fbx, dest, look='', walkable=False):
         if not isinstance(a, u.StaticMesh):
             continue
         name = a.get_name()
-        dress(a, look)
-        plain = name.endswith('_Text') or name.startswith(('SM_Flame', 'SM_Glow', 'SM_Shot', 'SM_Mote', 'SM_Ring', 'SM_Screen'))
+        dress(a, '' if name.startswith('SM_Wreck_Raider') else look)
+        plain = name.endswith('_Text') or name.startswith(('SM_Flame', 'SM_Glow', 'SM_Shot', 'SM_Mote', 'SM_Ring', 'SM_Screen', 'SM_Puff', 'SM_Beam', 'SM_Shell'))
         ns = a.get_editor_property('nanite_settings')
         ns.enabled = not plain
         if walkable:
@@ -396,7 +364,7 @@ def dress_all():
     for path in E.list_assets(D + '/Meshes') + E.list_assets(D + '/Interior'):
         a = u.load_asset(path)
         if isinstance(a, u.StaticMesh):
-            dress(a, 'Ship_' if a.get_name().startswith('SM_Kestrel') else 'Room_' if a.get_name().startswith('SM_Int_') else '')
+            dress(a, 'Ship_' if a.get_name().startswith(('SM_Kestrel', 'SM_Wreck_Kestrel', 'SM_Shard')) else 'Room_' if a.get_name().startswith('SM_Int_') else '')
             E.save_loaded_asset(a, False)
     u.log('KESTREL meshes dressed')
 
@@ -405,7 +373,7 @@ def build_sounds():
     for file in sorted(os.listdir(f'{W}/sounds')):
         if file.endswith('.wav'):
             a = bring_in(f'{W}/sounds/{file}', D + '/Sounds', file[:-4])[0]
-            a.set_editor_property('looping', file[:-4] in ('S_Engine', 'S_Room'))
+            a.set_editor_property('looping', file[:-4] in ('S_Engine', 'S_Room', 'S_Turbo', 'S_Cruise', 'S_Beam', 'S_Defence', 'S_Air', 'S_Vent', 'S_Groan'))
             E.save_loaded_asset(a)
     u.log('KESTREL sounds done')
 
@@ -428,6 +396,12 @@ def build_map():
 
 if 'materials' in PARTS:
     build_materials()
+if 'effects' in PARTS or 'materials' in PARTS:
+    import kestrel_arms
+    import kestrel_planet
+    import kestrel_wreck
+    for part in (kestrel_planet, kestrel_arms, kestrel_wreck):
+        part.build(globals())
 if 'fx' in PARTS:
     import_meshes('SM_Fx', D + '/Meshes')
 if 'meshes' in PARTS:
@@ -435,6 +409,9 @@ if 'meshes' in PARTS:
     import_meshes('SM_Raider', D + '/Meshes')
     import_meshes('SM_Console', D + '/Meshes')
     import_meshes('SM_Fx', D + '/Meshes')
+if 'wreck' in PARTS or 'meshes' in PARTS:
+    import_meshes('SM_Wreck', D + '/Meshes', look='Ship_')
+    import_meshes('SM_Arms', D + '/Meshes')
 if 'interior' in PARTS:
     import_meshes('SM_Interior', D + '/Interior', look='Room_', walkable=True)
 if 'dress' in PARTS:

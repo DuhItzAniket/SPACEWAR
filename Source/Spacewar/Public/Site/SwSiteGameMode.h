@@ -27,5 +27,12 @@ public:
 
 private:
     void Arc(const FVector2D& Centre, float Radius, float FromDeg, float ToDeg, const FLinearColor& Color, float Thickness);
+    void Mark(const FVector2D& At, float Size, const FLinearColor& Color, float Thickness);
+    void PointTo(const FVector& World, const FLinearColor& Color, float Radius, float Size, float Thickness);
+    bool OnScreen(const FVector& World, FVector2D& At) const;
+    void DrawWeapon(const class ASwShipPawn& Ship, const FVector2D& Nose, float U);
+    void DrawHitEdge(float Strength);
     void DrawPauseCard();
+    double QuitHeld = 0.0;
+    double PausedFor = 0.0;
 };

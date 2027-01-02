@@ -69,9 +69,9 @@ void Bar(UCanvas* C, const TCHAR* Label, float Value, float Y, float Width, cons
     Words(C, FString::Printf(TEXT("%d"), FMath::RoundToInt(Value * 100.0f)), FVector2D(Width - 40, Y - 10), Color, 1.15f, 2);
 }
 
-FString Distance(float Metres)
+FString Distance(double Metres)
 {
-    return Metres >= 1000.0f ? FString::Printf(TEXT("%.1f km"), Metres / 1000.0f) : FString::Printf(TEXT("%.0f m"), Metres);
+    return Metres >= 100000.0 ? FString::Printf(TEXT("%.0f km"), Metres / 1000.0) : Metres >= 1000.0 ? FString::Printf(TEXT("%.1f km"), Metres / 1000.0) : FString::Printf(TEXT("%.0f m"), Metres);
 }
 
 UCanvasRenderTarget2D* MakeScreen(UObject* Owner, UStaticMeshComponent* Mesh, int32 W, int32 H)
@@ -156,6 +156,7 @@ void USwCockpitScreens::DrawNav(UCanvas* C, int32 W, int32 H)
         Words(C, Name, FVector2D(W - 400, Y), Teal * 0.55f, 1.05f);
         Words(C, Value, FVector2D(X, Y - 4), Color, 1.25f, 2);
     };
+    Row(TEXT("PLANET"), Distance(Data.AltitudeM), H - 250, Data.Heat01 > 0.0f ? Alarm : White);
     Row(TEXT("PLUMB"), Distance(Data.PlumbRangeM), H - 200, White);
     Row(TEXT("PULL"), FString::Printf(TEXT("%.1f g"), Data.PlumbPullMps2 / 9.81f), H - 150, Data.PlumbPullMps2 > 30.0f ? Alarm : White);
     Row(TEXT("CLOSEST"), Distance(Data.NearestPassM), H - 100, Data.bWarning ? Alarm : Amber);
@@ -171,7 +172,7 @@ void USwCockpitScreens::DrawFlight(UCanvas* C, int32 W, int32 H)
     for (int32 i = -3; i <= 3; ++i)
     {
         const double Y = i * 60.0 + Offset;
-        const bool bHorizon = FMath::IsNearlyZero(i * 10.0 - (Data.PitchDeg - FMath::Fmod(Data.PitchDeg, 10.0f)) * -1.0, 0.1);
+        const bool bHorizon = FMath::IsNearlyZero(i * 10.0 - (Data.PitchDeg - FMath::Fmod(Data.PitchDeg, 10.0f)), 0.1);
         const double Half = bHorizon ? 165.0 : 70.0;
         Line(C, Turn(-Half, Y), Turn(-26, Y), bHorizon ? Amber : Teal, bHorizon ? 5.0f : 2.5f);
         Line(C, Turn(26, Y), Turn(Half, Y), bHorizon ? Amber : Teal, bHorizon ? 5.0f : 2.5f);
@@ -183,8 +184,14 @@ void USwCockpitScreens::DrawFlight(UCanvas* C, int32 W, int32 H)
 
     Words(C, TEXT("FLIGHT"), FVector2D(28, 22), Amber, 1.6f);
     Words(C, Data.bAssist ? TEXT("ASSIST") : TEXT("FREE"), FVector2D(W - 28, 28), Data.bAssist ? Teal : Amber, 1.15f, 2);
-    Words(C, FString::Printf(TEXT("%.0f"), Data.SpeedMps), FVector2D(W * 0.5, H - 128), White, 2.3f, 1);
-    Words(C, TEXT("m/s"), FVector2D(W * 0.5, H - 46), Teal * 0.6f, 0.95f, 1);
+    const bool bFast = Data.SpeedMps >= 10000.0f;
+    Words(C, FString::Printf(TEXT("%.0f"), bFast ? Data.SpeedMps / 1000.0f : Data.SpeedMps), FVector2D(W * 0.5, H - 128), White, 2.3f, 1);
+    Words(C, bFast ? TEXT("km/s") : TEXT("m/s"), FVector2D(W * 0.5, H - 46), Teal * 0.6f, 0.95f, 1);
+    if (Data.Cruise != 0)
+    {
+        Words(C, TEXT("CRUISE"), FVector2D(W * 0.5, 28), Data.Cruise == 2 ? Teal : Amber, 1.15f, 1);
+        Fill(C, FVector2D(W * 0.5 - 90, 76), FVector2D(180.0f * (Data.Cruise == 2 ? 1.0f : Data.Spool01), 8), Data.Cruise == 2 ? Teal : Amber);
+    }
     Fill(C, FVector2D(50, 150), FVector2D(34, 420), Dim);
     Fill(C, FVector2D(50, 150 + 420 * (1.0f - Data.Thrust01)), FVector2D(34, 420 * Data.Thrust01), Teal);
     Fill(C, FVector2D(W - 84, 150), FVector2D(34, 420), Dim);
@@ -209,11 +216,19 @@ void USwCockpitScreens::DrawShip(UCanvas* C, int32 W, int32 H)
         }
     }
     Oval(C, FVector2D(W * 0.5, 262), FVector2D(250, 196), Teal * (0.08f + 0.7f * Data.Shield01), 2.0f + 4.0f * Data.Shield01);
-    Bar(C, TEXT("HULL"), Data.Hull01, 508, W, Data.Hull01 > 0.3f ? Teal : Alarm);
-    Bar(C, TEXT("SHIELD"), Data.Shield01, 560, W, Teal);
+    Bar(C, TEXT("HULL"), Data.Hull01, 490, W, Data.Hull01 > 0.3f ? Teal : Alarm);
+    Bar(C, TEXT("SHIELD"), Data.Shield01, 532, W, Teal);
+    // The chosen weapon and how ready it is.
+    switch (Data.Weapon)
+    {
+    case 1: Bar(C, Data.bBeamLocked ? TEXT("COOLING") : TEXT("LASER"), 1.0f - Data.BeamHeat01, 574, W, Data.bBeamLocked ? Alarm : Amber); break;
+    case 2: Bar(C, TEXT("RAILGUN"), Data.RailCharge01 > 0.0f ? Data.RailCharge01 : Data.RailReload01, 574, W, Data.RailCharge01 > 0.0f ? White : Amber); break;
+    case 3: Bar(C, Data.Lock01 >= 1.0f ? TEXT("LOCKED") : TEXT("MISSILES"), static_cast<float>(Data.Missiles) / FMath::Max(1, Data.MissilesMax), 574, W, Data.Lock01 >= 1.0f ? Alarm : Amber); break;
+    default: Bar(C, TEXT("BLASTERS"), 1.0f, 574, W, Amber); break;
+    }
     if (Data.TargetRangeM >= 0.0f)
     {
-        Bar(C, TEXT("HOSTILE"), Data.TargetHull01, 612, W, Alarm);
+        Bar(C, TEXT("HOSTILE"), Data.TargetHull01, 616, W, Alarm);
         Words(C, Distance(Data.TargetRangeM), FVector2D(W - 40, 656), White, 1.1f, 2);
     }
 }

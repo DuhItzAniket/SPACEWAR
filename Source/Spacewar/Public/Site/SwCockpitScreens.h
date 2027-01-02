@@ -30,6 +30,18 @@ struct FSwInstrumentData
     TArray<FVector2D> Hostiles;
     float PitchDeg = 0.0f;
     float RollDeg = 0.0f;
+    int32 Weapon = 0;         // blaster, laser, railgun, missiles
+    float BeamHeat01 = 0.0f;
+    bool bBeamLocked = false;
+    float RailCharge01 = 0.0f;
+    float RailReload01 = 1.0f;
+    int32 Missiles = 0;
+    int32 MissilesMax = 8;
+    float Lock01 = 0.0f;
+    double AltitudeM = 1.0e9; // above the planet
+    int32 Cruise = 0;         // off, spooling, on
+    float Spool01 = 0.0f;
+    float Heat01 = 0.0f;      // air friction
 };
 
 /** Draws live instruments onto the physical displays in the cockpit. */

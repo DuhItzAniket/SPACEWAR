@@ -15,11 +15,17 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
+#include "InputKeyEventArgs.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/App.h"
 #include "Site/SwCockpitScreens.h"
 #include "Site/SwCrewCharacter.h"
+#include "Site/SwPlanetView.h"
 #include "Site/SwSkyPainter.h"
+#include "Site/SwWeaponView.h"
+#include "Site/SwWreckView.h"
 #include "Sound/SoundWave.h"
 #include "Spacewar.h"
 
@@ -28,11 +34,10 @@ using namespace SpacewarCore;
 namespace
 {
 constexpr double Cm = 100.0;
-constexpr int32 MaxShots = 256;
-constexpr int32 MaxSparks = 360;
 constexpr int32 DustCount = 420;
 constexpr double DustBox = 700.0;
 constexpr int32 DriftPoints = 70;
+constexpr int32 RocksPerShape = 200;
 constexpr uint64 PlanetSalt = 0x51ull;       // an ocean world with rings
 
 FVector ToUnreal(const Vec3d& V) { return FVector(V.x, V.y, V.z) * Cm; }
@@ -73,6 +78,8 @@ ASwShipPawn::ASwShipPawn()
     SiteRoot->SetupAttachment(Root);
     SkyRoot = CreateDefaultSubobject<USceneComponent>(TEXT("Sky"));
     SkyRoot->SetupAttachment(Root);
+    NearRoot = CreateDefaultSubobject<USceneComponent>(TEXT("Near"));
+    NearRoot->SetupAttachment(Root);
 
     ChaseCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("ChaseCamera"));
     ChaseCamera->SetupAttachment(Root);
@@ -93,6 +100,9 @@ ASwShipPawn::ASwShipPawn()
     Look->SetupAttachment(Root);
     SkyPainter = CreateDefaultSubobject<USwSkyPainter>(TEXT("SkyPainter"));
     Screens = CreateDefaultSubobject<USwCockpitScreens>(TEXT("Screens"));
+    PlanetView = CreateDefaultSubobject<USwPlanetView>(TEXT("PlanetView"));
+    WreckView = CreateDefaultSubobject<USwWreckView>(TEXT("WreckView"));
+    WeaponView = CreateDefaultSubobject<USwWeaponView>(TEXT("WeaponView"));
 }
 
 ASwShipPawn::~ASwShipPawn() = default;
@@ -132,12 +142,15 @@ UInstancedStaticMeshComponent* ASwShipPawn::AddInstances(const TCHAR* Path, USce
 void ASwShipPawn::BeginPlay()
 {
     Super::BeginPlay();
-    Sim = MakeUnique<SiteSimulation>();
+    SiteConfig Config;
+    Config.playerStartOrientation = Quatd{0.9270, 0.0614, 0.1743, -0.3265}.Normalized(); // toward the planet: a fine first view, and safe to fly along
+    Sim = MakeUnique<SiteSimulation>(Config);
     SunTurn = FRotationMatrix::MakeFromX(FVector(0.62, 0.58, -0.53).GetSafeNormal()).ToQuat();
     BuildLook();
     BuildShip();
     BuildSurroundings();
     SkyPainter->SetHurry(true);
+    LoadSounds();
     SetView(ESwView::Chase);
     PlaceWorld(0.0, 0.016f);
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
@@ -253,79 +266,22 @@ void ASwShipPawn::BuildShip()
     }
 }
 
-void ASwShipPawn::Play(const TCHAR* Name, float Volume, float Pitch)
-{
-    if (USoundBase* Sound = LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/Game/Kestrel/Sounds/%s.%s"), Name, Name)))
-    {
-        UGameplayStatics::PlaySound2D(this, Sound, Volume, Pitch);
-    }
-}
-
-void ASwShipPawn::UpdateSound(float DeltaTime)
-{
-    // Space is silent, so everything you hear comes through your own hull.
-    auto Ensure = [this](TObjectPtr<UAudioComponent>& Slot, const TCHAR* Path) {
-        if (!Slot)
-        {
-            Slot = NewObject<UAudioComponent>(this);
-            Slot->SetSound(LoadObject<USoundBase>(nullptr, Path));
-            Slot->bAllowSpatialization = false;
-            Slot->RegisterComponent();
-            Slot->SetVolumeMultiplier(0.01f);
-            Slot->Play();
-        }
-    };
-    Ensure(EngineSound, TEXT("/Game/Kestrel/Sounds/S_Engine.S_Engine"));
-    Ensure(RoomSound, TEXT("/Game/Kestrel/Sounds/S_Room.S_Room"));
-    const Craft& Player = Sim->Player();
-    const bool bAlive = Player.state == CraftState::Flying;
-    const float Thrust = bAlive ? static_cast<float>(Player.lastThrust01) : 0.0f;
-    const float Where = View == ESwView::OnFoot ? 0.45f : 1.0f;
-    EngineSound->SetVolumeMultiplier(bAlive ? (0.16f + 0.75f * Thrust) * Where : 0.01f);
-    EngineSound->SetPitchMultiplier(0.72f + 0.55f * Thrust);
-    RoomSound->SetVolumeMultiplier(View == ESwView::Chase ? 0.01f : 0.5f);
-    if (Player.bBoosting && !bWasBoosting) { Play(TEXT("S_Boost"), 0.8f); }
-    bWasBoosting = Player.bBoosting;
-    uint32 Warning = 0;
-    for (const Raider& Enemy : Sim->Raiders())
-    {
-        if (Enemy.phase == RaiderPhase::Telegraph) { Warning = Enemy.craft.id; }
-    }
-    if (Warning != 0 && Warning != WarnedRaider) { Play(TEXT("S_Warning"), 0.55f); }
-    WarnedRaider = Warning;
-}
-
 void ASwShipPawn::BuildSurroundings()
 {
     // Sky: painted from the home system's seed.
-    UStaticMeshComponent* Dome = AddMesh(TEXT("/Game/Kestrel/Meshes/SM_Glow.SM_Glow"), SkyRoot, FVector::ZeroVector, FRotator::ZeroRotator, FVector(600000.0));
+    UStaticMeshComponent* Dome = AddMesh(TEXT("/Game/Kestrel/Meshes/SM_Glow.SM_Glow"), SkyRoot, FVector::ZeroVector, FRotator::ZeroRotator, FVector(6.0e7)); // behind the real planet
     Dome->SetCastShadow(false);
     UMaterialInstanceDynamic* SkyLook = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Kestrel/Materials/M_SkySeeded.M_SkySeeded")), this);
     Dome->SetMaterial(0, SkyLook);
     SkyPainter->Begin(kDebugUniverseSeed, SkyLook);
 
-    UStaticMeshComponent* SunDisc = AddMesh(TEXT("/Game/Kestrel/Meshes/SM_Glow.SM_Glow"), SkyRoot, -SunTurn.GetForwardVector() * 4.0e7, FRotator::ZeroRotator, FVector(2600.0));
+    SunDisc = AddMesh(TEXT("/Game/Kestrel/Meshes/SM_Glow.SM_Glow"), SkyRoot, -SunTurn.GetForwardVector() * 4.0e9, FRotator::ZeroRotator, FVector(260000.0));
     SunDisc->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Kestrel/Materials/M_Sun.M_Sun")));
     SunDisc->SetCastShadow(false);
 
-    // One huge world. Its true size and distance are kept as angles, so it stays put however far you fly.
-    const FVector PlanetWay = FVector(0.72, -0.58, -0.36).GetSafeNormal();
-    constexpr double PlanetDistance = 2.0e7;
-    const double PlanetRadius = PlanetDistance * FMath::Sin(FMath::DegreesToRadians(31.0));
-    const FQuat PlanetTilt = FRotator(0.0, 0.0, 0.0).Quaternion();
-    auto PlacePlanetPart = [&](const TCHAR* Mesh, const TCHAR* Material, double Size, int32 Order) {
-        UStaticMeshComponent* Part = AddMesh(Mesh, SkyRoot, PlanetWay * PlanetDistance, PlanetTilt.Rotator(), FVector(PlanetRadius / 100.0 * Size));
-        UMaterialInstanceDynamic* PartLook = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, Material), this);
-        PartLook->SetVectorParameterValue(TEXT("Eye"), FLinearColor(PlanetWay * (-PlanetDistance / PlanetRadius)));
-        PartLook->SetVectorParameterValue(TEXT("SunDir"), FLinearColor(-SunTurn.GetForwardVector()));
-        PartLook->SetScalarParameterValue(TEXT("Size"), static_cast<float>(Size));
-        Part->SetMaterial(0, PartLook);
-        Part->SetCastShadow(false);
-        Part->SetTranslucentSortPriority(Order);
-        return PartLook;
-    };
-    SkyPainter->PaintPlanet(kDebugUniverseSeed ^ PlanetSalt, PlacePlanetPart(TEXT("/Game/Kestrel/Meshes/SM_Glow.SM_Glow"), TEXT("/Game/Kestrel/Materials/M_Planet.M_Planet"), 1.045, -20));
-    PlacePlanetPart(TEXT("/Game/Kestrel/Meshes/SM_Ring.SM_Ring"), TEXT("/Game/Kestrel/Materials/M_Ring.M_Ring"), 1.0, -19);
+    PlanetView->Build(SkyRoot, SkyPainter, kDebugUniverseSeed ^ PlanetSalt, Sim->Config().planet, -SunTurn.GetForwardVector());
+    WreckView->Build(SiteRoot);
+    WeaponView->Build(SiteRoot, ShipRoot);
 
     const FVector PlumbAt = ToUnreal(Sim->Config().plumb.positionMeters);
     const TCHAR* Sphere = TEXT("/Game/Kestrel/Meshes/SM_Glow.SM_Glow");
@@ -337,31 +293,22 @@ void ASwShipPawn::BuildSurroundings()
         Mesh->SetCastShadow(false);
     }
 
-    TArray<FTransform> Looks[4];
-    for (const Rock& Stone : Sim->Rocks())
-    {
-        FRandomStream Random(static_cast<int32>(Stone.look));
-        Looks[Stone.look % 4].Add(FTransform(Random.GetUnitVector().ToOrientationQuat(), ToUnreal(Stone.positionMeters), FVector(Stone.radiusMeters * 1.08)));
-    }
-    for (int32 i = 0; i < 4; ++i)
-    {
-        UInstancedStaticMeshComponent* Field = AddInstances(*FString::Printf(TEXT("/Game/Kestrel/Meshes/SM_Rock_%d.SM_Rock_%d"), i + 1, i + 1), SiteRoot, nullptr);
-        Field->AddInstances(Looks[i], false);
-    }
-
-    auto Pool = [this](const TCHAR* Mesh, const TCHAR* Material, int32 Count) {
-        UInstancedStaticMeshComponent* Component = AddInstances(Mesh, SiteRoot, Material);
+    auto Pool = [this](USceneComponent* Parent, const TCHAR* Mesh, const TCHAR* Material, int32 Count) {
+        UInstancedStaticMeshComponent* Component = AddInstances(Mesh, Parent, Material);
         Component->SetCastShadow(false);
         TArray<FTransform> Empty;
         Empty.Init(Hidden, Count);
         Component->AddInstances(Empty, false);
         return Component;
     };
-    PlayerShots = Pool(TEXT("/Game/Kestrel/Meshes/SM_Shot.SM_Shot"), TEXT("/Game/Kestrel/Materials/MI_ShotPlayer.MI_ShotPlayer"), MaxShots);
-    RaiderShots = Pool(TEXT("/Game/Kestrel/Meshes/SM_Shot.SM_Shot"), TEXT("/Game/Kestrel/Materials/MI_ShotRaider.MI_ShotRaider"), MaxShots);
-    SparkMeshes = Pool(TEXT("/Game/Kestrel/Meshes/SM_Shot.SM_Shot"), TEXT("/Game/Kestrel/Materials/MI_Spark.MI_Spark"), MaxSparks);
-    DustMeshes = Pool(TEXT("/Game/Kestrel/Meshes/SM_Mote.SM_Mote"), TEXT("/Game/Kestrel/Materials/MI_Dust.MI_Dust"), DustCount);
-    DriftMarks = Pool(TEXT("/Game/Kestrel/Meshes/SM_Mote.SM_Mote"), TEXT("/Game/Kestrel/Materials/MI_Drift.MI_Drift"), DriftPoints);
+    DustMeshes = Pool(NearRoot, TEXT("/Game/Kestrel/Meshes/SM_Mote.SM_Mote"), TEXT("/Game/Kestrel/Materials/MI_Dust.MI_Dust"), DustCount);
+    for (int32 i = 0; i < 4; ++i)
+    {
+        const FString Path = FString::Printf(TEXT("/Game/Kestrel/Meshes/SM_Rock_%d.SM_Rock_%d"), i + 1, i + 1);
+        RockFields.Add(Pool(SiteRoot, *Path, nullptr, RocksPerShape));
+        RockFields.Last()->SetCastShadow(true);
+    }
+    DriftMarks = Pool(SiteRoot, TEXT("/Game/Kestrel/Meshes/SM_Mote.SM_Mote"), TEXT("/Game/Kestrel/Materials/MI_Drift.MI_Drift"), DriftPoints);
 
     FRandomStream Random(11);
     for (int32 i = 0; i < DustCount; ++i)
@@ -385,77 +332,24 @@ void ASwShipPawn::BuildSurroundings()
         RaiderGlows.Add(Glow);
         Mesh->SetVisibility(false, true);
     }
-    for (int32 i = 0; i < 14; ++i)
-    {
-        UStaticMeshComponent* Mesh = AddMesh(Sphere, SiteRoot);
-        UMaterialInstanceDynamic* BurstLook = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Kestrel/Materials/M_Burst.M_Burst")), this);
-        Mesh->SetMaterial(0, BurstLook);
-        Mesh->SetCastShadow(false);
-        Mesh->SetVisibility(false);
-        BurstMeshes.Add(Mesh);
-        BurstLooks.Add(BurstLook);
-    }
-}
-
-bool ASwShipPawn::Pressed(const FKey& Key)
-{
-    const APlayerController* PC = Cast<APlayerController>(GetController());
-    const bool bDown = PC && PC->IsInputKeyDown(Key);
-    bool& bBefore = WasDown.FindOrAdd(Key, true);
-    const bool bResult = bDown && !bBefore;
-    bBefore = bDown;
-    return bResult;
-}
-
-PilotCommand ASwShipPawn::ReadPilot(float DeltaTime)
-{
-    PilotCommand Command;
-    Command.bAssist = bAssistOn;
-    APlayerController* PC = Cast<APlayerController>(GetController());
-    if (!PC)
-    {
-        Stick = FVector2D::ZeroVector;
-        return Command; // nobody at the helm: the ship coasts
-    }
-    if (Pressed(EKeys::Escape) || Pressed(EKeys::P) || Pressed(EKeys::Gamepad_Special_Right))
-    {
-        UGameplayStatics::SetGamePaused(this, true);
-    }
-    if (Pressed(EKeys::V) || Pressed(EKeys::Gamepad_FaceButton_Top))
-    {
-        SetView(View == ESwView::Chase ? ESwView::Cockpit : ESwView::Chase);
-    }
-    if (Pressed(EKeys::Z))
-    {
-        bAssistOn = !bAssistOn;
-    }
-    if (Pressed(EKeys::F) || Pressed(EKeys::Gamepad_DPad_Down))
-    {
-        LeaveHelm();
-        return Command;
-    }
-
-    float DX = 0.0f;
-    float DY = 0.0f;
-    PC->GetInputMouseDelta(DX, DY);
-    Stick += FVector2D(DX, DY) * 0.022f;
-    Stick = Stick.GetClampedToMaxSize(1.0);
-    Stick *= FMath::Exp(-1.1f * DeltaTime); // drifts back to centre when the mouse rests
-    auto Key = [PC](const FKey& K) { return PC->IsInputKeyDown(K) ? 1.0 : 0.0; };
-    auto Axis = [PC](const FKey& K) { const float V = PC->GetInputAnalogKeyState(K); return FMath::Abs(V) > 0.12f ? static_cast<double>(V) : 0.0; };
-    auto Shape = [](double V) { const double A = FMath::Abs(V); return A < 0.03 ? 0.0 : FMath::Sign(V) * FMath::Pow(A, 1.35); };
-
-    Command.yawRight = Shape(Stick.X) + Axis(EKeys::Gamepad_RightX) + Key(EKeys::Right) - Key(EKeys::Left);
-    Command.pitchUp = Shape(Stick.Y) + Axis(EKeys::Gamepad_RightY) + Key(EKeys::Up) - Key(EKeys::Down);
-    Command.rollRight = Key(EKeys::E) - Key(EKeys::Q) + Key(EKeys::Gamepad_RightShoulder) - Key(EKeys::Gamepad_LeftShoulder);
-    Command.thrust.x = Key(EKeys::W) - Key(EKeys::S) + Axis(EKeys::Gamepad_LeftY);
-    Command.thrust.y = Key(EKeys::D) - Key(EKeys::A) + Axis(EKeys::Gamepad_LeftX);
-    Command.thrust.z = Key(EKeys::SpaceBar) - Key(EKeys::LeftControl);
-    Command.bBoost = PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::Gamepad_LeftThumbstick);
-    Command.bBrake = PC->IsInputKeyDown(EKeys::X) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Right);
-    Command.bMatchTarget = PC->IsInputKeyDown(EKeys::T) || PC->IsInputKeyDown(EKeys::Gamepad_FaceButton_Left);
-    Command.bFire = PC->IsInputKeyDown(EKeys::LeftMouseButton) || PC->GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) > 0.4f;
-    return Command;
+    DriftCalm = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Kestrel/Materials/MI_Drift.MI_Drift"));
+    DriftDanger = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Kestrel/Materials/MI_DriftDanger.MI_DriftDanger"));
+    // Glowing air, for diving into the planet's atmosphere.
+    HeatMesh = AddMesh(TEXT("/Game/Kestrel/Meshes/SM_Glow.SM_Glow"), ShipRoot);
+    HeatLook = UMaterialInstanceDynamic::Create(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Kestrel/Materials/M_Heat.M_Heat")), this);
+    HeatMesh->SetMaterial(0, HeatLook);
+    HeatMesh->SetCastShadow(false);
+    HeatMesh->SetVisibility(false);
+    HeatLight = NewObject<UPointLightComponent>(this);
+    HeatLight->SetMobility(EComponentMobility::Movable);
+    HeatLight->SetupAttachment(ShipRoot);
+    HeatLight->SetRelativeLocation(FVector(5600.0, 0.0, 300.0));
+    HeatLight->SetIntensityUnits(ELightUnits::Candelas);
+    HeatLight->SetLightColor(FLinearColor(1.0f, 0.42f, 0.14f));
+    HeatLight->SetAttenuationRadius(14000.0f);
+    HeatLight->SetCastShadows(false);
+    HeatLight->SetVisibility(false);
+    HeatLight->RegisterComponent();
 }
 
 void ASwShipPawn::SetScriptedCommand(FVector Thrust, FVector PitchYawRoll, bool bFire, bool bBrake, bool bBoost, bool bAutoAim)
@@ -491,6 +385,11 @@ void ASwShipPawn::Tick(float DeltaTime)
                 bArriving = false;
                 SkyPainter->SetHurry(false);
                 PC->PlayerCameraManager->StartCameraFade(1.0f, 0.0f, 2.5f, FLinearColor::Black, false, false);
+                if (!USwPilotSettings::Get()->bSeenControls && !FApp::IsUnattended() && !bScripted)
+                {
+                    bForgetKeys = true;
+                    UGameplayStatics::SetGamePaused(this, true); // the very first time, the controls come first
+                }
                 UE_LOG(LogSpacewar, Log, TEXT("Arrival painted after %.1f s."), GetWorld()->GetTimeSeconds());
             }
         }
@@ -501,19 +400,29 @@ void ASwShipPawn::Tick(float DeltaTime)
     {
         Command = ScriptedCommand;
         FVector Aim;
-        if (bScriptedAutoAim && AimPoint(Aim))
+        float A01 = 0.0f;
+        float B01 = 0.0f;
+        bool bThreat = false;
+        if (bScriptedAutoAim && (AimPoint(Aim) || TargetPoint(Aim, A01, B01, bThreat)))
         {
             const FVector Local = Aim.GetSafeNormal();
             Command.yawRight = FMath::Clamp(FMath::Atan2(Local.Y, Local.X) * 2.5, -1.0, 1.0);
             Command.pitchUp = FMath::Clamp(FMath::Atan2(Local.Z, FVector2D(Local.X, Local.Y).Size()) * 2.5, -1.0, 1.0);
             Command.bFire = Local.X > 0.985;
+            if (Weapon == WeaponKind::Missile) { Command.bFire = Sim->Arms().lock01 >= 1.0 && FMath::Fmod(GetWorld()->GetTimeSeconds(), 1.2f) < 0.3f; } // fresh presses
         }
     }
+    Command.weapon = Weapon;
+    Command.bCruise = bCruiseWanted;
     const double Alpha = Sim->Advance(DeltaTime, Command);
     HandleEvents();
     PlaceWorld(Alpha, DeltaTime);
     UpdateEffects(DeltaTime);
     UpdateCameras(DeltaTime);
+    const FVector EyeSite = ShipInSite.TransformPosition(EyeLocation());
+    WreckView->Update(*Sim, Alpha, DeltaTime, ShipInSite, EyeSite);
+    WeaponView->Update(*Sim, Alpha, DeltaTime, ShipInSite, EyeSite);
+    UpdateFeel(DeltaTime);
     UpdateScreens(DeltaTime);
     UpdateSound(DeltaTime);
 }
@@ -523,11 +432,20 @@ void ASwShipPawn::PlaceWorld(double Alpha, float DeltaTime)
     ShipInSite = Interpolate(Sim->PlayerPrevious(), Sim->Player().body, Alpha);
     const FTransform FromShip = ShipInSite.Inverse();
     SiteRoot->SetRelativeTransform(FromShip);
+    NearRoot->SetRelativeRotation(FromShip.GetRotation());
     SkyRoot->SetRelativeRotation(FromShip.GetRotation());
 
+    const FVector Metres = ShipInSite.GetLocation() / Cm;
+    PlanetView->Place({Metres.X, Metres.Y, Metres.Z});
+    Sun->SetIntensity(26.0f * PlanetView->SunVisible());
+    PlanetShine->SetIntensity(FMath::Max(6.0f * PlanetView->ShineStrength(), 1.8f * (1.0f - PlanetView->SunVisible()))); // never quite black: starlight
+    PlanetShine->SetRelativeRotation(PlanetView->ShineDirection().Rotation());
+    // In a planet's shadow the eye opens up: starlight alone still shows the shape of the ship.
+    SkyLight->SetIntensity(FMath::Lerp(7.0f, 1.4f, FMath::Clamp(PlanetView->SunVisible() + PlanetView->ShineStrength(), 0.0f, 1.0f)));
+
     PlaceRaiders(Alpha);
-    PlaceShots(Alpha);
-    PlaceDust(Sim->Player().body.positionMeters, Sim->Player().body.velocityMps);
+    PlaceRocks(Alpha);
+    PlaceDust(DeltaTime);
     PlaceDriftLine();
 }
 
@@ -546,48 +464,49 @@ void ASwShipPawn::PlaceRaiders(double Alpha)
             continue;
         }
         const Raider& Enemy = All[i];
-        FTransform Place = Interpolate(Sim->RaidersPrevious()[i], Enemy.craft.body, Alpha);
+        const std::vector<RigidState>& Before = Sim->RaidersPrevious();
+        FTransform Place = Interpolate(i < static_cast<int32>(Before.size()) ? Before[i] : Enemy.craft.body, Enemy.craft.body, Alpha);
         Place.SetScale3D(FVector(2.2)); // the 29 m model stands in for a 64 m hunter
         RaiderMeshes[i]->SetRelativeTransform(Place);
-        const double Thrust = 0.25 + Enemy.craft.lastThrust01;
+        const bool bAlive = Enemy.craft.state == CraftState::Flying;
+        const double Thrust = FMath::Max(0.001, (bAlive ? 0.25 : 0.0) + Enemy.craft.lastThrust01);
         for (int32 f = 0; f < 2; ++f)
         {
             RaiderFlames[i * 2 + f]->SetRelativeScale3D(FVector(0.75 * Thrust, 1.05, 1.05));
         }
-        const bool bWarn = Enemy.phase == RaiderPhase::Telegraph || Enemy.phase == RaiderPhase::Firing;
-        const double Size = bWarn ? (Enemy.phase == RaiderPhase::Telegraph ? 2.0 + 12.0 * Enemy.phaseSeconds : 7.0) : 0.01;
+        const bool bWarn = bAlive && (Enemy.phase == RaiderPhase::Telegraph || Enemy.phase == RaiderPhase::Firing);
+        const double Size = bWarn ? (Enemy.phase == RaiderPhase::Telegraph ? 1.5 + 7.0 * Enemy.phaseSeconds : 4.5) : 0.01;
         RaiderGlows[i]->SetRelativeScale3D(FVector(Size));
     }
 }
 
-void ASwShipPawn::PlaceShots(double Alpha)
+void ASwShipPawn::PlaceRocks(double Alpha)
 {
-    TArray<FTransform> Mine;
-    TArray<FTransform> Theirs;
-    const FVector ShipVelocity = Direction(Sim->Player().body.velocityMps);
-    for (const Shot& Round : Sim->Shots())
+    TArray<FTransform> Places[4];
+    for (const Rock& Stone : Sim->Rocks())
     {
-        TArray<FTransform>& Into = Round.ownerId == SiteSimulation::kPlayerId ? Mine : Theirs;
-        if (Into.Num() < MaxShots)
+        TArray<FTransform>& Into = Places[Stone.look % 4];
+        if (Into.Num() < RocksPerShape)
         {
-            // Streaks line up with how the shot moves past the ship, which is what the eye sees.
-            const FVector Along = Direction(Round.velocityMps) - ShipVelocity;
-            const bool bMine = Round.ownerId == SiteSimulation::kPlayerId;
-            Into.Add(FTransform(FRotationMatrix::MakeFromX(Along).ToQuat(), ToUnreal(Blend(Round.previousMeters, Round.positionMeters, Alpha)),
-                bMine ? FVector(30.0, 5.5, 5.5) : FVector(18.0, 11.0, 11.0)));
+            Into.Add(FTransform(FQuat::Slerp(ToUnreal(Stone.previousOrientation), ToUnreal(Stone.orientation), Alpha),
+                ToUnreal(Blend(Stone.previousMeters, Stone.positionMeters, Alpha)), FVector(FMath::Max(0.001, Stone.radiusMeters))));
         }
     }
-    while (Mine.Num() < MaxShots) { Mine.Add(Hidden); }
-    while (Theirs.Num() < MaxShots) { Theirs.Add(Hidden); }
-    PlayerShots->BatchUpdateInstancesTransforms(0, Mine, false, true, true);
-    RaiderShots->BatchUpdateInstancesTransforms(0, Theirs, false, true, true);
+    for (int32 i = 0; i < 4; ++i)
+    {
+        while (Places[i].Num() < RocksPerShape) { Places[i].Add(Hidden); }
+        RockFields[i]->BatchUpdateInstancesTransforms(0, Places[i], false, false, true);
+    }
 }
 
-void ASwShipPawn::PlaceDust(const Vec3d& ShipMetres, const Vec3d& Velocity)
+void ASwShipPawn::PlaceDust(float DeltaTime)
 {
-    // Fine dust that wraps around the ship: the cheapest way to make speed visible.
-    const FVector Ship(ShipMetres.x, ShipMetres.y, ShipMetres.z);
-    const FVector V(Velocity.x, Velocity.y, Velocity.z);
+    // Fine dust that wraps around the ship: the cheapest way to make speed visible. At cruise speed
+    // the true motion would only flicker, so the dust passes no faster than the eye can follow.
+    const FVector True = Direction(Sim->Player().body.velocityMps);
+    const FVector V = True.GetClampedToMaxSize(1600.0);
+    DustAt += V * DeltaTime;
+    const FVector Ship = DustAt;
     const double Speed = V.Size();
     const FQuat Along = Speed > 1.0 ? FRotationMatrix::MakeFromX(V).ToQuat() : FQuat::Identity;
     TArray<FTransform> Motes;
@@ -602,9 +521,9 @@ void ASwShipPawn::PlaceDust(const Vec3d& ShipMetres, const Vec3d& Velocity)
         const double Away = FVector::Dist(P, Ship);
         const double Fade = FMath::Clamp((DustBox * 0.5 - Away) / 90.0, 0.0, 1.0) * FMath::Clamp((Away - 50.0) / 40.0, 0.0, 1.0);
         const double Thick = 0.14 * Fade;
-        Motes.Add(Fade > 0.01 ? FTransform(Along, P * Cm, FVector(Thick + Speed * 0.014 * Fade, Thick, Thick)) : Hidden);
+        Motes.Add(Fade > 0.01 ? FTransform(Along, (P - Ship) * Cm, FVector(Thick + Speed * 0.014 * Fade, Thick, Thick)) : Hidden);
     }
-    DustMeshes->BatchUpdateInstancesTransforms(0, Motes, false, true, true);
+    DustMeshes->BatchUpdateInstancesTransforms(0, Motes, false, false, true);
 }
 
 void ASwShipPawn::PlaceDriftLine()
@@ -614,7 +533,8 @@ void ASwShipPawn::PlaceDriftLine()
     const Vec3d Centre = Sim->Config().plumb.positionMeters;
     double Closest = 1.0e12;
     TArray<FTransform> Marks;
-    const bool bShow = View != ESwView::OnFoot && Sim->Player().state == CraftState::Flying && Body.velocityMps.Length() > 15.0;
+    const bool bShow = View != ESwView::OnFoot && Sim->Player().state == CraftState::Flying && Body.velocityMps.Length() > 15.0
+        && Sim->Cruise().phase != CruisePhase::On && Body.positionMeters.Length() < SiteSimulation::kSiteRadiusMeters;
     for (const Vec3d& Point : DriftPath)
     {
         Closest = FMath::Min(Closest, (Point - Centre).Length());
@@ -623,67 +543,143 @@ void ASwShipPawn::PlaceDriftLine()
         Marks.Add(bShow && Size > 0.05 ? FTransform(FQuat::Identity, ToUnreal(Point), FVector(Size)) : Hidden);
     }
     while (Marks.Num() < DriftPoints) { Marks.Add(Hidden); }
-    DriftMarks->BatchUpdateInstancesTransforms(0, Marks, false, true, true);
+    DriftMarks->BatchUpdateInstancesTransforms(0, Marks, false, false, true);
     ClosestPassM = static_cast<float>(Closest);
-    bPathDanger = Closest < Sim->Config().plumb.tideDamageRadiusMeters;
+    const bool bDanger = Closest < Sim->Config().plumb.tideDamageRadiusMeters;
+    if (bDanger != bPathDanger) { DriftMarks->SetMaterial(0, bDanger && DriftDanger ? DriftDanger : DriftCalm); } // red: this way ends in the Plumb
+    bPathDanger = bDanger;
 }
 
 void ASwShipPawn::HandleEvents()
 {
-    for (const SiteEvent& Event : Sim->TakeEvents())
+    auto Jolt = [this](float Amount) { Trauma = FMath::Min(1.0f, Trauma + Amount); };
+    auto Vary = []() { return FMath::FRandRange(0.93f, 1.06f); };
+    const std::vector<SiteEvent> Events = Sim->TakeEvents();
+    // A crash reports itself and the damage it did, one after the other at the same point: one sound is enough.
+    auto FromCrash = [&Events](const SiteEvent& Event) -> const SiteEvent* {
+        for (const SiteEvent& Other : Events)
+        {
+            if (Other.kind == SiteEventKind::Collision && Other.craftId == Event.craftId && (Other.positionMeters - Event.positionMeters).Length() < 0.01) { return &Other; }
+        }
+        return nullptr;
+    };
+    for (const SiteEvent& Event : Events)
     {
+        WreckView->OnEvent(Event);
+        WeaponView->OnEvent(Event);
         const FVector Where = ToUnreal(Event.positionMeters);
         const bool bMine = Event.craftId == SiteSimulation::kPlayerId;
+        const double Away = (Event.positionMeters - Sim->Player().body.positionMeters).Length();
+        const float Near = static_cast<float>(FMath::Clamp(1.0 - Away / 2500.0, 0.0, 1.0)); // how much of it reaches our own hull
         switch (Event.kind)
         {
         case SiteEventKind::ShotFired:
             if (bMine)
             {
-                Trauma = FMath::Min(1.0f, Trauma + 0.035f);
-                Play(*FString::Printf(TEXT("S_Blaster_%d"), FMath::RandRange(1, 3)), 0.42f, FMath::FRandRange(0.94f, 1.06f));
+                Jolt(0.035f);
+                Rumble.Pulse(0.14f, 0.55f, 0.18f); // long enough that rapid fire feels like one steady purr
+                Play(*FString::Printf(TEXT("S_Blaster_%d"), FMath::RandRange(1, 3)), 0.42f, Vary());
             }
-            else { Play(TEXT("S_RaiderShot"), 0.22f, FMath::FRandRange(0.95f, 1.05f)); }
+            else { Play(TEXT("S_RaiderShot"), 0.22f, Vary()); }
+            break;
+        case SiteEventKind::RailFired:
+            Jolt(0.5f);
+            Rumble.Pulse(1.0f, 1.0f, 0.38f);
+            Play(TEXT("S_RailFire"), 0.8f, Vary());
+            break;
+        case SiteEventKind::RailHit:
+            Play(TEXT("S_RailHit"), 0.35f + 0.45f * Near, Vary());
+            break;
+        case SiteEventKind::MissileLaunched:
+            if (bMine) { Jolt(0.12f); Rumble.Pulse(0.65f, 0.3f, 0.22f); Play(TEXT("S_MissileLaunch"), 0.40f, Vary()); }
+            else { Play(TEXT("S_MissileLaunch"), 0.15f, Vary()); }
+            break;
+        case SiteEventKind::MissileHit:
+        case SiteEventKind::MissileShotDown:
+            Play(TEXT("S_MissileHit"), bMine && Event.kind == SiteEventKind::MissileHit ? 0.9f : 0.12f + 0.28f * Near, Vary());
+            Rumble.Pulse(0.5f * Near, 0.2f * Near, 0.3f);
+            break;
+        case SiteEventKind::BeamOverheated:
+            Play(TEXT("S_BeamHot"), 0.40f);
+            WeaponShown = 2.0f;
             break;
         case SiteEventKind::ShieldHit:
-            AddBurst(Where, bMine ? 1500.0f : 900.0f, 0.35f, FLinearColor(0.25f, 0.75f, 1.0f), 6);
-            if (bMine) { Trauma = FMath::Min(1.0f, Trauma + 0.28f); Flash = 1.0f; Play(TEXT("S_ShieldHit"), 0.8f, FMath::FRandRange(0.92f, 1.08f)); }
-            break;
         case SiteEventKind::HullHit:
-            AddBurst(Where, 1300.0f, 0.45f, FLinearColor(1.0f, 0.45f, 0.12f), 18);
-            if (bMine) { Trauma = FMath::Min(1.0f, Trauma + 0.45f); Flash = 1.0f; Play(TEXT("S_HullHit"), 1.0f, FMath::FRandRange(0.90f, 1.06f)); }
+            if (!bMine || Sim->Player().state == CraftState::Destroyed) { break; }
+            if (const SiteEvent* Crash = FromCrash(Event))
+            {
+                Flash = FMath::Max(Flash, FMath::Clamp(static_cast<float>(Crash->size) / 70.0f, 0.15f, 1.0f));
+            }
+            else
+            {
+                const bool bShield = Event.kind == SiteEventKind::ShieldHit;
+                Jolt(bShield ? 0.28f : 0.45f);
+                Flash = 1.0f;
+                Rumble.Pulse(bShield ? 0.35f : 0.9f, bShield ? 0.7f : 0.5f, bShield ? 0.16f : 0.28f);
+                Play(bShield ? TEXT("S_ShieldHit") : TEXT("S_HullHit"), bShield ? 0.8f : 1.0f, Vary());
+            }
+            break;
+        case SiteEventKind::DryFire:
+            DryShown = 1.2f;
+            Rumble.Pulse(0.0f, 0.35f, 0.08f);
+            Play(TEXT("S_Refuse"), 0.4f, 1.25f);
             break;
         case SiteEventKind::Collision:
-            AddBurst(Where, 1800.0f, 0.5f, FLinearColor(1.0f, 0.6f, 0.3f), 30);
-            if (bMine) { Trauma = 1.0f; }
+            if (bMine)
+            {
+                const float Hard = FMath::Clamp(static_cast<float>(Event.size) / 70.0f, 0.12f, 1.0f);
+                Jolt(Hard);
+                Rumble.Pulse(FMath::Min(1.0f, 0.3f + Hard), 0.5f * Hard, 0.25f + 0.45f * Hard);
+                if (Event.size > 12.0) { Play(*FString::Printf(TEXT("S_Crash_%d"), FMath::RandRange(1, 3)), 0.35f + 0.5f * Hard, Vary()); }
+                else if (GetWorld()->GetTimeSeconds() - ScrapeSeconds > 0.8f)
+                {
+                    ScrapeSeconds = GetWorld()->GetTimeSeconds();
+                    Play(TEXT("S_Scrape"), 0.4f, Vary());
+                }
+            }
             break;
-        case SiteEventKind::RockHit:
-            AddBurst(Where, 700.0f, 0.35f, FLinearColor(1.0f, 0.62f, 0.3f), 8);
+        case SiteEventKind::CraftBreaking:
+            if (bMine) { Play(TEXT("S_Breakup"), 0.95f); } // its main blast comes two seconds in, when the ship parts
+            break;
+        case SiteEventKind::InternalBlast:
+            if (bMine) { Jolt(0.5f); Rumble.Pulse(0.8f, 0.6f, 0.2f); }
+            Play(*FString::Printf(TEXT("S_Blast_%d"), FMath::RandRange(1, 3)), bMine ? 0.7f : 0.15f * Near, Vary());
             break;
         case SiteEventKind::CraftDestroyed:
-        case SiteEventKind::PlayerLostToPlumb:
-            Play(TEXT("S_Explosion"), bMine ? 1.0f : 0.6f, bMine ? 0.85f : 1.0f);
-            AddBurst(Where, 9000.0f, 0.5f, FLinearColor(1.0f, 0.80f, 0.55f), 90);
-            for (int32 i = 0; i < 6; ++i) // a chain of smaller blasts running through the wreck
-            {
-                const float Spread = bMine ? 4200.0f : 3000.0f;
-                AddBurst(Where + FMath::VRand() * FMath::FRandRange(0.2f, 1.0f) * Spread, FMath::FRandRange(3600.0f, 7600.0f), FMath::FRandRange(0.8f, 1.9f), FLinearColor(1.0f, FMath::FRandRange(0.28f, 0.46f), 0.08f), 14);
-                Bursts.Last().Age = -0.11f * i;
-            }
-            Trauma = FMath::Min(1.0f, Trauma + (bMine ? 1.0f : 0.35f));
+            Play(TEXT("S_Explosion"), bMine ? 0.45f : 0.25f + 0.5f * Near, Vary());
+            Jolt(bMine ? 1.0f : 0.5f * Near);
+            Rumble.Pulse(bMine ? 1.0f : 0.7f * Near, bMine ? 1.0f : 0.3f * Near, bMine ? 1.2f : 0.5f);
             if (bMine)
             {
                 if (Crew) { TakeHelm(); }
                 SetView(ESwView::Chase);
-                ApplyVisibility();
-                if (APlayerController* PC = Cast<APlayerController>(GetController()); PC && PC->PlayerCameraManager)
-                {
-                    PC->PlayerCameraManager->StartCameraFade(0.0f, 1.0f, 2.8f, FLinearColor::Black, false, true);
-                }
             }
+            break;
+        case SiteEventKind::CruiseStarted:
+            Play(TEXT("S_CruiseGo"), 0.8f);
+            Rumble.Pulse(1.0f, 0.5f, 0.6f);
+            Jolt(0.35f);
+            break;
+        case SiteEventKind::CruiseEnded:
+            Play(TEXT("S_CruiseEnd"), 0.7f);
+            Rumble.Pulse(0.7f, 0.2f, 0.4f);
+            bCruiseWanted = false;
+            break;
+        case SiteEventKind::CruiseRefused:
+            Play(TEXT("S_Refuse"), 0.55f);
+            Rumble.Pulse(0.0f, 0.5f, 0.2f);
+            RefusedShown = 2.0f;
+            bCruiseWanted = false;
             break;
         case SiteEventKind::PlayerRestarted:
             Stick = FVector2D::ZeroVector;
             Trauma = 0.0f;
+            WreckWatch = 0.0f;
+            bCruiseWanted = false;
+            bRestartFade = false;
+            bAssistOn = true;
+            WreckView->Reset();
+            WeaponView->Reset();
             ApplyVisibility();
             if (APlayerController* PC = Cast<APlayerController>(GetController()); PC && PC->PlayerCameraManager)
             {
@@ -696,101 +692,43 @@ void ASwShipPawn::HandleEvents()
     }
 }
 
-void ASwShipPawn::AddBurst(const FVector& SiteCm, float SizeCm, float Life, const FLinearColor& Color, int32 SparkCount)
-{
-    if (Bursts.Num() >= BurstMeshes.Num())
-    {
-        Bursts.RemoveAt(0);
-    }
-    // Blasts keep travelling with the fight instead of stopping dead in space.
-    const FVector Base = Direction(Sim->Player().body.velocityMps) * Cm;
-    Bursts.Add({SiteCm, Base, 0.0f, Life, SizeCm, Color});
-    for (int32 i = 0; i < SparkCount && Sparks.Num() < MaxSparks; ++i)
-    {
-        Sparks.Add({SiteCm, Base + FMath::VRand() * FMath::Pow(FMath::FRand(), 1.6f) * 2.2f * SizeCm, 0.0f, Life * FMath::FRandRange(0.8f, 2.6f), SizeCm * FMath::FRandRange(0.0006f, 0.002f)});
-    }
-}
-
 void ASwShipPawn::UpdateEffects(float DeltaTime)
 {
     const Craft& Player = Sim->Player();
-    const float Thrust = static_cast<float>(Player.lastThrust01);
+    const bool bCruising = Sim->Cruise().phase == CruisePhase::On;
+    const float Thrust = Player.state != CraftState::Flying ? 0.0f : bCruising ? 1.0f : static_cast<float>(Player.lastThrust01);
+    Turbo = FMath::FInterpTo(Turbo, Player.bBoosting || bCruising ? 1.0f : 0.0f, DeltaTime, 6.0f); // the turbo flame is longer and whiter
     for (int32 i = 0; i < Flames.Num(); ++i)
     {
         const double R = Engines[i].Radius / Cm;
         const double Flicker = 1.0 + 0.05 * FMath::Sin(GetWorld()->GetTimeSeconds() * 47.0 + i * 2.1);
         // No thrust means no flame.
-        Flames[i]->SetRelativeScale3D(FVector(FMath::Max(0.001, R * (0.25 + 1.0 * Thrust) * FMath::Min(1.0f, Thrust * 6.0f) * Flicker), R * 0.84, R * 0.84));
-        FlameLooks[i]->SetScalarParameterValue(TEXT("Power"), Thrust);
+        Flames[i]->SetRelativeScale3D(FVector(FMath::Max(0.001, R * (0.25 + 1.0 * Thrust + 0.9 * Turbo) * FMath::Min(1.0f, Thrust * 6.0f) * Flicker), R * 0.84, R * 0.84));
+        FlameLooks[i]->SetScalarParameterValue(TEXT("Power"), Thrust + 0.8f * Turbo);
     }
 
-    for (int32 i = Bursts.Num() - 1; i >= 0; --i)
-    {
-        Bursts[i].Age += DeltaTime;
-        Bursts[i].Position += Bursts[i].Velocity * DeltaTime;
-        if (Bursts[i].Age >= Bursts[i].Life) { Bursts.RemoveAt(i); }
-    }
-    for (int32 i = 0; i < BurstMeshes.Num(); ++i)
-    {
-        const bool bShown = i < Bursts.Num();
-        BurstMeshes[i]->SetVisibility(bShown);
-        if (bShown)
-        {
-            const float T = Bursts[i].Age / Bursts[i].Life;
-            BurstMeshes[i]->SetRelativeLocation(Bursts[i].Position);
-            if (T < 0.0f) { BurstMeshes[i]->SetVisibility(false); continue; }
-            BurstMeshes[i]->SetRelativeScale3D(FVector(Bursts[i].Size / Cm * (0.15 + 0.85 * FMath::Sqrt(T))));
-            BurstLooks[i]->SetScalarParameterValue(TEXT("Age"), T);
-            BurstLooks[i]->SetVectorParameterValue(TEXT("Tint"), Bursts[i].Color);
-        }
-    }
-    TArray<FTransform> Hot;
-    for (int32 i = Sparks.Num() - 1; i >= 0; --i)
-    {
-        FSpark& S = Sparks[i];
-        S.Age += DeltaTime;
-        if (S.Age >= S.Life) { Sparks.RemoveAtSwap(i); continue; }
-        S.Position += S.Velocity * DeltaTime;
-        const double Left = 1.0 - S.Age / S.Life;
-        Hot.Add(FTransform(FRotationMatrix::MakeFromX(S.Velocity - Direction(Player.body.velocityMps) * Cm).ToQuat(), S.Position, FVector(S.Size * 4.5, S.Size * 1.5, S.Size * 1.5) * Left));
-    }
-    while (Hot.Num() < MaxSparks) { Hot.Add(Hidden); }
-    Hot.SetNum(MaxSparks);
-    SparkMeshes->BatchUpdateInstancesTransforms(0, Hot, false, true, true);
-
+    UpdateHeat();
     Trauma = FMath::Max(0.0f, Trauma - DeltaTime * 1.3f);
     Flash = FMath::Max(0.0f, Flash - DeltaTime * 2.5f);
 }
 
-void ASwShipPawn::UpdateCameras(float DeltaTime)
+void ASwShipPawn::UpdateHeat()
 {
-    const Craft& Player = Sim->Player();
-    const Vec3d& Rates = Player.body.bodyRatesRadPs;
-    CameraLag = FMath::VInterpTo(CameraLag, FVector(Rates.x, Rates.y, Rates.z), DeltaTime, 3.5f);
-    const float Push = static_cast<float>(Player.lastThrust01) * (Player.bBoosting ? 1.7f : 1.0f);
-    CameraPush = FMath::VInterpTo(CameraPush, FVector(Push, 0.0, 0.0), DeltaTime, 2.5f);
-
-    const float Time = GetWorld()->GetTimeSeconds();
-    const float Shake = Trauma * Trauma;
-    auto Noise = [Time](float Offset) { return FMath::PerlinNoise1D(Time * 19.0f + Offset * 37.3f); };
-    const FRotator Jolt(Noise(1.0f) * 2.2f * Shake, Noise(2.0f) * 2.2f * Shake, Noise(3.0f) * 3.5f * Shake);
-
-    if (View == ESwView::Chase)
+    const float Heat = Sim->Player().state == CraftState::Flying ? static_cast<float>(Sim->AirHeat01()) : 0.0f;
+    const bool bOn = Heat > 0.02f && View == ESwView::Chase;
+    const float Wild = 0.85f + 0.15f * FMath::PerlinNoise1D(GetWorld()->GetTimeSeconds() * 23.0f);
+    // The glowing air streams away from wherever the ship is heading.
+    const FVector Way = ShipInSite.GetRotation().UnrotateVector(Direction(Sim->Player().body.velocityMps)).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+    if (HeatMesh->GetVisibleFlag() != bOn) { HeatMesh->SetVisibility(bOn); }
+    if (bOn)
     {
-        // The camera trails each turn, so the big ship swings across the frame with real weight.
-        const FRotator Trail(FMath::RadiansToDegrees(-CameraLag.Y) * 0.30, FMath::RadiansToDegrees(-CameraLag.Z) * 0.36, FMath::RadiansToDegrees(-CameraLag.X) * 0.16);
-        const FVector Back(-12600.0 - 1600.0 * CameraPush.X, 0.0, 3650.0);
-        const FVector At = Trail.RotateVector(Back);
-        const FVector Focus(6000.0, 0.0, 1250.0);
-        ChaseCamera->SetRelativeLocationAndRotation(At, (Focus - At).Rotation() + FRotator(0.0, 0.0, Trail.Roll) + Jolt);
-        ChaseCamera->SetFieldOfView(64.0f + 7.0f * CameraPush.X);
+        // Wraps the whole ship and trails behind it.
+        HeatMesh->SetRelativeLocationAndRotation(Way * -600.0, FRotationMatrix::MakeFromXZ(Way, FVector::UpVector).ToQuat());
+        HeatMesh->SetRelativeScale3D(FVector(64.0, 50.0, 20.0) * (0.96 + 0.05 * Wild));
+        HeatLook->SetScalarParameterValue(TEXT("Heat"), Heat * Wild);
     }
-    else if (View == ESwView::Cockpit)
-    {
-        const FVector Lean(-3.0 * CameraPush.X, -CameraLag.Z * 2.6, -CameraLag.Y * 1.8);
-        CockpitCamera->SetRelativeLocationAndRotation(FVector(1830.0, 0.0, 318.0) + Lean,
-            FRotator(-4.0 + CameraLag.Y * 3.0, CameraLag.Z * 5.0, CameraLag.X * 1.5) + Jolt * 0.6f);
-    }
+    if (HeatLight->GetVisibleFlag() != bOn) { HeatLight->SetVisibility(bOn); }
+    HeatLight->SetIntensity(90000.0f * Heat * Heat * Wild);
 }
 
 void ASwShipPawn::UpdateScreens(float DeltaTime)
@@ -813,12 +751,25 @@ void ASwShipPawn::UpdateScreens(float DeltaTime)
     Data.NearestPassM = ClosestPassM;
     Data.bWarning = bPathDanger;
     Data.bAssist = bAssistOn;
+    const ArmsState& Arms = Sim->Arms();
+    Data.Weapon = static_cast<int32>(Weapon);
+    Data.BeamHeat01 = Arms.beamHeat01;
+    Data.bBeamLocked = Arms.bBeamOverheated;
+    Data.RailCharge01 = Arms.railCharge01;
+    Data.RailReload01 = Arms.railReload01;
+    Data.Missiles = Arms.missiles;
+    Data.MissilesMax = Arms.missilesMax;
+    Data.Lock01 = Arms.lock01;
+    Data.AltitudeM = Sim->AltitudeMeters();
+    Data.Cruise = static_cast<int32>(Sim->Cruise().phase);
+    Data.Spool01 = Sim->Cruise().spool01;
+    Data.Heat01 = Sim->AirHeat01();
     Data.ShipOnMap = FVector2D(Offset.x, Offset.y);
     const Vec3d Nose = Player.body.orientation.Forward();
     Data.ShipHeading = FVector2D(Nose.x, Nose.y).GetSafeNormal();
     for (const Vec3d& Point : DriftPath) { Data.Path.Add(FVector2D(Point.x - Centre.x, Point.y - Centre.y)); }
     for (const Raider& Enemy : Sim->Raiders()) { Data.Hostiles.Add(FVector2D(Enemy.craft.body.positionMeters.x - Centre.x, Enemy.craft.body.positionMeters.y - Centre.y)); }
-    if (const Raider* Enemy = Sim->NearestRaider())
+    if (const Raider* Enemy = Sim->TargetRaider())
     {
         Data.TargetRangeM = (Enemy->craft.body.positionMeters - Player.body.positionMeters).Length();
         Data.TargetHull01 = Enemy->craft.hull / Enemy->craft.hullMax;
@@ -840,8 +791,8 @@ void ASwShipPawn::SetView(ESwView NewView)
 void ASwShipPawn::ApplyVisibility()
 {
     const bool bInside = View != ESwView::Chase;
-    const bool bAlive = Sim && Sim->Player().state == CraftState::Flying;
-    for (UStaticMeshComponent* Mesh : Exterior) { Mesh->SetVisibility(!bInside && bAlive); }
+    const bool bWhole = Sim && Sim->Player().state != CraftState::Destroyed;
+    for (UStaticMeshComponent* Mesh : Exterior) { Mesh->SetVisibility(!bInside && bWhole); }
     for (UStaticMeshComponent* Mesh : Interior) { Mesh->SetVisibility(bInside); }
     for (ULightComponent* Light : RoomLights) { Light->SetVisibility(bInside); }
     // Eyes adjust to the darker rooms.
@@ -888,22 +839,59 @@ void ASwShipPawn::TakeHelm()
 
 bool ASwShipPawn::AimPoint(FVector& OutWorld) const
 {
-    const Raider* Enemy = Sim ? Sim->NearestRaider() : nullptr;
-    if (!Enemy || Sim->Player().state != CraftState::Flying)
+    const Raider* Enemy = Sim ? Sim->TargetRaider() : nullptr;
+    if (!Enemy || !Sim->PlayerCanFight() || Weapon == WeaponKind::Missile)
     {
         return false;
     }
     Vec3d Aim;
     double Seconds = 0.0;
     const RigidState& Body = Sim->Player().body;
-    Sim->SolveAim(Body.positionMeters, Body.velocityMps, Enemy->craft.body.positionMeters, Enemy->craft.body.velocityMps, SiteSimulation::kPlayerShotSpeed, Aim, Seconds);
+    if (Weapon == WeaponKind::Beam)
+    {
+        Aim = (Enemy->craft.body.positionMeters - Body.positionMeters).Normalized(); // light needs no lead
+    }
+    else
+    {
+        Sim->SolveAim(Body.positionMeters, Body.velocityMps, Enemy->craft.body.positionMeters, Enemy->craft.body.velocityMps,
+            Weapon == WeaponKind::Rail ? SiteSimulation::kRailSpeed : SiteSimulation::kPlayerShotSpeed, Aim, Seconds);
+    }
     OutWorld = ShipInSite.GetRotation().UnrotateVector(Direction(Aim)) * 140000.0;
     return true;
 }
 
+TArray<FVector> ASwShipPawn::IncomingMissiles() const
+{
+    TArray<FVector> All;
+    for (const Missile& Round : Sim->Missiles())
+    {
+        if (Round.targetId == SiteSimulation::kPlayerId && Round.ownerId != SiteSimulation::kPlayerId)
+        {
+            All.Add(ShipInSite.InverseTransformPosition(ToUnreal(Round.positionMeters)));
+        }
+    }
+    return All;
+}
+
+TArray<ASwShipPawn::FOther> ASwShipPawn::OtherRaiders() const
+{
+    TArray<FOther> All;
+    const Raider* Target = Sim->TargetRaider();
+    for (const Raider& Enemy : Sim->Raiders())
+    {
+        if (&Enemy != Target && Enemy.craft.state == CraftState::Flying)
+        {
+            All.Add({ShipInSite.InverseTransformPosition(ToUnreal(Enemy.craft.body.positionMeters)), Enemy.phase == RaiderPhase::Telegraph || Enemy.phase == RaiderPhase::Firing});
+        }
+    }
+    return All;
+}
+
+void ASwShipPawn::PlayStep() { Play(*FString::Printf(TEXT("S_Step_%d"), FMath::RandRange(1, 4)), 0.5f, FMath::FRandRange(0.92f, 1.08f)); }
+
 bool ASwShipPawn::TargetPoint(FVector& OutWorld, float& OutHull01, float& OutShield01, bool& bOutThreat) const
 {
-    const Raider* Enemy = Sim ? Sim->NearestRaider() : nullptr;
+    const Raider* Enemy = Sim ? Sim->TargetRaider() : nullptr;
     if (!Enemy)
     {
         return false;
@@ -925,5 +913,80 @@ FString ASwShipPawn::DescribeState() const
     const Craft& Player = Sim->Player();
     return FString::Printf(TEXT("t=%.1f state=%s speed=%.0f hull=%.0f shield=%.0f raiders=%d wins=%d losses=%d plumb=%.0fm view=%d heading=%.0f"),
         Sim->Seconds(), Player.state == CraftState::Flying ? TEXT("flying") : TEXT("destroyed"), Player.body.velocityMps.Length(), Player.hull, Player.shield,
-        static_cast<int32>(Sim->Raiders().size()), Sim->RaidersDestroyed(), Sim->PlayerLosses(), Player.body.positionMeters.Length(), static_cast<int32>(View), ShipInSite.Rotator().Yaw);
+        static_cast<int32>(Sim->Raiders().size()), Sim->RaidersDestroyed(), Sim->PlayerLosses(), Player.body.positionMeters.Length(), static_cast<int32>(View), ShipInSite.Rotator().Yaw)
+        + FString::Printf(TEXT(" pitch=%.1f weapon=%d heat=%.2f charge=%.2f missiles=%d lock=%.2f flying=%d wreck=%d rocks=%d cruise=%d alt=%.0fkm air=%.2f turrets=%d rumble=%.2f/%.2f"),
+            ShipInSite.Rotator().Pitch, static_cast<int32>(Weapon), Sim->Arms().beamHeat01, Sim->Arms().railCharge01, Sim->Arms().missiles, Sim->Arms().lock01,
+            static_cast<int32>(Sim->Missiles().size()), static_cast<int32>(Sim->Wreckage().size()), static_cast<int32>(Sim->Rocks().size()), static_cast<int32>(Sim->Cruise().phase),
+            Sim->AltitudeMeters() / 1000.0, Sim->AirHeat01(), static_cast<int32>(Sim->Turrets().size()), Rumble.Current().X, Rumble.Current().Y);
+}
+
+void ASwShipPawn::PressPad(FKey Key, float Amount)
+{
+    if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+    {
+        const FInputDeviceId Device = IPlatformInputDeviceMapper::Get().GetDefaultInputDevice();
+        const bool bAxis = Key.IsAnalog();
+        PC->InputKey(bAxis ? FInputKeyEventArgs(nullptr, Device, Key, Amount, GetWorld()->GetDeltaSeconds(), 1, FPlatformTime::Cycles64())
+                           : FInputKeyEventArgs(nullptr, Device, Key, Amount > 0.0f ? IE_Pressed : IE_Released, Amount, false, FPlatformTime::Cycles64()));
+    }
+}
+
+FVector2D ASwShipPawn::ShipPointOnScreen(FVector ShipCm) const
+{
+    FVector2D At = FVector2D::ZeroVector;
+    int32 W = 1;
+    int32 H = 1;
+    if (const APlayerController* PC = GetWorld()->GetFirstPlayerController())
+    {
+        PC->ProjectWorldLocationToScreen(ShipCm, At, true);
+        PC->GetViewportSize(W, H);
+    }
+    return FVector2D(At.X / W, At.Y / H);
+}
+
+void ASwShipPawn::PlaceShipForTest(FVector SiteMetres, FVector NoseToward, FVector VelocityMps)
+{
+    RigidState& Body = Sim->MutablePlayer().body;
+    Body.positionMeters = {SiteMetres.X, SiteMetres.Y, SiteMetres.Z};
+    Body.velocityMps = {VelocityMps.X, VelocityMps.Y, VelocityMps.Z};
+    const FQuat Turn = FRotationMatrix::MakeFromXZ((NoseToward - SiteMetres).GetSafeNormal(), FVector::UpVector).ToQuat();
+    Body.orientation = {Turn.W, Turn.X, Turn.Y, Turn.Z};
+}
+
+void ASwShipPawn::HurtForTest(float Hull, bool bEnemy)
+{
+    Craft* Target = bEnemy ? (Sim->MutableRaiders().empty() ? nullptr : &Sim->MutableRaiders()[0].craft) : &Sim->MutablePlayer();
+    if (Target)
+    {
+        Target->shield = 0.0;
+        Target->hull = Hull;
+        Sim->Hit(*Target, Hull <= 0.0f ? 1.0 : 0.01, Target->body.positionMeters);
+    }
+}
+
+void ASwShipPawn::StageForTest(float AheadMetres, bool bMissile)
+{
+    const RigidState& Body = Sim->Player().body;
+    const Vec3d At = Body.positionMeters + Body.orientation.Rotate({AheadMetres, 0.25 * AheadMetres * (bMissile ? 1.0 : 0.1), 0.06 * AheadMetres});
+    if (bMissile)
+    {
+        if (!Sim->MutableRaiders().empty())
+        {
+            Craft& Enemy = Sim->MutableRaiders()[0].craft;
+            Enemy.body.positionMeters = At;
+            const Vec3d Way = (Body.positionMeters - At).Normalized();
+            const FQuat Turn = FRotationMatrix::MakeFromX(Direction(Way)).ToQuat();
+            Enemy.body.orientation = {Turn.W, Turn.X, Turn.Y, Turn.Z};
+            Sim->LaunchMissile(Enemy, {20.0, 0.0, -4.0}, SiteSimulation::kPlayerId);
+        }
+        return;
+    }
+    Sim->MutableRaiders().clear();
+    Sim->SpawnRaider(At, Body.velocityMps);
+}
+
+void ASwShipPawn::StageRockForTest(FVector ShipMetres, float RadiusMetres)
+{
+    const RigidState& Body = Sim->Player().body;
+    Sim->AddRock(Body.positionMeters + Body.orientation.Rotate({ShipMetres.X, ShipMetres.Y, ShipMetres.Z}), RadiusMetres, 7);
 }

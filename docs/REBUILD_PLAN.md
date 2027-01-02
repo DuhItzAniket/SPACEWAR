@@ -11,17 +11,19 @@
 > 5. **Many star systems remain the destination**, opened in stages.
 > 6. **Every sky comes from a seed.** The engine paints a new night sky for each star system from its seed, the same every visit. This replaces the eight fixed skies.
 > 7. **No floating text.** Information appears on real screens and instruments.
+> 8. **Planets are real places, not backdrops.** Full size, with no landing for now.
+> 9. **An empty pilot seat is safe.** The ship holds itself still while you walk around, and nobody new attacks.
 
 ## Progress
 
 | Step | State on 2 January 2027 |
 | --- | --- |
 | **M0** Clean start, art proof | Done |
-| **M1** Flight, gravity, fights, rooms | Playable. True scale, Plumb gravity, one raider type, solid asteroids, death and restart, and all 15 rooms walkable from the pilot seat. **Still open:** cruise and jump to a second system, and the test with outside players. |
-| **M2** First real picture | Working: seeded sky, ocean world with atmosphere, clouds and rings, all painted from the seed in about 4 seconds. **Still open:** owner approval and sharper detail. |
+| **M1** Flight, gravity, fights, rooms | Playable. True scale, Plumb gravity, full keyboard and gamepad controls with vibration, asteroids that drift, spin and break, crashes by real mass, four weapons plus automatic turrets, raiders with shields and missiles, ships that break into real sections, a cruise drive, and all 15 rooms walkable. **Still open:** the jump to a second system, and the test with outside players. |
+| **M2** First real picture | Working: seeded sky and a full-size ocean world, 12,000 km across, with air, clouds, city lights and rings. You can fly to it, go around it and dive into its air. **Still open:** owner approval, and looking at the other world types up close. |
 | **M3** Real ship | Exterior and rooms are in the game. **Still open:** moving turrets, landing gear, opening doors, hull openings that match the windows. |
 
-A first set of original sound effects is in, not yet checked by ear. Not started: music and voices, saving and continuing, star stations, missions. See [PLAYING.md](PLAYING.md) for the controls.
+More than 40 original sounds are in, made from maths and not yet checked by ear. Not started: music and voices, saving and continuing, star stations, missions. See [PLAYING.md](PLAYING.md) for the controls.
 
 ## Measured on the target PC (RTX 4050 Laptop, 6 GB, native 1920 x 1080)
 
@@ -32,6 +34,7 @@ A first set of original sound effects is in, not yet checked by ear. Not started
 | New hull sample, Nanite | 5.7 ms | 3.1 GB |
 | New cockpit, Nanite | 9.2 ms | 3.2 GB |
 | New ship, 880,000 triangles, Nanite | 6.7 ms | 3.1 GB |
+| Full-size planet filling the view (planet only) | 2.1 to 3.2 ms | |
 
 The budget for 60 frames per second is 16.7 ms in total. These runs used the editor build, balanced power mode and mains power. In the old prototype the slow part was game code, about 10 ms per frame, not the graphics card.
 

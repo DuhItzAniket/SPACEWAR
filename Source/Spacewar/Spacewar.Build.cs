@@ -16,6 +16,7 @@ public class Spacewar : ModuleRules
             "CoreUObject",
             "Engine",
             "InputCore",
+            "ApplicationCore",
             "EnhancedInput",
             "RenderCore",
             "AudioMixer",

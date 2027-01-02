@@ -19,6 +19,7 @@ public:
     virtual void Tick(float DeltaTime) override;
 
     void SetShip(ASwShipPawn* InShip) { Ship = InShip; }
+    const ASwShipPawn* GetShip() const { return Ship; }
     bool IsNearHelm() const;
     /** True at the top or bottom of the ladder between the nav room and the workshop. */
     bool IsNearLadder() const;

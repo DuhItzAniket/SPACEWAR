@@ -187,7 +187,7 @@ SW_TEST(SiteSimulation, ThePlumbCanDestroyYouAndYouRestart)
     again.MutablePlayer().body.positionMeters = {700.0, 0.0, 0.0};
     Run(again, 1.0);
     SW_EXPECT_TRUE(again.Player().state == CraftState::Destroyed);
-    Run(again, 4.0);
+    Run(again, 7.0);
     SW_EXPECT_TRUE(again.Player().state == CraftState::Flying);
     SW_EXPECT_NEAR(again.Player().hull, 100.0, 1e-9);
 }
@@ -276,7 +276,7 @@ SW_TEST(SiteSimulation, RocksStopShipsAndShots)
     SiteConfig c = EmptySpace();
     c.playerStartVelocity = {40.0, 0.0, 0.0};
     SiteSimulation ram(c);
-    ram.MutableRocks().push_back({{400.0, 0.0, 0.0}, 60.0, 0});
+    ram.AddRock({400.0, 0.0, 0.0}, 60.0);
     double deepest = 1e9;
     for (int i = 0; i < 120 * 15; ++i)
     {
@@ -288,7 +288,7 @@ SW_TEST(SiteSimulation, RocksStopShipsAndShots)
     SW_EXPECT_TRUE(ram.Player().shield < 60.0);
 
     SiteSimulation shoot(EmptySpace());
-    shoot.MutableRocks().push_back({{600.0, 0.0, 0.0}, 120.0, 0});
+    shoot.AddRock({600.0, 0.0, 0.0}, 120.0);
     PilotCommand fire;
     fire.bFire = true;
     bool struck = false;
@@ -299,4 +299,110 @@ SW_TEST(SiteSimulation, RocksStopShipsAndShots)
         for (const Shot& shot : shoot.Shots()) { SW_EXPECT_TRUE((shot.positionMeters - Vec3d{600.0, 0.0, 0.0}).Length() > 119.0); }
     }
     SW_EXPECT_TRUE(struck);
+}
+
+SW_TEST(SiteSimulation, TurboOnAnEmptyChargeDoesNotStutter)
+{
+    for (const double frame : {1.0 / 60.0, 1.0 / 90.0, 1.0 / 144.0})
+    {
+        SiteSimulation sim(EmptySpace());
+        PilotCommand cmd;
+        cmd.thrust.x = 1.0;
+        cmd.bBoost = true;
+        int starts = 0;
+        bool before = false;
+        for (double t = 0.0; t < 14.5; t += frame)
+        {
+            sim.Advance(frame, cmd);
+            starts += sim.Player().bBoosting && !before ? 1 : 0;
+            before = sim.Player().bBoosting;
+        }
+        SW_EXPECT_EQ(starts, 2); // once at the start and once after a full recharge
+        cmd.bBoost = false;
+        sim.Advance(0.1, cmd);
+        cmd.bBoost = true;
+        sim.Advance(0.1, cmd);
+        SW_EXPECT_TRUE(sim.Player().bBoosting || sim.Player().boostCharge < 0.05); // a fresh press works at any charge
+    }
+}
+
+SW_TEST(SiteSimulation, WalkingAroundTheShipIsSafe)
+{
+    // The seat is empty and the ship holds itself still, as the pawn asks for.
+    for (uint32_t seed = 1; seed <= 4; ++seed)
+    {
+        SiteConfig c;
+        c.seed = seed;
+        SiteSimulation sim(c);
+        PilotCommand cmd;
+        cmd.bHelmEmpty = true;
+        cmd.bBrake = true;
+        Run(sim, 240.0, cmd);
+        SW_EXPECT_EQ(sim.PlayerLosses(), 0);
+        SW_EXPECT_TRUE(sim.Raiders().empty());
+        SW_EXPECT_NEAR(sim.Player().hull, 100.0, 1e-9);
+    }
+}
+
+SW_TEST(SiteSimulation, ABeginnerWhoOnlyPushesForwardLives)
+{
+    // The heading the game starts with: toward the planet, past the Plumb.
+    for (uint32_t seed = 1; seed <= 4; ++seed)
+    {
+        SiteConfig c;
+        c.seed = seed;
+        c.maxRaiders = 0;
+        c.playerStartOrientation = Quatd{0.9270, 0.0614, 0.1743, -0.3265}.Normalized();
+        SW_EXPECT_TRUE(c.playerStartOrientation.Forward().Dot(c.planet.centreMeters.Normalized()) > 0.999);
+        SiteSimulation sim(c);
+        PilotCommand cmd;
+        cmd.thrust.x = 1.0;
+        Run(sim, 60.0, cmd);
+        SW_EXPECT_EQ(sim.PlayerLosses(), 0);
+        SW_EXPECT_NEAR(sim.Player().hull, 100.0, 1e-9);
+    }
+}
+
+SW_TEST(SiteSimulation, NothingLiesOnTheWayAfterARestart)
+{
+    SiteConfig c;
+    c.maxRaiders = 0;
+    for (uint32_t seed = 1; seed <= 6; ++seed)
+    {
+        c.seed = seed;
+        SiteSimulation sim(c);
+        for (int life = 0; life < 3; ++life)
+        {
+            sim.RestartPlayer();
+            sim.TakeEvents();
+            Run(sim, 35.0);
+            for (const SiteEvent& e : sim.TakeEvents()) { SW_EXPECT_TRUE(e.kind != SiteEventKind::Collision); }
+        }
+    }
+}
+
+SW_TEST(SiteSimulation, TheTargetIsTheOneInFrontAndStays)
+{
+    SiteConfig c = EmptySpace();
+    SiteSimulation sim(c);
+    const uint32_t front = sim.SpawnRaider({1500.0, 0.0, 0.0}, {}).craft.id;
+    sim.SpawnRaider({-900.0, 0.0, 0.0}, {});
+    sim.StepOnce({});
+    SW_EXPECT_TRUE(sim.TargetRaider() && sim.TargetRaider()->craft.id == front);
+}
+
+SW_TEST(SiteSimulation, AViewOfALossAtThePlumbStaysOutside)
+{
+    SiteConfig c = Quiet();
+    c.playerStart = {2200.0, 0.0, 0.0};
+    c.playerStartVelocity = {};
+    SiteSimulation sim(c);
+    bool lost = false;
+    for (int i = 0; i < 120 * 20 && !(lost && sim.Player().state == CraftState::Flying); ++i)
+    {
+        sim.StepOnce({});
+        lost = lost || sim.Player().state == CraftState::Destroyed;
+        SW_EXPECT_TRUE(sim.Player().body.positionMeters.Length() > 500.0);
+    }
+    SW_EXPECT_TRUE(lost);
 }
