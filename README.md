@@ -3,16 +3,17 @@
 <p align="center"><strong>Fly, fight and live aboard your own starship, where everything falls.</strong><br/>
 A single-player space game in Unreal Engine 5.9 and C++20, inspired by the gravity of the 1962 original.</p>
 
-> ### Status: early prototype, being rebuilt
-> **What works today:** seeded star-system generation, ship rotation, basic shooting, walking inside the ship, repairs, and jumping between systems.
+> ### Status: early rebuild, playable
+> **Play it:** double-click `Play Space War.cmd` (needs Unreal Engine 5.9). Controls are in [docs/PLAYING.md](docs/PLAYING.md).
 >
-> **What does not:** every ship, station and room is made of plain boxes and cylinders; the ship barely moves on screen; the player cannot die; neither story act can be finished; and saves cannot be loaded.
+> **Works now:** flying the Kestrel at true scale, gravity that bends ships and shots, raiders that fight back, solid asteroids, death and restart, a working cockpit, 15 rooms to walk through while the ship keeps flying, and a sky and planet painted from a seed.
 >
-> The simulation library is being kept. The ships, rooms, planets, effects, controls and screens are being replaced on the `rebuild/foundation` branch. See the [rebuild plan](docs/REBUILD_PLAN.md).
+> **Not there yet:** music and voices, saving, missions, travel to other star systems, and star stations. See the [plan](docs/REBUILD_PLAN.md).
 
-<p align="center"><img src="assets/rebuild/ship_front.jpg" alt="The new Kestrel starship, live in Unreal Engine" width="100%"/></p>
-<p align="center"><img src="assets/rebuild/ship_rear.jpg" alt="The Kestrel from behind" width="49%"/> <img src="assets/rebuild/cockpit.jpg" alt="New cockpit" width="49%"/></p>
-<p align="center"><em>New art captured live in Unreal Engine 5.9. It is not in the playable game yet.</em></p>
+<p align="center"><img src="assets/rebuild/orbit.jpg" alt="The Kestrel above a ringed ocean world" width="100%"/></p>
+<p align="center"><img src="assets/rebuild/commons.jpg" alt="The ship's common room" width="49%"/> <img src="assets/rebuild/cockpit.jpg" alt="The cockpit" width="49%"/></p>
+<p align="center"><img src="assets/rebuild/rings.jpg" alt="Flying past the rings" width="49%"/> <img src="assets/rebuild/reactor.jpg" alt="Drive control and the reactor" width="49%"/></p>
+<p align="center"><em>All pictures are captured live from the running game.</em></p>
 
 ---
 

@@ -12,6 +12,17 @@
 > 6. **Every sky comes from a seed.** The engine paints a new night sky for each star system from its seed, the same every visit. This replaces the eight fixed skies.
 > 7. **No floating text.** Information appears on real screens and instruments.
 
+## Progress
+
+| Step | State on 2 January 2027 |
+| --- | --- |
+| **M0** Clean start, art proof | Done |
+| **M1** Flight, gravity, fights, rooms | Playable. True scale, Plumb gravity, one raider type, solid asteroids, death and restart, and all 15 rooms walkable from the pilot seat. **Still open:** cruise and jump to a second system, and the test with outside players. |
+| **M2** First real picture | Working: seeded sky, ocean world with atmosphere, clouds and rings, all painted from the seed in about 4 seconds. **Still open:** owner approval and sharper detail. |
+| **M3** Real ship | Exterior and rooms are in the game. **Still open:** moving turrets, landing gear, opening doors, hull openings that match the windows. |
+
+A first set of original sound effects is in, not yet checked by ear. Not started: music and voices, saving and continuing, star stations, missions. See [PLAYING.md](PLAYING.md) for the controls.
+
 ## Measured on the target PC (RTX 4050 Laptop, 6 GB, native 1920 x 1080)
 
 | Scene | GPU time | Graphics memory |

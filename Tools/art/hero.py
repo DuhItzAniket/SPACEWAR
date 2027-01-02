@@ -21,8 +21,8 @@ def brk(a,b,n,j=.25):
     return [q[0]]+[v+Rn.uniform(-j,j)*w for v in q[1:-1]]+[q[-1]]
 def skip(c,u,v):
     x,y,z=c
-    if 17<x<37.5 and z>0 and y<3.1+.0*x: return True                 # canopy well
-    if x<16 and y<3.0 and z>2: return True                            # spine bed
+    if 13<x<28.3 and z>0 and y<2.85: return True                       # canopy well
+    if x<13.2 and y<3.0 and z>2: return True                            # spine bed
     if -34<x<30 and abs(v)<.011: return True                          # side service trench
     if -33<x<-12 and .125<v<.185: return True                         # radiator beds
     if -36<x<12 and .206<v<.222: return True                          # dorsal trench
@@ -46,12 +46,12 @@ for i in range(38):
     x=-12.6-.53*i; u=fu(H,x,.155)
     for v in(.139,.154,.169): B.both(lambda Q:(B.box(.30,1.25,.03,'GlowHeat',Q@T((0,0,.0)),0),B.box(.34,1.30,.05,'Bare',Q@T((.02,0,.13))@R(38,'Y'),.012)),B.frame(H,u,v,.02))
 # canopy
-CK=[(38,0,1.55,.25,.15,.5,2),(34,0,2.0,1.9,1.05,1,2),(28,0,2.7,2.85,1.85,1,2.05),(22,0,3.5,2.7,1.75,1,2.1),(16.5,0,4.3,1.9,1.0,1,2.2)]; CN=body(CK); CM=Surf(CN.f,1,True); B.skin(CN,'Glass',60,64)
+CK=[(28.5,0,3.05,.25,.2,.5,2),(25.5,0,3.3,1.75,1.0,1,2),(21.5,0,3.75,2.65,1.75,1.1,2.1),(17,0,4.15,2.7,1.65,1.1,2.1),(13.2,0,4.6,1.8,.95,1.1,2.2)]; CN=body(CK); CM=Surf(CN.f,1,True); B.skin(CN,'Glass',60,64)
 for u in(.10,.30,.50,.70,.90): B.plate(CM,u-.012,u+.012,.0,.25,'Grey',.07,0,.02,.3)
 for v in(.075,.165,.245): B.plate(CM,.03,.97,v-.006,v+.006,'Grey',.08,0,.02,.5)
 B.plate(CM,.01,.99,-.03,.018,'Grey',.13,0,.03,.5)
 # dorsal spine with its own plating and collar blocks
-SK=[(17.5,0,4.1,1.3,.7,1,2.6),(12,0,4.9,2.2,1.25,1.3,2.8),(0,0,5.3,2.6,1.6,1.5,2.9),(-16,0,5.1,2.7,1.75,1.5,2.9),(-32,0,4.0,2.4,1.4,1.5,3),(-41,0,3.1,1.9,.9,1.5,3)]; SP=body(SK); SM=Surf(SP.f,1,True); B.skin(SP,'Dark',70,64)
+SK=[(14.2,0,4.6,1.3,.75,1,2.6),(10,0,5.0,2.2,1.3,1.3,2.8),(0,0,5.3,2.6,1.6,1.5,2.9),(-16,0,5.1,2.7,1.75,1.5,2.9),(-32,0,4.0,2.4,1.4,1.5,3),(-41,0,3.1,1.9,.9,1.5,3)]; SP=body(SK); SM=Surf(SP.f,1,True); B.skin(SP,'Dark',70,64)
 B.plating(SM,brk(.01,.99,26),brk(.0,.25,6),'Grey',lambda c,u,v:None if Rn.random()<.09 else ('Dark' if Rn.random()<.10 else 'Grey'),.07,bev=.035,gap=.04,cell=.5)
 for x in(9,-3,-15,-27): M=SP.p(fu(SP,x),.25); B.cham(1.5,3.1,.3,-.5,.42,'Dark',T(M),.06); B.cham(.9,2.2,.2,.42,.62,'Steel',T(M),.04); [B.bolt(a,b,.42,'Bare',.06,T(M)) for a in(-.55,.55) for b in(-1.2,0,1.2)]
 # wings ---------------------------------------------------------------------
@@ -103,7 +103,7 @@ for Z,a in((H,180),(H2,0)): B.text('KESTREL',1.25,'Stencil',B.frame(Z,fu(H,-9,.0
 # one off-centre feature: starboard sensor blister
 u=fu(H,27,.07); Q=B.frame(H2,u,.10,.0); B.lathe([(2.1,0),(2.1,.25),(1.9,.42),(1.55,.46),(1.5,.75),(1.15,1.15),(.6,1.38),(0,1.45)],'Grey',Q,56,wear=(1,2)); B.lathe([(.62,1.36),(.5,1.5),(0,1.56)],'Glass',Q,40); [B.bolt(1.98*math.cos(a),1.98*math.sin(a),.36,'Bare',.05,Q) for a in [math.tau*k/22 for k in range(22)]]
 for s,m in((1,'GlowRed'),(-1,'GlowGreen')): p=W.p(.985,.5); B.cyl(.22,.25,m,T((p.x-.6,s*p.y,p.z))@R(s*-90,'X'),20,.06)
-for x,y in((13.5,.9),(-9,1.1),(-22,-1.0)): q=SP.p(fu(SP,x),.25); B.lathe([(.16,0),(.10,.25),(.045,.5),(.025,3.4),(0,3.45)],'Steel',T((x,y,q.z)),12); B.cyl(.05,.05,'GlowRed',T((x,y,q.z+3.45)),10,.01)
+for x,y in((11.5,.9),(-9,1.1),(-22,-1.0)): q=SP.p(fu(SP,x),.25); B.lathe([(.16,0),(.10,.25),(.045,.5),(.025,3.4),(0,3.45)],'Steel',T((x,y,q.z)),12); B.cyl(.05,.05,'GlowRed',T((x,y,q.z+3.45)),10,.01)
 q=SP.p(fu(SP,4),.25); B.lathe([(.6,0),(.6,.2),(.28,.3),(.22,.9),(.3,1.0),(1.25,1.45),(1.3,1.5),(1.2,1.5),(.3,1.12),(.05,1.9),(0,1.9)],'White',T((4,0,q.z))@R(0),40,wear=(6,7))
 for x,v in((42.5,.10),(42.5,-.10),(-35,.10),(-35,-.10)):                          # thruster blocks
     def rcs(Q): B.cham(1.9,1.0,.18,-.05,.26,'Dark',Q,.05); [B.lathe([(.20,0),(.15,.06),(.20,.26),(.235,.28),(.19,.26),(.10,.08),(0,.06)],'Bare',Q@T((a,0,.24)),24,wear=(3,)) for a in(-.55,0,.55)]

@@ -2,7 +2,7 @@ import bpy, os
 NG=1.0
 SOOT=0
 NC=1.0
-TEX=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),'tex')
+TEX=os.path.join(os.environ.get('SPACEWAR_ART_WORK','C:/SpaceWarArt'),'tex')   # four CC0 sets from ambientcg.com
 def img(a,k,data):
     p=os.path.join(TEX,a,f'{a}_2K-JPG_{k}.jpg'); im=bpy.data.images.load(p,check_existing=True); im.colorspace_settings.name='Non-Color' if data else 'sRGB'; return im
 def lin(c): return tuple(((x+.055)/1.055)**2.4 if x>.04045 else x/12.92 for x in c)+(1,)

@@ -1,6 +1,6 @@
 # The Kestrel: decks and layout
 
-**Status:** first layout. It passed 40 automatic checks (every room inside the hull, no overlaps, every room reachable). A second reviewer is still checking it, and nothing has been built inside Unreal yet.
+**Status:** built and walkable in the game (`Tools/art/interior.py`). A second reviewer confirmed the layout. The captain's cabin and crew quarters were swapped in the model, so the captain's porthole looks over the wing.
 
 The outside shape is the blended-wing starship in `Tools/art/hero.py`. The rooms below were designed for a slightly smaller hull and then tested against this one: they all fit with at least 0.4 m of wall once the belly is about 1.3 m deeper, which `Tools/art/hero.py` now includes.
 
@@ -26,10 +26,6 @@ X runs toward the nose, Y to the left, Z up. All sizes are in metres.
 | **Cargo hold** | B | 13.3 x 10.4 | 2.7 | Salvage, crates, later a small rover; 7.4 x 4 m belly ramp opening | Workshop, Commons (stair), Reactor hall, Outside (belly ramp) |
 | **Reactor hall (lower engineering)** | B | 7.4 x 10.0 | 2.7 | Reactor repair, coolant valves, shield generator | Cargo hold, Engine room (half stair up) |
 | **Engine room** | Between A and B | 8.7 x 8.8 | 4.5 | Main drive repair; joins both decks | Drive control gallery, Reactor hall |
-
-## Known mismatch
-
-The glass canopy on the outside model runs from x 16.5 to 38, while the flight deck above sits at x 14.9 to 20.5. The flight deck must move forward, or the canopy back, before the cockpit is built. The automatic fit check does not cover this.
 
 ## Landmarks
 
