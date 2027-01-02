@@ -9,6 +9,7 @@ public class SpacewarRendering : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         CppStandard = CppStandardVersion.Cpp20;
+        bUseUnity = false; // small helpers in different files share names
 
         PublicDependencyModuleNames.AddRange(new string[]
         {

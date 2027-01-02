@@ -22,7 +22,7 @@ Double-click **Play Space War.cmd** in the project folder. The first start takes
 | Flight assist on / off | Z | D-pad down |
 | Pause and controls | Esc | Start |
 
-The pause screen also has settings: how tough the enemies are (Calm, Normal, Hard), four volumes, the stick's up and down, and vibration.
+The pause screen also has settings: how tough the enemies are (Calm, Normal, Hard), four volumes, how fast you look around on foot, which way the right stick and the mouse go, and vibration. If pushing the right stick forward looks down with your controller, change **Flip right stick**.
 
 ## Weapons
 

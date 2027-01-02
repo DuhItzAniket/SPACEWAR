@@ -144,7 +144,7 @@ PilotCommand ASwShipPawn::ReadPilot(float DeltaTime)
     const double UpSign = USwPilotSettings::Get()->bStickUpClimbs ? 1.0 : -1.0;
 
     Command.yawRight = Shape(Stick.X) + Axis(EKeys::Gamepad_RightX) + Key(EKeys::Right) - Key(EKeys::Left);
-    Command.pitchUp = UpSign * (Shape(Stick.Y) + Axis(EKeys::Gamepad_RightY)) + Key(EKeys::Up) - Key(EKeys::Down);
+    Command.pitchUp = UpSign * Shape(Stick.Y) + USwPilotSettings::Get()->LookUp(Axis(EKeys::Gamepad_RightY)) + Key(EKeys::Up) - Key(EKeys::Down);
     Command.rollRight = Key(EKeys::E) - Key(EKeys::Q) + Key(EKeys::Gamepad_RightShoulder) - Key(EKeys::Gamepad_LeftShoulder);
     Command.thrust.x = Key(EKeys::W) - Key(EKeys::S) + Axis(EKeys::Gamepad_LeftY);
     // The left stick is the throttle. Sliding needs a clear sideways push, so a sloppy one flies straight.

@@ -14,8 +14,12 @@ class SPACEWAR_API USwPilotSettings : public UObject
     GENERATED_BODY()
 
 public:
-    /** True: pushing the stick up raises the nose. False: like an aircraft stick, pulling back raises it. */
+    /** True: moving the mouse up raises the nose. */
     UPROPERTY(Config) bool bStickUpClimbs = true;
+    /** Pushing the right stick forward looks up. Some controllers send that stick the other way round: then this is on. */
+    UPROPERTY(Config) bool bFlipRightStick = true;
+    /** How fast the right stick turns your head on foot, 1 to 10. */
+    UPROPERTY(Config) int32 WalkLookSpeed = 5;
     UPROPERTY(Config) bool bVibration = true;
     /** 0 to 10 each. Everything you hear is multiplied by Master. */
     UPROPERTY(Config) int32 MasterVolume = 8;
@@ -28,6 +32,9 @@ public:
     UPROPERTY(Config) FString LastSystem;
     /** The controls are shown once by themselves, the first time the game is played. */
     UPROPERTY(Config) bool bSeenControls = false;
+
+    /** Right stick up and down as the pilot means it: positive looks up. */
+    float LookUp(float Raw) const { return bFlipRightStick ? -Raw : Raw; }
 
     static USwPilotSettings* Get() { return GetMutableDefault<USwPilotSettings>(); }
 };

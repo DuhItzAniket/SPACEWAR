@@ -346,7 +346,7 @@ void ASwSiteHud::DrawPauseCard()
     const float Keys = X + 470 * U;
     const float Pad = X + 810 * U;
     const float Small = 1.08f * U;
-    float Y = 52 * U;
+    float Y = 34 * U;
     DrawText(Settings->bSeenControls ? TEXT("PAUSED") : TEXT("CONTROLS"), Gold, X, Y, Font, 2.1f * U);
     DrawText(TEXT("Keyboard"), Gold, Keys, Y + 18 * U, Font, Small);
     DrawText(TEXT("Controller"), Gold, Pad, Y + 18 * U, Font, Small);
@@ -389,7 +389,9 @@ void ASwSiteHud::DrawPauseCard()
         {TEXT("Engine volume"), &Settings->EngineVolume, nullptr, nullptr, nullptr},
         {TEXT("Weapon and crash volume"), &Settings->EffectsVolume, nullptr, nullptr, nullptr},
         {TEXT("Music volume"), &Settings->MusicVolume, nullptr, nullptr, nullptr},
-        {TEXT("Push the stick up to"), nullptr, &Settings->bStickUpClimbs, TEXT("climb"), TEXT("dive")},
+        {TEXT("Look speed on foot"), &Settings->WalkLookSpeed, nullptr, nullptr, nullptr},
+        {TEXT("Flip right stick up, down"), nullptr, &Settings->bFlipRightStick, TEXT("on"), TEXT("off")},
+        {TEXT("Move the mouse up to"), nullptr, &Settings->bStickUpClimbs, TEXT("climb"), TEXT("dive")},
         {TEXT("Vibration"), nullptr, &Settings->bVibration, TEXT("on"), TEXT("off")}};
     constexpr int32 LineCount = UE_ARRAY_COUNT(Lines);
     for (int32 i = 0; i < LineCount; ++i)
@@ -430,7 +432,7 @@ void ASwSiteHud::DrawPauseCard()
     {
         const FLine& Line = Lines[ChosenLine];
         if (Line.Flag) { *Line.Flag = !*Line.Flag; }
-        else { *Line.Number = FMath::Clamp(*Line.Number + Change, 0, ChosenLine == 0 ? 2 : 10); }
+        else { *Line.Number = FMath::Clamp(*Line.Number + Change, Line.Number == &Settings->WalkLookSpeed ? 1 : 0, ChosenLine == 0 ? 2 : 10); }
         Settings->SaveConfig();
     }
     if (Change != 0 || Any(EKeys::Down, EKeys::Gamepad_DPad_Down) || Any(EKeys::Up, EKeys::Gamepad_DPad_Up))

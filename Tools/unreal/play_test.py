@@ -127,6 +127,13 @@ def remember(label):
     return f
 
 
+def eyes(label):
+    def f(w, s):
+        S['data'][label] = r = s.get_crew().get_control_rotation()
+        say('EYES', label, f'yaw {r.yaw:.1f} pitch {r.pitch:.1f}')
+    return f
+
+
 def expect(label, test):
     def f(w, s):
         try:
@@ -235,16 +242,21 @@ def worlds(seeds, seconds=12):
 
 PLANS = {
     # Everything goes through the real input path, as if a controller had sent it.
+    # The right stick is flipped by default, because the owner's controller sends forward as minus one.
     'pad': [
-        (1, note('start')), (1.1, remember('still')), (1.2, pad('RightY', 1)), (2.1, remember('climb')), (2.15, shot('1_climb')), (2.2, pad('RightY', 0)),
-        (2.3, expect('stick up raises the nose', lambda d, s: d['climb'][0] > d['still'][0] + 10)), (2.3, expect('the ship rises on screen when climbing', lambda d, s: d['climb'][1].y < d['still'][1].y - .02 and d['climb'][2].y < d['still'][2].y - .02)),
-        (4.5, remember('level')), (4.6, pad('RightY', -1)), (5.5, remember('dive')), (5.55, shot('2_dive')), (5.6, pad('RightY', 0)), (5.7, expect('the ship sinks on screen when diving', lambda d, s: d['dive'][1].y > d['level'][1].y + .02 and d['dive'][0] < d['level'][0] - 10)),
+        (1, note('start')), (1.1, remember('still')), (1.2, pad('RightY', -1)), (2.1, remember('climb')), (2.15, shot('1_climb')), (2.2, pad('RightY', 0)),
+        (2.3, expect('stick forward raises the nose', lambda d, s: d['climb'][0] > d['still'][0] + 10)), (2.3, expect('the ship rises on screen when climbing', lambda d, s: d['climb'][1].y < d['still'][1].y - .02 and d['climb'][2].y < d['still'][2].y - .02)),
+        (4.5, remember('level')), (4.6, pad('RightY', 1)), (5.5, remember('dive')), (5.55, shot('2_dive')), (5.6, pad('RightY', 0)), (5.7, expect('the ship sinks on screen when diving', lambda d, s: d['dive'][1].y > d['level'][1].y + .02 and d['dive'][0] < d['level'][0] - 10)),
         (7.5, remember('before turn')), (7.6, pad('RightX', 1)), (8.5, remember('turn')), (8.6, pad('RightX', 0)), (8.7, expect('the ship moves right when turning right', lambda d, s: d['turn'][1].x > d['before turn'][1].x + .01)),
         (10, pad('LeftTriggerAxis', 1)), (10.25, expect('turbo shakes the pad', lambda d, s: float(state(s, 'rumble').split('/')[0]) > .5)), (11.3, note('turbo')), (11.35, shot('3_turbo')), (11.5, pad('LeftTriggerAxis', 0)),
         (12.4, note('quiet')), (12.4, expect('the pad goes quiet', lambda d, s: float(state(s, 'rumble').split('/')[0]) < .15)), *tap('DPad_Right', 12.5), (12.8, expect('next weapon', lambda d, s: state(s, 'weapon') == '1')), (12.85, shot('4_weapon')),
         *tap('DPad_Left', 13.2), (13.45, expect('previous weapon', lambda d, s: state(s, 'weapon') == '0')), (13.5, pad('RightTriggerAxis', 1)), (14.2, shot('5_fire')), (14.3, expect('guns are felt', lambda d, s: float(state(s, 'rumble').split('/')[1]) > .15)), (14.4, pad('RightTriggerAxis', 0)),
         *tap('FaceButton_Bottom', 15), (15.5, expect('a short A does nothing', lambda d, s: s.get_crew() is None)), (16, pad('FaceButton_Bottom')), (16.9, pad('FaceButton_Bottom', 0)), (17, expect('holding A leaves the seat', lambda d, s: s.get_crew() is not None)),
         (18, shot('6_on_foot')), *tap('FaceButton_Bottom', 18.5), (19, expect('A sits down again', lambda d, s: s.get_crew() is None)), *tap('Special_Right', 20), (20.6, paused), (20.8, shot('7_pause')), *tap('Special_Right', 21.2), (21.8, paused), (22.5, note('end')), (23, cmd('quit'))],
+    # Looking around on foot with the right stick: direction and speed.
+    'eyes': [
+        (1, lambda w, s: s.leave_helm()), (2, eyes('still')), (2.05, pad('RightX', 1)), (3.05, eyes('turned')), (3.1, pad('RightX', 0)), (3.3, eyes('before')), (3.35, pad('RightY', -1)), (3.75, eyes('up')), (3.8, pad('RightY', 0)),
+        (4, expect('a full push turns 130 to 190 degrees a second', lambda d, s: 130 < (d['turned'].yaw - d['still'].yaw) % 360 < 190)), (4, expect('forward looks up', lambda d, s: 15 < (d['up'].pitch - d['before'].pitch + 180) % 360 - 180 < 90)), (4.5, cmd('quit'))],
     # The first launch ever: run without -unattended and with an empty user folder.
     'first': [(1, paused), (1.2, shot('controls')), *tap('DPad_Down', 1.8), *tap('DPad_Right', 2.1), *tap('FaceButton_Bottom', 2.4), (2.6, paused), *tap('FaceButton_Bottom', 3), (3.4, paused), (3.5, expect('still in the seat', lambda d, s: s.get_crew() is None)), (4, cmd('quit'))],
     'weapons': [
@@ -322,9 +334,9 @@ def tick(dt):
         for c in ('r.SetRes 1920x1080w', 'r.VSync 0', 't.MaxFPS 0', 'DisableAllScreenMessages', 'r.ScreenPercentage ' + os.environ.get('SPACEWAR_TEST_RES', '100')):
             u.SystemLibrary.execute_console_command(w, c)
     # Pictures stop the game for a moment, so plans follow the game's own clock. Pausing needs the real one.
-    # The game never steps more than an eighth of a second, so on a slow PC its time runs slower than the clock on the wall.
-    S['played'] = S.get('played', 0.0) + min(dt, .125)
-    t = time.time() - S['t0'] if WHICH == 'keys' else S['played'] if WHICH in ('pad', 'first', 'jump', 'handover') else float(state(s, 't'))
+    # That is the engine's clock that also runs in a pause, so a stutter cannot make the plan and the game disagree.
+    S.setdefault('u0', u.GameplayStatics.get_unpaused_time_seconds(w))
+    t = time.time() - S['t0'] if WHICH == 'keys' else u.GameplayStatics.get_unpaused_time_seconds(w) - S['u0'] if WHICH in ('pad', 'first', 'jump', 'handover', 'eyes') else float(state(s, 't'))
     S['frames'].append(dt)
     for name, amount in S['pad'].items():
         s.press_pad(key('Gamepad_' + name), amount)

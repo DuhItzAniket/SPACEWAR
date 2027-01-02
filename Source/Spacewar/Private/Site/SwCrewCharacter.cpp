@@ -6,6 +6,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "Site/SwPilotFeel.h"
 #include "Site/SwShipPawn.h"
 
 namespace
@@ -67,8 +68,13 @@ void ASwCrewCharacter::Tick(float DeltaTime)
     float DX = 0.0f;
     float DY = 0.0f;
     PC->GetInputMouseDelta(DX, DY);
-    AddControllerYawInput(DX * 1.1f + PC->GetInputAnalogKeyState(EKeys::Gamepad_RightX) * 130.0f * DeltaTime);
-    AddControllerPitchInput(-DY * 1.1f - PC->GetInputAnalogKeyState(EKeys::Gamepad_RightY) * 110.0f * DeltaTime);
+    // The engine multiplies both by 2.5, so the middle setting turns 160 degrees a second with the stick fully over.
+    // The curve keeps small movements slow, for looking at things up close.
+    const USwPilotSettings* Settings = USwPilotSettings::Get();
+    const float LookStep = 12.8f * FMath::Clamp(Settings->WalkLookSpeed, 1, 10) * DeltaTime;
+    auto Soft = [](float V) { return FMath::Sign(V) * FMath::Pow(FMath::Abs(V), 1.6f); };
+    AddControllerYawInput(DX * 1.1f + Soft(PC->GetInputAnalogKeyState(EKeys::Gamepad_RightX)) * LookStep);
+    AddControllerPitchInput(-DY * 1.1f - Soft(Settings->LookUp(PC->GetInputAnalogKeyState(EKeys::Gamepad_RightY))) * LookStep * 0.7f);
 
     const FRotator Facing(0.0, GetControlRotation().Yaw, 0.0);
     const float Ahead = (PC->IsInputKeyDown(EKeys::W) ? 1.0f : 0.0f) - (PC->IsInputKeyDown(EKeys::S) ? 1.0f : 0.0f) + PC->GetInputAnalogKeyState(EKeys::Gamepad_LeftY);
